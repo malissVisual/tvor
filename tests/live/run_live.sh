@@ -5,8 +5,17 @@ cd "$(dirname "$0")/../../agent"
 LABEL="$1"; TASK="$2"; LIMIT="${3:-420}"
 OUT="$PWD/../tests/live/vysledky.jsonl"
 TMP="$(mktemp)"
-CMD="cd $(printf %q "$PWD") && SPIDER_MAX_TASKS=1 SPIDER_RESULT_FILE=$(printf %q "$TMP") SPIDER_ASK_WAIT=20 ./start.sh $(printf %q "$TASK"); exit"
-osascript -e "tell application \"Terminal\" to do script \"$(printf %s "$CMD" | sed 's/\\/\\\\/g; s/"/\\"/g')\"" >/dev/null
+# přes `open -a Terminal` (jako dvojklik): jen tak macOS dá Terminálu jeho oprávnění (Záznam obrazovky,
+# Zpřístupnění). Skript spuštěný přes AppleScript „do script“ je dostane od toho, kdo ho poslal.
+RUN="$(mktemp /tmp/tvor-live-XXXXXX).command"
+cat > "$RUN" <<CMD
+#!/bin/bash
+cd $(printf %q "$PWD")
+SPIDER_MAX_TASKS=1 SPIDER_RESULT_FILE=$(printf %q "$TMP") SPIDER_ASK_WAIT=20 ./start.sh $(printf %q "$TASK")
+exit
+CMD
+chmod +x "$RUN"
+open -a Terminal "$RUN"
 t=0
 while [ $t -lt "$LIMIT" ] && [ ! -s "$TMP" ]; do sleep 3; t=$((t+3)); done
 if [ ! -s "$TMP" ]; then
