@@ -259,7 +259,7 @@ class Executor:
     """
 
     def __init__(self, policy, desktop=None, visual_cb=None, confirm_cb=None, stop_event=None, *,
-                 settle=0.6, max_long_side=D.MAX_LONG_SIDE, max_pixels=None, own_pids=(), open_app_cb=None,
+                 settle=0.25, settle_max=2.0, max_long_side=D.MAX_LONG_SIDE, max_pixels=None, own_pids=(), open_app_cb=None,
                  resolve_app_cb=None, list_apps_cb=None, log_cb=None, point_before_confirm=True,
                  takeover_px=60.0, app_settle=1.5, sleep=time.sleep):
         self.policy = policy
@@ -268,6 +268,7 @@ class Executor:
         self.confirm_cb = confirm_cb
         self.stop_event = stop_event if stop_event is not None else STOP
         self.settle = settle
+        self.settle_max = max(settle, settle_max)
         self.app_settle = app_settle
         self.max_long_side = max_long_side
         self.max_pixels = max_pixels
@@ -308,6 +309,31 @@ class Executor:
         if mode in ("legacy", "legacy_2501") and not self.max_pixels:
             self.max_pixels = LEGACY_MAX_PIXELS
         return self.refresh_geometry()
+
+    def settle_wait(self, max_s=None, min_s=None):
+        """Po akci počkat, než se obrazovka ustálí (dva malé snímky po sobě stejné), místo pevné pauzy:
+        hotová stránka = skoro hned, načítající se = déle (nejvýš max_s)."""
+        max_s = self.settle_max if max_s is None else max_s
+        min_s = self.settle if min_s is None else min_s
+        t0 = time.monotonic()
+        self.sleep(min_s)
+        if self.stopped:
+            raise StopRequested(self.stop_reason or STOP_TEXT)
+        snap = getattr(self.desktop, "screenshot", None)
+        if not snap or not self.policy.can_see:
+            return
+        last = None
+        while time.monotonic() - t0 < max_s:
+            try:
+                cur = hash(snap(96, 60))
+            except Exception:
+                return
+            if cur == last:
+                return
+            last = cur
+            self.sleep(0.2)
+            if self.stopped:
+                raise StopRequested(self.stop_reason or STOP_TEXT)
 
     def preflight(self):
         """České návody na chybějící oprávnění macOS (prázdný seznam = OK)."""
@@ -584,7 +610,7 @@ class Executor:
             return result
         out = ToolOutput([text_block("OK")], changed=True, kind=name)
         if screenshot_after and self.policy.can_see:
-            self.sleep(self.settle)
+            self.settle_wait()
             out.content += self.screenshot_blocks()
         return out
 
@@ -607,10 +633,11 @@ class Executor:
             ax, ay = g.to_api(x, y)
             return ToolOutput([text_block(f"X={ax}, Y={ay}")], kind=name)
         if name == "wait":
+            # čeká, dokud se obrazovka mění (stránka se načítá), nejvýš tolik, kolik model chtěl – žádná pevná pauza
             dur = max(0.0, min(float(a.get("duration", 1) or 0), 300.0))
-            if stop.wait(dur):
-                raise StopRequested(self.stop_reason or STOP_TEXT)
-            return ToolOutput([text_block(f"OK – počkáno {dur:g} s.")], kind=name)
+            t0 = time.monotonic()
+            self.settle_wait(dur, min_s=min(dur, 0.3))
+            return ToolOutput([text_block("OK – obrazovka se ustálila po %.1f s." % (time.monotonic() - t0))], kind=name)
         if name in ("left_click", "right_click", "middle_click", "double_click", "triple_click"):
             button = {"right_click": "right", "middle_click": "middle"}.get(name, "left")
             count = {"double_click": 2, "triple_click": 3}.get(name, 1)
@@ -763,7 +790,7 @@ class Executor:
             results.append(r)
         if results and changed and not failed and not self.stopped and last not in ("screenshot", "zoom") \
                 and self.policy.can_see:
-            self.sleep(self.settle)
+            self.settle_wait()
             try:
                 shot = self.screenshot_blocks()
             except Exception as e:
@@ -815,8 +842,12 @@ def _creator(client, mode):
     return lambda **kw: client.beta.messages.create(betas=[beta], **kw)
 
 
+STEP_LOG = []          # časy kroků (model / akce) – pro měření rychlosti
+STRONG_EVERY = 3
+
+
 def run_computer_task(client, model, task, executor, say_cb=None, max_steps=40, *, mode=None, system_extra="",
-                      max_tokens=4096, keep_images=3, initial_screenshot=True, request_extra=None):
+                      max_tokens=4096, keep_images=3, initial_screenshot=True, request_extra=None, fast_model=None):
     """Smyčka computer use: Claude → tool_use → Executor → tool_result … až do end_turn.
     Vrací finální text pro majitele (česky). Chyby API propadají volajícímu (agent.describe_error).
     request_extra = další parametry pro messages.create (např. {"extra_body": {"thinking": …}}).
@@ -824,13 +855,14 @@ def run_computer_task(client, model, task, executor, say_cb=None, max_steps=40, 
     try:
         return _run_computer_task(client, model, task, executor, say_cb, max_steps, mode=mode,
                                   system_extra=system_extra, max_tokens=max_tokens, keep_images=keep_images,
-                                  initial_screenshot=initial_screenshot, request_extra=request_extra)
+                                  initial_screenshot=initial_screenshot, request_extra=request_extra,
+                                  fast_model=fast_model)
     finally:
         executor.release_input()
 
 
 def _run_computer_task(client, model, task, executor, say_cb, max_steps, *, mode, system_extra, max_tokens,
-                       keep_images, initial_screenshot, request_extra):
+                       keep_images, initial_screenshot, request_extra, fast_model=None):
     mode = mode or api_mode_for(model)
     say = say_cb or (lambda t: None)
     pol = executor.policy
@@ -869,12 +901,18 @@ def _run_computer_task(client, model, task, executor, say_cb, max_steps, *, mode
     executor.last_messages = messages
     create = _creator(client, mode)
     last_text = ""
+    strong_next = True
     for _step in range(max_steps):
         if executor.stopped:
             return _stopped(executor, last_text)
         prune_images(messages, keep_images)
-        resp = create(model=model, max_tokens=max_tokens, system=system, tools=tools, messages=messages,
+        # rychlý model na rutinní kroky (klik, psaní, skrol po úspěšné akci); silný na začátek, po chybě
+        # a každý STRONG_EVERY. krok
+        use = model if (strong_next or not fast_model or _step % STRONG_EVERY == 0) else fast_model
+        t0 = time.monotonic()
+        resp = create(model=use, max_tokens=max_tokens, system=system, tools=tools, messages=messages,
                       **(request_extra or {}))
+        t_model = time.monotonic() - t0
         blocks = list(_ba(resp, "content") or [])
         messages.append({"role": "assistant", "content": blocks})
         texts = [str(_ba(b, "text") or "").strip() for b in blocks if _bt(b) == "text"]
@@ -887,8 +925,14 @@ def _run_computer_task(client, model, task, executor, say_cb, max_steps, *, mode
         if not uses:
             if _ba(resp, "stop_reason") == "refusal" and not last_text:
                 return "Tohle za tebe udělat nemůžu."
-            return last_text or "Hotovo."
-        messages.append({"role": "user", "content": executor.process_tool_uses(uses, mode)})
+            return last_text or "NEDOKONČENO – skončil jsem bez zprávy, výsledek není ověřený."
+        t0 = time.monotonic()
+        results = executor.process_tool_uses(uses, mode)
+        STEP_LOG.append({"model": use, "model_s": round(t_model, 2), "akce_s": round(time.monotonic() - t0, 2),
+                         "akci": len(uses)})
+        del STEP_LOG[:-200]
+        strong_next = any(isinstance(r, dict) and r.get("is_error") for r in results)
+        messages.append({"role": "user", "content": results})
         if executor.stopped:
             return _stopped(executor, last_text)
     return (last_text + "\n\n" if last_text else "") + "(Došel mi limit kroků – úkol možná není dokončený.)"

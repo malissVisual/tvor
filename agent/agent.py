@@ -78,7 +78,7 @@ SETTINGS_PATH = os.getenv("SPIDER_SETTINGS") or permissions.DEFAULT_PATH
 POLICY = permissions.Policy.load(SETTINGS_PATH)          # chybí-li, vytvoří se s bezpečnými výchozími hodnotami
 COMPUTER_MODEL = os.getenv("SPIDER_COMPUTER_MODEL", MODEL)
 COMPUTER_MAX_STEPS = int(os.getenv("SPIDER_COMPUTER_MAX_STEPS", "40"))
-COMPUTER_SETTLE = float(os.getenv("SPIDER_COMPUTER_SETTLE", "0.6"))     # s po akci, než se udělá snímek
+COMPUTER_SETTLE = float(os.getenv("SPIDER_COMPUTER_SETTLE", "0.25"))    # s po akci minimálně; pak až do ustálení obrazovky
 
 TOOL_NAMES_CS = {
     "web_search": "web_search (vyhledá na webu – dotaz napíšeš chapadly do vyhledávače)",
@@ -2943,6 +2943,9 @@ class Spider:
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
             return CA.run_computer_task(ThinkingClient(client), COMPUTER_MODEL, pc_task, ex, say_cb=self.say,
                                         max_steps=COMPUTER_MAX_STEPS, max_tokens=MAX_TOKENS,
+                                        fast_model=(FAST_MODEL if ROUTING and FAST_MODEL != COMPUTER_MODEL
+                                                    and CA.api_mode_for(FAST_MODEL) == CA.api_mode_for(COMPUTER_MODEL)
+                                                    else None),
                                         system_extra=VISIBLE_WORK_CS + (obchod.PC_RULES if biz is not None else "") + (
                                             "\n\nWeb má majitel otevřený v Safari (tvoje okno v Safari je to, které jsi otevřel "
                                             "naposled). Pracuj v Safari – žádný jiný prohlížeč neotvírej." if self.sf is not None else ""))

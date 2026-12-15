@@ -112,4 +112,23 @@ script2 = [[tu("use_computer", {"task": "x"}, 1)], [NS(type="text", text="a")], 
 seen_msgs.clear(); script[:] = script2; said.clear()
 r = A.run_task(None, sp, "napiš příspěvek a dej ho na Facebook")
 ok(r["answer"].startswith("⚠️") and "Hotovo ✅" not in said, "když nedokončí, hlásí ⚠️ nedokončeno, ne hotovo")
+
+# --- rychlost: čekání podle obrazovky, ne pevné pauzy; přeskok pavouka -------------------------------------
+import time as _t, computer_agent as CA
+class Desk:
+    def __init__(s, changes): s.n = changes
+    def screenshot(s, w, h):
+        s.n -= 1; return b"a%d" % max(s.n, 0)
+ex = CA.Executor(P.Policy(dict(P.FACTORY)), desktop=Desk(0))
+t0 = _t.monotonic(); ex.settle_wait(); fast = _t.monotonic() - t0
+ex2 = CA.Executor(P.Policy(dict(P.FACTORY)), desktop=Desk(5))
+t0 = _t.monotonic(); ex2.settle_wait(); slow = _t.monotonic() - t0
+ok(fast < 0.6 and slow > fast + 0.5, "ustálená obrazovka = hned (%.2f s), načítající se = čeká (%.2f s)" % (fast, slow))
+s2 = sc.SpiderSim(2560, 1440, seed=3, mode="follow"); s2.x, s2.y = 200, 800
+for _ in range(30): s2.update(1 / 60)
+s2.handle({"cmd": "walk", "id": 9, "x": 2100, "y": 300}); tt = 0.0
+while tt < 10:
+    evs = s2.update(1 / 60); tt += 1 / 60
+    if any(e.get("event") == "done" for e in evs): break
+ok(tt < 2.0, "pavouk přeskočí přes obrazovku rychle (%.2f s, dřív 3,4 s)" % tt)
 print("\n%d chyb" % fails); sys.exit(1 if fails else 0)

@@ -72,6 +72,7 @@ FEMUR, TIBIA = 95.0, 125.0              # -> reach 220 px for the front tendrils
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
 WALK_SPEED, WANDER_SPEED, REST_SPEED = 650.0, 220.0, 420.0
+HOP_DIST, HOP_TIME = 380.0, 0.42          # farther than this = hop (s for the whole leap)
 ACCEL = 1900.0
 # Locomotion has two regimes.  Stepping looks smooth only while the tips move slowly, so the
 # creature STEPS at up to STEP_SPEED and covers longer trips in a FLOW: the tendrils let go and
@@ -319,6 +320,7 @@ class SpiderSim:
         self.goal_speed = WALK_SPEED * s
         self.face = None
         self.leap = 0.0
+        self.hop = False                   # a quick leap to a far target (another window) is under way
         self.flow = False                  # tendrils streaming behind the core (fast travel)
         self.flow_t = 1.0                  # s since the current flow began
         self.grip = None                   # [x, y, alpha, holding(1/0), vy] - where a tendril grips the page
@@ -767,7 +769,17 @@ class SpiderSim:
             sp = _num(t.get("speed")) if t.get("speed") is not None else default
         except (TypeError, ValueError):
             sp = default
-        return clamp(sp, 40.0, 3000.0)
+        if t.get("speed") is None and t.get("x") is not None and t.get("y") is not None:
+            # far away (another window): a hop - one quick leap across the screen instead of a long walk
+            try:
+                d = math.hypot(_num(t["x"]) - self.x, _num(t["y"]) - self.y)
+            except (TypeError, ValueError):
+                d = 0.0
+            if d > HOP_DIST * self.s:
+                sp = max(sp, d / HOP_TIME)
+                self.leap = max(self.leap, 0.45)  # legs tuck in, tendrils stream behind
+                self.hop = True
+        return clamp(sp, 40.0, 3600.0)
 
     def _clamp_screen(self, x, y, m=0.0):
         return clamp(x, -m, self.w + m), clamp(y, -m, self.h + m)
@@ -1875,7 +1887,9 @@ class SpiderSim:
         if self.leap > 0:
             self.leap = max(0.0, self.leap - h)
             boost = 1.7
-        acc = ACCEL * s * boost
+        if self.hop and self.goal is None:
+            self.hop = False
+        acc = ACCEL * s * (boost * 3.2 if self.hop else boost)
         dvx = dvy = 0.0
         if self.goal is not None:
             dx, dy = self.goal[0] - self.x, self.goal[1] - self.y
