@@ -18,6 +18,7 @@ Protocol (one JSON object per line, see SPEC.md):
                                                               -> start, keys(from,to)..., done
   {"cmd":"say","text":..[,"for":s]}   {"cmd":"mode","mode":"wander|follow|rest"}
   {"cmd":"mood","mood":"happy|confused|focused|neutral"}
+  {"cmd":"wave","on":true,"dur":30}          waves one front leg at the owner (on:false stops)
   {"cmd":"stop"}  {"cmd":"quit"}
 Legacy v1 messages ({"x","y"}, {"say":..}, {"mode":..}, {"quit":true}) work too.
 The renderer also calls sim.set_cursor(x, y) every frame (mouse pointer, screen coords).
@@ -497,6 +498,11 @@ class SpiderSim:
             self._set_mode(m.get("mode", "follow"))
         elif c == "mood":
             self._set_mood(m.get("mood", "neutral"))
+        elif c == "wave":                          # the creature waves at the owner (it needs an answer)
+            if m.get("on", True):
+                self._start_act("wave", dur=_num(m.get("dur", 30)))
+            elif self.gest is not None and self.gest["kind"] == "wave":
+                self._abort_act()
         elif c == "stop":
             self._cancel_all()
         elif c == "toss":
@@ -1618,6 +1624,12 @@ class SpiderSim:
         elif kind == "scratch":
             self._grab(a, self.leg_by[rng.choice(("L2", "R2"))])
             a["dur"] = MOOD_DUR
+        elif kind == "wave":
+            # one front leg high up, swinging side to side like a hand: "hey, I need you"
+            self._grab(a, self.leg_by[rng.choice(("L1", "R1"))])
+            a["dur"] = max(1.0, min(600.0, float(kw.get("dur") or 30.0)))
+            if self.mode == "wander":
+                self.goal = None
         else:
             raise ValueError("unknown act %r" % kind)
         return a
@@ -1823,6 +1835,23 @@ class SpiderSim:
             r = l.reach * (0.58 + 0.14 * lvl)
             z = (4 + (28 + 8 * math.sin(TAU * 4.6 * t + i)) * lvl) * s
             self._tip_to(l, hx + math.cos(ang) * r, hy + math.sin(ang) * r, z, h, 14.0)
+        return t >= a["dur"]
+
+    def _act_wave(self, a, h):
+        s = self.s
+        t = a["t"]
+        if not a["legs"]:
+            return True
+        l = a["legs"][0]
+        lvl = smooth(t / 0.35) * (1.0 - smooth((t - a["dur"] + 0.35) / 0.35))
+        hx, hy = self.hip_world(l)
+        # big slow swings in bursts (wave-wave-wave, short pause) so it reads as a gesture, not a twitch
+        burst = 0.35 + 0.65 * smooth(math.sin(TAU * 0.33 * t) * 2.0 + 0.6)
+        sw = math.sin(TAU * 2.2 * t) * 0.55 * burst
+        ang = self._out_angle(l) + l.side * (0.15 + sw) * lvl
+        r = l.reach * (0.62 + 0.18 * lvl)
+        z = (6 + 46 * lvl) * s
+        self._tip_to(l, hx + math.cos(ang) * r, hy + math.sin(ang) * r, z, h, 16.0)
         return t >= a["dur"]
 
     def _act_scratch(self, a, h):

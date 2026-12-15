@@ -64,12 +64,14 @@ DEFAULTS = {
     "confirm": "sensitive",      # always | sensitive | never
     "allowed_apps": [],          # [] = všechny (kromě blokovaných), jinak jen tyto
     "blocked_apps": list(DEFAULT_BLOCKED),
+    "publish_own": False,        # zveřejnit příspěvek na majitelově účtu bez ptaní (jen když o příspěvek žádá jeho úkol)
+    "default_targets": [],       # kam dávat příspěvky, když úkol neřekne kam (např. „Facebook – můj profil“)
 }
 # Tovární nastavení (nový settings.json a přechod ze starší verze): VŠECHNO zapnuté, majitel si vypíná,
 # co nechce. DEFAULTS výš jsou jen nouzové hodnoty pro poškozený soubor / chybějící klíč (opatrné).
 FACTORY = {"web": True, "open_apps": True, "files": True, "see_screen": True, "computer_control": True,
-           "typing": True, "confirm": "never"}
-SETTINGS_VERSION = 2
+           "typing": True, "confirm": "never", "publish_own": True}
+SETTINGS_VERSION = 3
 # Jednoduché přepínače v panelu → která pole nastavují
 SIMPLE = {
     "apps_files": ("open_apps", "files"),
@@ -80,14 +82,16 @@ SIMPLE_LABELS_CS = {
     "apps_files": "Aplikace a soubory – otevírá aplikace, hledá soubory",
     "control": "Ovládání Macu – vidí obrazovku, kliká a píše jako člověk",
     "ask": "Ptát se mě před každou akcí",
+    "publish_own": "Příspěvky na mých účtech zveřejňuj bez ptaní (když o ně požádám)",
+    "default_targets": "Kam dávat příspěvky, když neřeknu kam (např. Facebook – můj profil)",
     "blocked_apps": "Sem nikdy nesahej (aplikace oddělené čárkou)",
 }
 HARD_SHORT_CS = (("Umí všechno jako ty: Terminál, Nastavení, hesla, platby, mazání. U hesel, plateb, trvalého mazání "
                   "a zabezpečení macOS se tě napřed krátce zeptá. Stop nebo Esc ho hned zastaví.") if PLNE_SCHOPNOSTI else
                  ("Vždy platí: nezadává hesla ani platební údaje, nemaže soubory, nemění zabezpečení macOS; "
                   "odeslat zprávu nebo něco koupit smí jen s tvým výslovným Ano. Stop nebo Esc ho hned zastaví."))
-BOOL_FIELDS = ("web", "open_apps", "files", "see_screen", "computer_control", "typing")
-LIST_FIELDS = ("allowed_apps", "blocked_apps")
+BOOL_FIELDS = ("web", "open_apps", "files", "see_screen", "computer_control", "typing", "publish_own")
+LIST_FIELDS = ("allowed_apps", "blocked_apps", "default_targets")
 
 LABELS_CS = {
     "web": "Smí hledat a číst na internetu",
@@ -99,6 +103,8 @@ LABELS_CS = {
     "confirm": "Ptát se mě před akcí",
     "allowed_apps": "Jen v těchto aplikacích (prázdné = ve všech kromě zakázaných)",
     "blocked_apps": "Nikdy v těchto aplikacích",
+    "publish_own": "Zveřejnit příspěvek na mých účtech bez ptaní, když o příspěvek žádá můj úkol",
+    "default_targets": "Kam dávat příspěvky, když úkol neřekne kam",
 }
 CONFIRM_LABELS_CS = {
     "always": "Vždy (před každou akcí)",
@@ -210,6 +216,8 @@ BUNDLE_ALIASES = {
     "com.apple.finder": ("Finder",),
 }
 
+PUBLISH_RX = _rx(r"\b(publikovat|publikuj|zverejnit|zverejni|uverejnit|post|post now|tweet|tweetnout|sdilet|share|"
+                 r"pridat prispevek|vlozit prispevek)\b")
 SEND_RX = _rx(r"\b(odeslat|odesli|odeslete|odeslani|poslat|posli|poslete|send|send now|submit|reply all|"
               r"publikovat|zverejnit|post|tweet|sdilet|share)\b")
 BUY_RX = _rx(r"\b(koupit|kup|kupte|zakoupit|nakoupit|objednat|objednej|objednejte|zaplatit|zaplat|zaplatte|pay|"
@@ -395,6 +403,7 @@ class Policy:
     """Pravidla majitele + pevná pravidla. Vlákna: check() je bezpečné volat souběžně s reload/save."""
 
     def __init__(self, data=None, path=None):
+        self.publish_task = False         # běžící úkol majitele žádá o příspěvek (nastavuje agent u každého úkolu)
         self.path = path                  # None = jen v paměti (testy); load() dává DEFAULT_PATH
         self._lock = threading.RLock()
         self._mtime = None
@@ -435,7 +444,10 @@ class Policy:
                     # soubor ze starší verze (kde bylo skoro vše vypnuté): jednou přepnout na tovární
                     # nastavení „vše zapnuto“; seznamy aplikací zůstávají
                     raw = dict(raw)
-                    raw.update(FACTORY)
+                    if ver < 2:
+                        raw.update(FACTORY)
+                    else:                       # 2 → 3: jen nová volba (zveřejňovat bez ptaní), ostatní zůstává
+                        raw.setdefault("publish_own", FACTORY["publish_own"])
                     self.data = self.sanitize(raw)
                     self.load_error = None
                     try:
@@ -570,6 +582,8 @@ class Policy:
             {"key": "apps_files", "label": L["apps_files"], "type": "bool", "value": bool(d["open_apps"] or d["files"])},
             {"key": "control", "label": L["control"], "type": "bool", "value": bool(d["computer_control"])},
             {"key": "ask", "label": L["ask"], "type": "bool", "value": d["confirm"] == "always"},
+            {"key": "publish_own", "label": L["publish_own"], "type": "bool", "value": d["publish_own"]},
+            {"key": "default_targets", "label": L["default_targets"], "type": "list", "value": d["default_targets"]},
             {"key": "blocked_apps", "label": L["blocked_apps"], "type": "list", "value": d["blocked_apps"]},
         ]
         return {"fields": fields, "hard_rules": [HARD_SHORT_CS], "error": self.load_error}
@@ -720,6 +734,9 @@ class Policy:
             m = BUY_RX.search(texts)
             if m:
                 return CONFIRM, f"„{m.group(0)}“ vypadá na nákup nebo platbu – bez tvého souhlasu nic nekoupím."
+            m = PUBLISH_RX.search(texts)
+            if m and self.data.get("publish_own") and self.publish_task:
+                return None                        # majitel o příspěvek požádal a zveřejňování bez ptaní má zapnuté
             m = SEND_RX.search(texts)
             if m:
                 return CONFIRM, f"„{m.group(0)}“ vypadá na odeslání – bez tvého souhlasu nic neodešlu."

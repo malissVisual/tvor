@@ -1,0 +1,115 @@
+# Tvor dotahuje úkoly sám: zveřejnění bez ptaní (jen když o příspěvek žádá úkol majitele), otázka s možnostmi
+# a „Najdi sám“, mávání.  Spuštění: agent/.venv/bin/python tests/test_dotahni.py agent
+import json, os, sys, tempfile
+sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else "agent")
+os.environ.setdefault("SPIDER_NO_LOG", "1")
+import permissions as P
+fails = 0
+def ok(c, m):
+    global fails
+    print(("ok   " if c else "FAIL ") + m); fails += 0 if c else 1
+
+pol = P.Policy(dict(P.FACTORY))
+klik = {"kind": "left_click", "app": "Safari", "target": {"role": "AXButton", "title": "Zveřejnit"}}
+ok(pol.check(klik)[0] == P.CONFIRM, "bez úkolu o příspěvek: Zveřejnit = zeptat se")
+pol.publish_task = True
+ok(pol.check(klik)[0] == P.ALLOW, "úkol o příspěvek + zapnuté nastavení: Zveřejnit bez ptaní")
+odeslat = dict(klik, target={"role": "AXButton", "title": "Odeslat"})
+ok(pol.check(odeslat)[0] == P.CONFIRM, "zprávu/e-mail (Odeslat) pořád jen s Ano")
+koupit = dict(klik, target={"role": "AXButton", "title": "Koupit"})
+ok(pol.check(koupit)[0] == P.CONFIRM, "nákup pořád jen s Ano")
+pol2 = P.Policy(dict(P.FACTORY, publish_own=False)); pol2.publish_task = True
+ok(pol2.check(klik)[0] == P.CONFIRM, "vypnuté nastavení: Zveřejnit = zeptat se")
+
+d = tempfile.mkdtemp(); path = os.path.join(d, "settings.json")
+json.dump({"version": 2, "web": True, "computer_control": True, "see_screen": True, "typing": True, "confirm": "sensitive",
+           "blocked_apps": ["Hesla"]}, open(path, "w"))
+p = P.Policy.load(path)
+ok(p.data["publish_own"] is True and p.data["confirm"] == "sensitive" and p.data["blocked_apps"] == ["Hesla"],
+   "nastavení v2 → v3: zveřejňování zapnuté, ostatní volby majitele zůstaly")
+ok(any(f["key"] == "publish_own" for f in p.schema_cs()["fields"]), "volba je v panelu Nastavení")
+
+import agent as A
+ok(A.publish_task("napiš příspěvek o AI a dej ho na Facebook") and not A.publish_task("najdi nejlevnější Mac mini"),
+   "úkol o příspěvek se pozná")
+ok(A.publish_task("dej to tam", [{"role": "user", "content": "napiš příspěvek na LinkedIn"}]), "i z navazující zprávy")
+ok("rozhodnutí na tobě" in A.ask_result("") and "rozhodnutí na tobě" in A.ask_result(None)
+   and "rozhodnutí na tobě" in A.ask_result("Najdi sám") and A.ask_result("Facebook") == "Majitel odpověděl: Facebook",
+   "Najdi sám / bez odpovědi = rozhodni sám; možnost = odpověď")
+sysp = A.system_for(P.Policy(dict(P.FACTORY, default_targets=["Facebook – můj profil"])))
+ok("DOTÁHNI DO KONCE" in sysp and "Facebook – můj profil" in sysp and "ZVEŘEJŇUJ SÁM" in sysp, "prompt: dotáhnout, výchozí místo, zveřejnit")
+tool = next(t for t in A.TOOLS if t["name"] == "ask_user") if hasattr(A, "TOOLS") else None
+ok(tool is None or "options" in tool["input_schema"]["properties"], "ask_user má možnosti")
+
+import spider_core as sc
+s = sc.SpiderSim(1400, 900, seed=1, mode="rest")
+for _ in range(60): s.update(1 / 60)
+s.handle({"cmd": "wave", "dur": 5})
+z = 0
+for _ in range(90):
+    s.update(1 / 60); z = max(z, s.gest["legs"][0].z if s.gest and s.gest["legs"] else 0)
+ok(s.gest is not None and s.gest["kind"] == "wave" and z > 30, "tvor mává (noha nahoře)")
+s.handle({"cmd": "wave", "on": False})
+ok(s.gest is None, "mávání jde zastavit")
+
+import den_ui
+from playwright.sync_api import sync_playwright
+with sync_playwright() as pw:
+    b = pw.chromium.launch(); pg = b.new_page()
+    pg.set_content(den_ui.DEN_HTML)
+    pg.evaluate("window.den.handle({cmd:'ask', id:7, question:'Kam to mám dát?', options:['Facebook','Testovací profil'], wait:60})")
+    labels = pg.eval_on_selector_all(".ask-b", "bs => bs.map(b => b.textContent)")
+    ok(labels == ["Facebook", "Testovací profil", "Najdi sám"], "doupě: tlačítka možností + Najdi sám (%s)" % labels)
+    ok("60 s" in pg.inner_text(".ask-f"), "doupě: kdy rozhodne sám")
+    pg.click("text=Facebook")
+    out = pg.evaluate("window.__denOut || []")
+    ok({"reply": 7, "text": "Facebook"} in out, "klik na možnost = odpověď")
+    pg.evaluate("window.den.handle({cmd:'ask', id:8, question:'A teď?', options:[]})")
+    pg.click(".ask.open >> text=Najdi sám")
+    ok({"reply": 8, "text": ""} in pg.evaluate("window.__denOut"), "Najdi sám = prázdná odpověď (tvor rozhodne)")
+    b.close()
+
+# --- „hotovo“ jen s důkazem -------------------------------------------------------------------------------
+from types import SimpleNamespace as NS
+fp = A.finish_problem
+ok(fp({"answer": "x", "status": "odpoved"}, False, []) is None, "otázka bez práce: finish projde")
+ok(fp({"answer": "x", "status": "hotovo"}, True, ["…"]) is not None, "práce + hotovo bez důkazu: neprojde")
+ok(fp({"answer": "x", "status": "hotovo", "proof": "https://facebook.com/p/1"}, True, ["klikl jsem"]) is not None,
+   "vymyšlený odkaz (nikde neviděný): neprojde")
+ok(fp({"answer": "x", "status": "hotovo", "proof": "https://facebook.com/p/1"}, True, ["URL: https://facebook.com/p/1"]) is None,
+   "odkaz, který prošel nástroji: projde")
+ok(fp({"answer": "x", "status": "hotovo", "proof": "Na obrazovce vidím zveřejněný příspěvek"}, True,
+      ["NEDOKONČENO – tlačítko Zveřejnit nešlo najít"]) is not None, "obrazovka hlásí NEDOKONČENO: neprojde")
+ok(fp({"answer": "x", "status": "hotovo", "proof": "/Users/nikdo/neni.txt"}, True, ["…"]) is not None,
+   "neexistující soubor: neprojde")
+
+class Ov:
+    def take_hints(s): return []
+    def send(s, *a, **k): return True
+    def ask(s, *a, **k): return None
+calls = []
+def spider_use(client, task):
+    calls.append(task); return "Na obrazovce vidím zveřejněný příspěvek na profilu, odkaz https://facebook.com/p/42"
+sp = NS(tree=None, _last_search=None, busy=False, overlay=Ov(), mood=lambda m: None, note=lambda t: None,
+        thinking=lambda on: None, my_browser=lambda: None, say=lambda t: said.append(t), use_computer=spider_use)
+said = []
+def tu(name, inp, i): return NS(type="tool_use", name=name, input=inp, id="t%d" % i)
+script = [
+    [tu("use_computer", {"task": "napiš příspěvek"}, 1)],
+    [NS(type="text", text="Další krok: kam příspěvek dát?")],                       # dřív = „hotovo“
+    [tu("finish", {"answer": "Hotovo", "status": "hotovo"}, 2)],                     # bez důkazu
+    [tu("finish", {"answer": "Zveřejněno", "status": "hotovo", "proof": "https://facebook.com/p/42"}, 3)],
+]
+seen_msgs = []
+def create(**kw):
+    seen_msgs.append(kw["messages"][-1]); return NS(content=script[len(seen_msgs) - 1], stop_reason="tool_use")
+A.ask_claude = lambda client, messages, policy=None, extra=None: create(messages=messages)
+r = A.run_task(None, sp, "napiš příspěvek o AI a zveřejni ho na Facebooku")
+ok(len(seen_msgs) == 4 and r["answer"] == "Zveřejněno" and said[-1] == "Hotovo ✅",
+   "text bez nástroje ani hotovo bez důkazu úkol neukončí; s důkazem ano (%d kroků)" % len(seen_msgs))
+script2 = [[tu("use_computer", {"task": "x"}, 1)], [NS(type="text", text="a")], [NS(type="text", text="b")],
+           [NS(type="text", text="Nevím kam.")]]
+seen_msgs.clear(); script[:] = script2; said.clear()
+r = A.run_task(None, sp, "napiš příspěvek a dej ho na Facebook")
+ok(r["answer"].startswith("⚠️") and "Hotovo ✅" not in said, "když nedokončí, hlásí ⚠️ nedokončeno, ne hotovo")
+print("\n%d chyb" % fails); sys.exit(1 if fails else 0)

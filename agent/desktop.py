@@ -346,6 +346,7 @@ class _Mac:
         sig(ax, "AXUIElementCopyElementAtPosition", I32, V, ctypes.c_float, ctypes.c_float, P(V))
         sig(ax, "AXUIElementGetPid", I32, V, P(I32))
         sig(ax, "AXUIElementSetMessagingTimeout", I32, V, ctypes.c_float)
+        sig(ax, "AXUIElementPerformAction", I32, V, V)
 
         sig(iio, "CGImageDestinationCreateWithData", V, V, V, SZ, V)
         sig(iio, "CGImageDestinationAddImage", None, V, V, V)
@@ -730,6 +731,72 @@ class MacDesktop:
                                                        self.m.kCFBooleanTrue)
                 self._ax_enabled.add(pid)
         return el
+
+    # ---------------- cookie / souhlasová okna bez JavaScriptu (Safari bez „JavaScript z Apple Events“)
+    CONSENT_ACCEPT = ("přijmout vše", "přijmout všechny", "přijmout všechna", "povolit vše", "povolit všechny",
+                      "souhlasím se vším", "přijmout a zavřít", "souhlasím a pokračovat", "souhlasím", "přijmout",
+                      "souhlas a zavřít", "rozumím", "accept all", "allow all", "accept and continue", "i agree",
+                      "agree", "accept", "ok, rozumím")
+    CONSENT_REJECT = ("odmítnout vše", "odmítnout", "nesouhlasím", "reject all", "reject", "decline all", "decline")
+
+    def press_consent_button(self, pid, window_title=None, max_nodes=6000, deadline_s=4.0):
+        """Najde ve stromu přístupnosti okna aplikace (pid) tlačítko souhlasového okna (přijmout vše, jinak
+        odmítnout) a stiskne ho (AXPress) – bez myši a bez JavaScriptu.  → popisek tlačítka, nebo None."""
+        import time as _t
+        app = self._app_element(pid)
+        if not app:
+            return None
+        end = _t.monotonic() + deadline_s
+        found = {}                                     # slovo → (pořadí, prvek) – prvky drží pole, ze kterých jsou
+        keep = []                                      # pole dětí uvolníme až na konci
+        seen = [0]
+        words = [(w, i) for i, w in enumerate(self.CONSENT_ACCEPT)] + \
+                [(w, 100 + i) for i, w in enumerate(self.CONSENT_REJECT)]
+
+        def label(el):
+            for attr in ("AXTitle", "AXDescription"):
+                t = self._ax_str(el, attr)
+                if t and t.strip():
+                    return " ".join(t.split()).lower()
+            return ""
+
+        def walk(el, depth):
+            if seen[0] > max_nodes or depth > 80 or _t.monotonic() > end:
+                return
+            seen[0] += 1
+            if self._ax_str(el, "AXRole") in ("AXButton", "AXLink"):
+                t = label(el)
+                for w, rank in words:
+                    if t == w and (w not in found or rank < found[w][0]):
+                        found[w] = (rank, el)
+                return
+            kids = self._ax_copy(el, "AXChildren")
+            if not kids:
+                return
+            keep.append(kids)
+            for i in range(self.m.cf.CFArrayGetCount(kids)):
+                walk(self.m.cf.CFArrayGetValueAtIndex(kids, i), depth + 1)
+
+        wins = self._ax_copy(app, "AXWindows")
+        try:
+            if wins:
+                n = self.m.cf.CFArrayGetCount(wins)
+                order = list(range(n))
+                if window_title:                       # tvorovo okno napřed (podle titulku stránky)
+                    order.sort(key=lambda i: 0 if (self._ax_str(self.m.cf.CFArrayGetValueAtIndex(wins, i), "AXTitle")
+                                                   or "").strip() == window_title.strip() else 1)
+                for i in order[:3]:
+                    walk(self.m.cf.CFArrayGetValueAtIndex(wins, i), 0)
+                    if found:
+                        break
+            if not found:
+                return None
+            w, (rank, el) = min(found.items(), key=lambda kv: kv[1][0])
+            ok = self.m.ax.AXUIElementPerformAction(el, self.m.cfstr("AXPress")) == 0
+            return w if ok else None
+        finally:
+            self.m.release(*keep)
+            self.m.release(wins, app)
 
     def app_info(self, pid):
         """pid → {"name", "bundle_id", "pid"} (NSRunningApplication, jinak Info.plist z cesty procesu)."""

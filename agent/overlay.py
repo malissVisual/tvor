@@ -435,7 +435,13 @@ class PanelController(NSObject):
         except Exception:
             report("bubbleSend")
 
-    def bubbleSkip_(self, sender):          # "Rozhodni sám" / Zavřít
+    def bubbleOpt_(self, sender):           # a quick answer in the bubble
+        try:
+            self.owner.bubble_option(int(sender.tag()))
+        except Exception:
+            report("bubbleOpt")
+
+    def bubbleSkip_(self, sender):          # "Najdi sám" / Zavřít
         try:
             self.owner.bubble_skip()
         except Exception:
@@ -748,6 +754,7 @@ class Panel:
         self.confirm_win = self.confirm_id = None
         self.bubble_win = self.bubble_field = None      # talk bubble next to the creature (question / owner's note)
         self.bubble_ask = None                          # id of the question shown in the bubble (None = owner's note)
+        self.bubble_opts = []                           # quick answers shown in the bubble (ask options)
         self.settings_win = self.settings = None
         self.perm_win = None
         self._retired = []                   # closed dialogs stay referenced for a while (see _retire)
@@ -957,7 +964,7 @@ class Panel:
             self.button.setTitle_("Odpovědět")
             self.update_buttons()
             try:                                 # the same question pops out of the creature itself
-                self.show_bubble(ask_id=m.get("id"), question=q)
+                self.show_bubble(ask_id=m.get("id"), question=q, options=m.get("options"), wait=m.get("wait"))
             except Exception:
                 report("bubbleAsk")
             self.show(focus=self.task_field)
@@ -1149,19 +1156,38 @@ class Panel:
         except Exception:
             report("nearCreature")
 
-    def show_bubble(self, ask_id=None, question=None):
+    def show_bubble(self, ask_id=None, question=None, options=None, wait=None):
         """Talk bubble at the creature.  ask_id set = the creature's question (answer goes back as its reply);
         otherwise the owner clicked the creature and writes to it: a new task when idle, a note for the
-        running task when busy."""
+        running task when busy.  options = quick answers (one button each, above the field)."""
         self.close_bubble()
-        w, h, m = BUBBLE_W, BUBBLE_H, 14.0
         asking = ask_id is not None
+        opts = [" ".join(str(o).split())[:40] for o in (options or []) if str(o).strip()][:4] if asking else []
+        rows = (len(opts) + 1) // 2
+        w, m = BUBBLE_W, 14.0
+        h = BUBBLE_H + rows * 36.0 + (18.0 if asking and wait else 0.0)
         p = _dialog("Tvor se ptá" if asking else "Napiš tvorovi", w, h, nonactivating=True)
         p._cancel_cb = self.bubble_skip
         cv = p.contentView()
         text = str(question or "").strip() if asking else (
             "Píšu si to k tomu, co právě dělám." if self.busy else "Co pro tebe mám udělat?")
-        cv.addSubview_(_wrap_label(NSMakeRect(m, 82, w - 2 * m, h - 82 - 10), text[:400], 13.0))
+        base = 82.0 + rows * 36.0
+        hint_h = 18.0 if asking and wait else 0.0
+        cv.addSubview_(_wrap_label(NSMakeRect(m, base + hint_h, w - 2 * m, h - base - hint_h - 10), text[:400], 13.0))
+        if hint_h:
+            cv.addSubview_(_wrap_label(NSMakeRect(m, base, w - 2 * m, hint_h),
+                                       "Když neodpovíš do %d s, rozhodnu sám." % int(wait), 11.0))
+        self.bubble_opts = opts
+        bw = (w - 2 * m - 8) / 2.0
+        for k, o in enumerate(opts):             # quick answers: two per row, the first one top left
+            r, col = divmod(k, 2)
+            b = _button(NSMakeRect(m + col * (bw + 8), 82 + (rows - 1 - r) * 36.0, bw, 30), o, "bubbleOpt:",
+                        self.ctrl)
+            try:
+                b.setTag_(k)
+            except Exception:
+                pass
+            cv.addSubview_(b)
         field = NSTextField.alloc().initWithFrame_(NSMakeRect(m, 50, w - 2 * m, 24))
         field.setPlaceholderString_("Odpověz tvorovi…" if asking else "Napiš mu…")
         field.setTarget_(self.ctrl)
@@ -1173,7 +1199,7 @@ class Panel:
             pass
         cv.addSubview_(field)
         cv.addSubview_(_button(NSMakeRect(w - m - 100, 10, 100, 30), "Odeslat", "bubbleSend:", self.ctrl, key=""))
-        cv.addSubview_(_button(NSMakeRect(m, 10, 130, 30), "Rozhodni sám" if asking else "Zavřít", "bubbleSkip:",
+        cv.addSubview_(_button(NSMakeRect(m, 10, 130, 30), "Najdi sám" if asking else "Zavřít", "bubbleSkip:",
                                self.ctrl, key="\x1b"))
         self.bubble_win, self.bubble_field, self.bubble_ask = p, field, ask_id
         self.near_creature(p, w, h)
@@ -1209,6 +1235,17 @@ class Panel:
             self.handle({"cmd": "user", "text": text})
             self.set_busy(True)
             self.owner.emit({"task": text})
+
+    def bubble_option(self, k):
+        """A quick answer button in the bubble = that text as the reply."""
+        opts = getattr(self, "bubble_opts", None) or []
+        ask_id = self.bubble_ask
+        if self.bubble_win is None or ask_id is None or not 0 <= int(k) < len(opts):
+            return
+        text = opts[int(k)]
+        self.close_bubble()
+        self.handle({"cmd": "ask_close", "id": ask_id})
+        self.owner.emit({"reply": ask_id, "text": text})
 
     def bubble_skip(self):
         ask_id = self.bubble_ask

@@ -168,6 +168,12 @@ button:focus:not(:focus-visible),[role=link]:focus:not(:focus-visible){outline:n
 .ask.open{box-shadow:inset 0 0 0 1.5px rgba(93,255,158,.8),0 0 0 4px rgba(93,255,158,.09),0 0 28px rgba(93,255,158,.20)}
 .ask-q{font:500 14.5px/1.45 var(--round);color:#f3fff8;white-space:pre-wrap;overflow-wrap:anywhere}
 .ask-f{margin-top:6px;font-size:12px;line-height:1.35;color:var(--glow)}
+.ask-o{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.ask-b{font:500 13px/1.2 var(--round);color:#f3fff8;background:rgba(93,255,158,.12);border:1px solid rgba(93,255,158,.45);
+  border-radius:999px;padding:6px 12px;cursor:pointer}
+.ask-b:hover{background:rgba(93,255,158,.24)}
+.ask-self{background:transparent;border-style:dashed}
+.ask.closed .ask-o{display:none}
 .ask.closed{opacity:.55}
 .ask.closed .ask-f{color:var(--mist)}
 
@@ -701,10 +707,32 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     taskSign();
     closeAsk(null);
     closeHoard(false);                     // what it finds after the question hangs on a new thread below it
-    var card = el('div', 'ask sel open'), foot = el('div', 'ask-f', 'Odpověz dole a zmáčkni Enter.');
+    var card = el('div', 'ask sel open'), wait = Math.round(+m.wait || 0);
+    var foot = el('div', 'ask-f', 'Vyber, napiš vlastní odpověď dole, nebo nech na tvorovi.' +
+                  (wait > 0 ? ' Když neodpovíš do ' + wait + ' s, rozhodne sám.' : ''));
+    var opts = el('div', 'ask-o'), list = (m.options && m.options.length ? m.options : []).slice(0, 4);
     card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Otázka od tvora');
-    card.appendChild(el('div', 'ask-q', q)); card.appendChild(foot);
+    card.appendChild(el('div', 'ask-q', q));
     S.ask = { id: m.id == null ? null : m.id, card: card, foot: foot };
+    function pick(text, label) {           // a quick answer: "Najdi sám" = an empty reply (the creature decides)
+      var a = S.ask;
+      if (!a) return;
+      addMe(label);
+      post({ reply: a.id, text: text });
+      a.foot.hidden = true;
+      closeAsk(null, true);
+    }
+    list.forEach(function (o) {
+      var t = trim(clean(o, 60));
+      if (!t) return;
+      var b = el('button', 'ask-b', t); b.type = 'button';
+      b.addEventListener('click', function () { pick(t, t); });
+      opts.appendChild(b);
+    });
+    var self = el('button', 'ask-b ask-self', 'Najdi sám'); self.type = 'button';
+    self.addEventListener('click', function () { pick('', 'Najdi sám'); });
+    opts.appendChild(self);
+    card.appendChild(opts); card.appendChild(foot);
     add(card, true); render(); focusInput();
   }
 
