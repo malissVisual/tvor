@@ -732,6 +732,68 @@ class MacDesktop:
                 self._ax_enabled.add(pid)
         return el
 
+    # ---------------- vyskakovací okna: co je to za dialog a jaká má tlačítka
+    DIALOG_SUBROLES = ("AXDialog", "AXSystemDialog", "AXFloatingWindow", "AXSystemFloatingWindow")
+
+    def dialog_info(self, max_nodes=500):
+        """Vyskočilo v aplikaci v popředí okno/dialog (list, upozornění, „Uložit změny?“)?  → {"app", "title",
+        "text": [...], "buttons": [...]} | None.  Jen čte strom přístupnosti, nic nemačká."""
+        front = self.frontmost_app()
+        if not front or not front.get("pid"):
+            return None
+        app = self._app_element(front["pid"])
+        if not app:
+            return None
+        win = self._ax_copy(app, "AXFocusedWindow")
+        keep = []
+        try:
+            if not win:
+                return None
+            target = None
+            sub = self._ax_str(win, "AXSubrole") or ""
+            if sub in self.DIALOG_SUBROLES or (self._ax_str(win, "AXRole") or "") == "AXSheet":
+                target = win
+            kids = self._ax_copy(win, "AXChildren")
+            if kids:
+                keep.append(kids)
+                for i in range(self.m.cf.CFArrayGetCount(kids)):
+                    k = self.m.cf.CFArrayGetValueAtIndex(kids, i)
+                    if self._ax_str(k, "AXRole") == "AXSheet":
+                        target = k                     # list (sheet) přes okno má přednost
+                        break
+            if target is None:
+                return None
+            texts, buttons, seen = [], [], [0]
+
+            def walk(el, depth):
+                if seen[0] > max_nodes or depth > 12:
+                    return
+                seen[0] += 1
+                role = self._ax_str(el, "AXRole") or ""
+                if role == "AXStaticText":
+                    v = " ".join((self._ax_str(el, "AXValue") or "").split())
+                    if v and len(texts) < 6:
+                        texts.append(v[:200])
+                elif role in ("AXButton", "AXPopUpButton", "AXCheckBox"):
+                    t = " ".join((self._ax_str(el, "AXTitle") or self._ax_str(el, "AXDescription") or "").split())
+                    if t and len(buttons) < 10:
+                        buttons.append(t[:60])
+                    return
+                ch = self._ax_copy(el, "AXChildren")
+                if ch:
+                    keep.append(ch)
+                    for i in range(self.m.cf.CFArrayGetCount(ch)):
+                        walk(self.m.cf.CFArrayGetValueAtIndex(ch, i), depth + 1)
+
+            walk(target, 0)
+            if not texts and not buttons:
+                return None
+            return {"app": front.get("name"), "title": (self._ax_str(win, "AXTitle") or "")[:120],
+                    "text": texts, "buttons": buttons}
+        finally:
+            self.m.release(*keep)
+            self.m.release(win, app)
+
     # ---------------- cookie / souhlasová okna bez JavaScriptu (Safari bez „JavaScript z Apple Events“)
     CONSENT_ACCEPT = ("přijmout vše", "přijmout všechny", "přijmout všechna", "povolit vše", "povolit všechny",
                       "souhlasím se vším", "přijmout a zavřít", "souhlasím a pokračovat", "souhlasím", "přijmout",

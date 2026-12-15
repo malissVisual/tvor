@@ -881,11 +881,12 @@ class Overlay:
                             self._hints.append(text)
                     elif m.get("stop"):                  # tlačítko Stop / Esc v panelu → konec ÚKOLU
                         if self.task_active:
+                            CA.STOP_WHY[0] = "Stop/Esc v panelu"
                             self.stop_task()
                     elif m.get("quit"):
                         self.quit_requested = True
                         if self.task_active:             # zavřený panel / Cmd+Q: ani ovládání plochy nepokračuje
-                            CA.request_stop()
+                            CA.request_stop("panel zavřen")
                         self.inbox.put({"quit": True})
                     elif any(k in m for k in self.INBOX_KEYS):
                         self.inbox.put(m)
@@ -1790,7 +1791,7 @@ class Spider:
         if self.overlay.quit_requested or STOP.is_set():
             raise UserQuit()
         if CA.STOP.is_set():                 # Stop / Esc / majitel sáhl na myš → konec úkolu (ne aplikace)
-            raise TaskStopped()
+            raise TaskStopped(CA.STOP_WHY[0])
 
     def check_alive(self):
         try:
@@ -3235,9 +3236,14 @@ def run_task(client, spider, task, history=None, extra=None):
     t0 = time.monotonic()
     n0 = len(CA.STEP_LOG)
     r = None
+    err = None
     try:
         r = _run_task(client, spider, task, history, extra)
         return r
+    except BaseException as e:
+        err = "%s: %s" % (type(e).__name__, str(e)[:300])
+        dlog("úkol skončil výjimkou:", err)
+        raise
     finally:
         path = os.getenv("SPIDER_RESULT_FILE")
         if path:
@@ -3249,7 +3255,7 @@ def run_task(client, spider, task, history=None, extra=None):
                                         "pc_steps": len(steps),
                                         "pc_model_s": round(sum(x["model_s"] for x in steps), 1),
                                         "pc_akce_s": round(sum(x["akce_s"] for x in steps), 1),
-                                        "said": getattr(spider, "_last_said", None)}, ensure_ascii=False) + "\n")
+                                        "said": getattr(spider, "_last_said", None), "error": err}, ensure_ascii=False) + "\n")
             except Exception:
                 pass
 
@@ -3614,6 +3620,7 @@ class App:
         """Esc (globálně) – ukončí běžící úkol; mimo úkol se ignoruje."""
         if not self.running:
             return
+        CA.STOP_WHY[0] = "Esc (klávesnice)"
         if self.overlay.on:
             self.overlay.stop_task()
         else:
