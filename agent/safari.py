@@ -1,0 +1,346 @@
+# -*- coding: utf-8 -*-
+"""
+safari.py – tvor pracuje v majitelově Safari (jeho přihlášení, jeho účty), ne ve vlastním prohlížeči.
+
+Ovládá se přes AppleScript (osascript).  Tvor má v Safari vlastní OKNO – ostatní okna a karty majitele nechává
+být – a v něm otevírá adresy a čte text i zdroj stránky.  Klikání a psaní na stránkách dělá nástroj use_computer.
+
+Co musí povolit majitel (tvor to za něj nedělá):
+  * macOS se poprvé zeptá, jestli smí Terminál ovládat Safari (Automatizace).  Bez toho → NotAllowed a tvor
+    pracuje dál ve svém okně.
+  * Posouvání stránky, zavírání cookie lišt a přesné souřadnice chtějí JavaScript z Apple Events
+    (Safari → Nastavení → Pokročilé → „Zobrazit funkce pro vývojáře webu“ → Vývojář → „Povolit JavaScript
+    z Apple Events“).  Bez toho se dá otevírat a číst, jen se stránka sama neposouvá.
+"""
+import html as html_mod
+import os
+import re
+import subprocess
+import time
+import unicodedata
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+BASE = HERE
+CHOICE_NAME = "prohlizec.txt"                 # volba majitele: safari | chromium (příkazy „pracuj v safari“ …)
+SAFARI_ID = "com.apple.safari"
+SETTLE = (0.8, 0.5)                           # čekání na načtení: první pauza a krok kontroly (s)
+ENGINES = (("DuckDuckGo", "https://html.duckduckgo.com/html/?q={q}", "duckduckgo.com"),
+           ("Bing", "https://www.bing.com/search?q={q}", "bing.com"))
+
+
+class SafariError(Exception):
+    """Safari neudělalo, co mělo (zavřené okno, chyba skriptu, vypršel čas)."""
+
+
+class NotAllowed(SafariError):
+    """macOS nedovolil ovládat Safari (Soukromí a zabezpečení → Automatizace)."""
+
+
+def osa(script, *args, timeout=30, lang=None):
+    """Spustí AppleScript (nebo JXA) a vrátí jeho výsledek jako text.  Argumenty jdou mimo text skriptu
+    (on run argv) – adresa ani dotaz se do skriptu nikdy nelepí."""
+    cmd = ["osascript"] + (["-l", lang] if lang else []) + ["-e", script] + [str(a) for a in args]
+    try:
+        r = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout)
+    except subprocess.TimeoutExpired:
+        raise SafariError("Safari neodpovědělo včas")
+    except OSError as e:
+        raise SafariError("osascript nejde spustit: %s" % e)
+    if r.returncode != 0:
+        err = " ".join((r.stderr or "").split())
+        if "-1743" in err or "not authorized to send apple events" in err.lower():
+            raise NotAllowed(err[:300])
+        raise SafariError(err[:300] or "neznámá chyba")
+    out = r.stdout
+    return out[:-1] if out.endswith("\n") else out
+
+
+# --------------------------------------------------------------------------------------- volba prohlížeče
+def _norm(s):
+    s = unicodedata.normalize("NFD", str(s or "").lower())
+    s = "".join(ch for ch in s if unicodedata.category(ch) != "Mn")
+    return " ".join(re.sub(r"[^a-z0-9 ]+", " ", s).split())
+
+
+def prikaz(task):
+    """„pracuj v safari“ / „pracuj ve svém okně“ → "safari" | "chromium" | None (běžný úkol)."""
+    t = _norm(task)
+    if t in ("pracuj v safari", "pouzivej safari", "pracuj v mem prohlizeci", "pouzivej muj prohlizec", "safari"):
+        return "safari"
+    if t in ("pracuj ve svem okne", "pracuj ve svem prohlizeci", "pouzivej svuj prohlizec", "vlastni prohlizec", "nepouzivej safari"):
+        return "chromium"
+    return None
+
+
+def uloz_volbu(choice):
+    try:
+        with open(os.path.join(BASE, CHOICE_NAME), "w", encoding="utf-8") as f:
+            f.write(choice + "\n")
+    except Exception:
+        pass
+
+
+def volba():
+    """Co si majitel vybral: "safari" | "chromium" | "auto" (SPIDER_BROWSER má přednost před souborem)."""
+    v = (os.getenv("SPIDER_BROWSER") or "").strip().lower()
+    if v not in ("safari", "chromium", "auto"):
+        try:
+            with open(os.path.join(BASE, CHOICE_NAME), encoding="utf-8") as f:
+                v = f.read().strip().lower()
+        except Exception:
+            v = "auto"
+    return v if v in ("safari", "chromium") else "auto"
+
+
+DEFAULT_JXA = ("ObjC.import('AppKit'); var u = $.NSWorkspace.sharedWorkspace.URLForApplicationToOpenURL("
+               "$.NSURL.URLWithString('https://example.com')); "
+               "u.isNil() ? '' : ObjC.unwrap($.NSBundle.bundleWithURL(u).bundleIdentifier)")
+
+
+def default_browser():
+    """Identifikátor výchozího prohlížeče majitele (malými písmeny), nebo "" když se to nepovede zjistit."""
+    try:
+        return osa(DEFAULT_JXA, lang="JavaScript", timeout=10).strip().lower()
+    except Exception:
+        return ""
+
+
+def chce_safari(is_mac, headless):
+    """Má tvor pracovat v Safari?  Výslovná volba platí vždy; jinak na Macu ano, pokud výchozí prohlížeč
+    majitele není prokazatelně jiný (v jiných zatím pracovat neumí)."""
+    v = volba()
+    if v == "safari":
+        return True
+    if v == "chromium" or not is_mac or headless:
+        return False
+    d = default_browser()
+    return d in ("", SAFARI_ID)
+
+
+# --------------------------------------------------------------------------------------- AppleScript
+S_NEW = '''on run argv
+  tell application "Safari"
+    activate
+    make new document with properties {URL:(item 1 of argv)}
+    delay 0.4
+    set w to front window
+    try
+      set bounds of w to {(item 2 of argv) as integer, (item 3 of argv) as integer, (item 4 of argv) as integer, (item 5 of argv) as integer}
+    end try
+    return (id of w) as text
+  end tell
+end run'''
+S_OPEN = '''on run argv
+  tell application "Safari"
+    set w to window id ((item 1 of argv) as integer)
+    set URL of current tab of w to (item 2 of argv)
+    set index of w to 1
+    activate
+  end tell
+end run'''
+S_INFO = '''on run argv
+  tell application "Safari"
+    set t to current tab of window id ((item 1 of argv) as integer)
+    set u to URL of t
+    if u is missing value then set u to ""
+    set n to name of t
+    if n is missing value then set n to ""
+    return u & linefeed & n
+  end tell
+end run'''
+S_TEXT = '''on run argv
+  tell application "Safari"
+    set x to text of current tab of window id ((item 1 of argv) as integer)
+    if x is missing value then return ""
+    return x
+  end tell
+end run'''
+S_SOURCE = '''on run argv
+  tell application "Safari"
+    set x to source of current tab of window id ((item 1 of argv) as integer)
+    if x is missing value then return ""
+    return x
+  end tell
+end run'''
+S_JS = '''on run argv
+  tell application "Safari"
+    set x to do JavaScript (item 2 of argv) in current tab of window id ((item 1 of argv) as integer)
+    if x is missing value then return ""
+    return x as text
+  end tell
+end run'''
+S_BOUNDS = '''on run argv
+  tell application "Safari"
+    set b to bounds of window id ((item 1 of argv) as integer)
+    return ((item 1 of b) as text) & "," & ((item 2 of b) as text) & "," & ((item 3 of b) as text) & "," & ((item 4 of b) as text)
+  end tell
+end run'''
+
+
+class Safari:
+    """Tvorovo okno v majitelově Safari."""
+
+    def __init__(self, rect=None, run=None, sleep=time.sleep):
+        self.run = run or osa                 # run(script, *args) → text; testy dosazují vlastní
+        self.sleep = sleep
+        self.rect0 = rect                     # (x, y, w, h) kam okno postavit (vedle doupěte)
+        self.win = None                       # id okna v Safari
+        self.js_ok = None                     # None = nezkoušeno, True/False = JavaScript z Apple Events jde/nejde
+
+    # --- okno ----------------------------------------------------------------------------------------
+    def _new(self, url):
+        x, y, w, h = self.rect0 or (460, 80, 940, 700)
+        out = self.run(S_NEW, url, int(x), int(y), int(x + w), int(y + h))
+        try:
+            self.win = int(str(out).strip())
+        except ValueError:
+            raise SafariError("Safari nevrátilo číslo okna (%r)" % str(out)[:60])
+
+    def open(self, url, timeout=20.0):
+        """Otevře adresu v tvorově okně (když okno není nebo ho majitel zavřel, udělá nové) a počká na načtení."""
+        if self.win is None:
+            self._new(url)
+        else:
+            try:
+                self.run(S_OPEN, self.win, url)
+            except NotAllowed:
+                raise
+            except SafariError:               # okno je pryč → nové
+                self.win = None
+                self._new(url)
+        self.wait(timeout)
+
+    def wait(self, timeout=20.0):
+        """Počká, až se text stránky ustálí (dvakrát po sobě stejná délka).  Nenačtená stránka nevadí – čte se, co je."""
+        end = time.monotonic() + timeout
+        self.sleep(SETTLE[0])
+        last, same = -1, 0
+        while time.monotonic() < end:
+            try:
+                n = len(self.text())
+            except NotAllowed:
+                raise
+            except SafariError:
+                n = -1
+            same = same + 1 if (n == last and n > 0) else 0
+            if same >= 2:
+                return True
+            last = n
+            self.sleep(SETTLE[1])
+        return False
+
+    def info(self):
+        out = self.run(S_INFO, self.win)
+        url, _, title = str(out).partition("\n")
+        return url.strip(), " ".join(title.split())
+
+    def text(self):
+        return str(self.run(S_TEXT, self.win, timeout=30))
+
+    def source(self):
+        return str(self.run(S_SOURCE, self.win, timeout=30))
+
+    def rect(self):
+        """(x, y, w, h) okna na obrazovce (počátek vlevo nahoře) – kam má tvor dojít."""
+        try:
+            a = [float(v) for v in str(self.run(S_BOUNDS, self.win)).replace(" ", "").split(",")]
+            if len(a) == 4 and a[2] > a[0] and a[3] > a[1]:
+                return a[0], a[1], a[2] - a[0], a[3] - a[1]
+        except NotAllowed:
+            raise
+        except Exception:
+            pass
+        return self.rect0 or (460, 80, 940, 700)
+
+    def js(self, code):
+        """JavaScript na stránce; None = Safari to nedovolí (vypnuté „Povolit JavaScript z Apple Events“) – pak už
+        se to znovu nezkouší."""
+        if self.js_ok is False:
+            return None
+        try:
+            out = self.run(S_JS, self.win, code)
+            self.js_ok = True
+            return str(out)
+        except NotAllowed:
+            raise
+        except SafariError:
+            if self.js_ok is None:
+                self.js_ok = False
+            return None
+
+    def scroll(self, dy):
+        return self.js("window.scrollBy({top: %d, behavior: 'smooth'}); 1" % int(dy)) is not None
+
+
+# --------------------------------------------------------------------------------------- výsledky hledání
+def strip_tags(s):
+    s = re.sub(r"<(script|style)\b.*?</\1>", " ", str(s or ""), flags=re.S | re.I)
+    return " ".join(html_mod.unescape(re.sub(r"<[^>]+>", " ", s)).split())
+
+
+def _attr(tag, name):
+    m = re.search(r'\b%s\s*=\s*"([^"]*)"|\b%s\s*=\s*\'([^\']*)\'' % (name, name), tag, re.I)
+    return html_mod.unescape(m.group(1) if m.group(1) is not None else m.group(2)) if m else ""
+
+
+def _href(h):
+    h = h.strip()
+    return "https:" + h if h.startswith("//") else h
+
+
+def parse_results(src, limit=8):
+    """Výsledky hledání ze zdroje stránky (DuckDuckGo html, Bing, jinak obecně odkazy ven).
+    → [{"title", "href", "snippet"}]; href může být přesměrovávací odkaz vyhledávače (rozbalí ho agent)."""
+    src = str(src or "")
+    out, seen = [], set()
+
+    def add(title, href, snippet=""):
+        title, href = strip_tags(title)[:200], _href(href)
+        if title and href.startswith("http") and href not in seen and len(out) < limit:
+            seen.add(href)
+            out.append({"title": title, "href": href, "snippet": strip_tags(snippet)[:300]})
+
+    anchors = [(m.group(1), m.group(2)) for m in re.finditer(r"<a\b([^>]*)>(.*?)</a>", src, re.S | re.I)]
+    # DuckDuckGo (html): <a class="result__a" href="//duckduckgo.com/l/?uddg=…">název</a> … <a class="result__snippet">úryvek</a>
+    titles = [(a, inner) for a, inner in anchors if "result__a" in _attr(a, "class")]
+    if titles:
+        snips = [inner for a, inner in anchors if "result__snippet" in _attr(a, "class")]
+        snips += re.findall(r'<div[^>]*class="[^"]*result__snippet[^"]*"[^>]*>(.*?)</div>', src, re.S | re.I)
+        for i, (a, inner) in enumerate(titles):
+            add(inner, _attr(a, "href"), snips[i] if i < len(snips) else "")
+        return out
+    # Bing: <li class="b_algo"> <h2><a href="…">název</a></h2> … <p>úryvek</p>
+    blocks = re.split(r'<li[^>]*class="[^"]*\bb_algo\b[^"]*"', src, flags=re.I)[1:]
+    for b in blocks:
+        m = re.search(r"<h2[^>]*>\s*<a\b([^>]*)>(.*?)</a>", b, re.S | re.I)
+        p = re.search(r"<p\b[^>]*>(.*?)</p>", b, re.S | re.I)
+        if m:
+            add(m.group(2), _attr(m.group(1), "href"), p.group(1) if p else "")
+    if out:
+        return out
+    # cokoli jiného: odkazy ven s rozumným textem
+    for a, inner in anchors:
+        href, title = _href(_attr(a, "href")), strip_tags(inner)
+        if len(title) >= 15 and href.startswith("http") and not re.search(r"duckduckgo\.com|bing\.com|microsoft\.com|google\.", href):
+            add(title, href)
+    return out
+
+
+def blocked(src, text):
+    """Vyhledávač chce ověření (captcha), místo výsledků."""
+    t = (str(text or "") + " " + str(src or "")[:4000]).lower()
+    return any(k in t for k in ("anomaly", "captcha", "unusual traffic", "are you a robot", "nejste robot"))
+
+
+def clean_text(text, limit):
+    """Text stránky pro model: bez prázdných řádků navíc, zkrácený."""
+    lines = [" ".join(ln.split()) for ln in str(text or "").splitlines()]
+    out, blank = [], False
+    for ln in lines:
+        if ln:
+            out.append(ln)
+            blank = False
+        elif not blank and out:
+            out.append("")
+            blank = True
+    return "\n".join(out).strip()[:limit]

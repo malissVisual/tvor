@@ -1,0 +1,1178 @@
+"""
+den_ui.py - the creature's den ("doupě"): the conversation window as ONE self-contained HTML page.
+
+overlay.py loads DEN_HTML into a WKWebView inside the launcher panel (DenPanel).  The page needs no
+network at all (a Content-Security-Policy forbids every load) and every string that comes from the
+web or from the model is inserted as TEXT (textContent / text nodes) - never as HTML.
+
+host -> page   window.den.handle(msg)
+    {cmd:"status",text}                    line under the title
+    {cmd:"user",text}                      a task that did not come from this window (owner bubble)
+    {cmd:"note",title,url,snippet[,kind]}  a finding ("found" = search hit, "read" = page it has read)
+    {cmd:"ask",id,question}                the creature asks; the owner answers in the input below
+    {cmd:"ask_close"[,id]}                 the question is no longer needed
+    {cmd:"answer",text,sources[,kind]}     the composed answer (markdown-lite) + source chips;
+                                           kind "error" / "stopped" (or a leading warning sign) = error card
+    {cmd:"busy",on}  {cmd:"computer",on}   working / controlling the Mac (send button becomes Stop)
+    {cmd:"need_key"[,error]}               API-key card
+    {cmd:"queue",items,summary[,note]}     drafts waiting for the owner (approve / edit / drop)
+    {cmd:"focus"}                          put the caret into the input
+    {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
+
+page -> host   window.webkit.messageHandlers.den.postMessage(obj)   (no host: pushed to window.__denOut)
+    {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {open:url}
+    {log:text}
+
+The host only trusts the den after both directions worked once: the page says {ready:true}, the host
+evaluates a ping, the page answers {pong:true}.
+"""
+
+DEN_W, DEN_H = 440, 620                 # default size of the den (the window is resizable)
+DEN_MIN_W, DEN_MIN_H = 340, 420
+DEN_BG = (0.027, 0.035, 0.043)          # #07090b - the window behind the page (no white flash)
+
+DEN_HTML = r"""<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-doupe'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'">
+<title>Doupě</title>
+<style>
+:root{
+  --ink:#07090b; --bone:#e8f1ec; --mist:#97a9a2; --dim:#64746e;
+  --glow:#5dff9e; --teal:#2ec4aa; --teal-soft:#7fd9c6; --coral:#ff8f7a; --amber:#ffd27a;
+  --glass:rgba(255,255,255,.045); --glass-hi:rgba(255,255,255,.08);
+  --line:rgba(160,255,220,.12);
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Inter","Segoe UI",Roboto,sans-serif;
+  --round:ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,system-ui,"Inter","Segoe UI",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
+  --ease:cubic-bezier(.2,.8,.2,1);
+}
+*{box-sizing:border-box}
+:root{color-scheme:dark}
+html,body{height:100%;margin:0;overflow:hidden}
+::selection{background:rgba(93,255,158,.32);color:#fff}
+body{background:var(--ink);color:var(--bone);font:14px/1.5 var(--sans);-webkit-font-smoothing:antialiased;
+  overflow:hidden;cursor:default;-webkit-user-select:none;user-select:none;-webkit-text-size-adjust:100%}
+[hidden]{display:none !important}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-appearance:none;appearance:none}
+button:focus,[role=link]:focus{outline:2px solid rgba(93,255,158,.75);outline-offset:2px}
+button:focus:not(:focus-visible),[role=link]:focus:not(:focus-visible){outline:none}
+
+/* ---------------------------------------------------------------- the den itself */
+.den{position:relative;display:flex;flex-direction:column;height:100%;min-width:0;
+  background:
+    linear-gradient(180deg,#07090b 0,rgba(7,9,11,0) 36px),
+    radial-gradient(130% 70% at 10% -14%, rgba(46,196,170,.17), rgba(46,196,170,0) 62%),
+    radial-gradient(95% 55% at 110% 106%, rgba(93,255,158,.07), rgba(93,255,158,0) 60%),
+    linear-gradient(180deg,#0a0f12 0%,#07090b 46%,#060809 100%)}
+/* a web in the corner, right under the spot where the creature perches on the window */
+.den::before{content:"";position:absolute;top:0;right:0;width:280px;height:280px;pointer-events:none;
+  background:url("data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' width='280' height='280' viewBox='0 0 280 280' fill='none' stroke='%232ec4aa' stroke-width='1'><path d='M280 0L275 262M280 0L195 248M280 0L119 206M280 0L60 143M280 0L26 63M280 0L18 5' stroke-opacity='.17'/><path d='M279 58Q271 51 261 55M261 55Q255 46 244 46M244 46Q242 35 231 32M231 32Q232 21 224 14M224 14Q228 7 222 1' stroke-opacity='0.30'/><path d='M278 108Q263 96 245 102M245 102Q234 85 214 85M214 85Q208 66 189 59M189 59Q191 39 175 26M175 26Q184 13 172 2' stroke-opacity='0.24'/><path d='M277 162Q255 144 227 153M227 153Q210 128 180 128M180 128Q173 99 144 88M144 88Q146 58 123 39M123 39Q135 19 118 3' stroke-opacity='0.18'/><path d='M276 220Q246 195 208 208M208 208Q186 174 145 173M145 173Q134 134 95 120M95 120Q98 79 67 53M67 53Q84 26 60 4' stroke-opacity='0.12'/></svg>") top right/280px 280px no-repeat;transition:opacity .6s;
+  -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,0) 0,#000 34px);mask-image:linear-gradient(180deg,rgba(0,0,0,0) 0,#000 34px)}
+.den.live::before{opacity:.5}
+.den::after{content:"";position:absolute;top:0;left:0;right:0;bottom:0;pointer-events:none;z-index:5;
+  box-shadow:inset 1px 0 0 rgba(46,196,170,.18), inset -1px 0 0 rgba(46,196,170,.18), inset 0 -1px 0 rgba(46,196,170,.18)}
+
+/* ---------------------------------------------------------------- header */
+.top{position:relative;flex:0 0 auto;display:flex;align-items:center;padding:13px 12px 12px 14px}
+.top::after{content:"";position:absolute;left:14px;right:14px;bottom:0;height:1px;
+  background:linear-gradient(90deg,rgba(46,196,170,0),rgba(46,196,170,.30) 16%,rgba(46,196,170,.30) 84%,rgba(46,196,170,0))}
+.blob{flex:0 0 auto;width:50px;height:50px;margin-right:11px;border-radius:50%;
+  background:radial-gradient(circle at 50% 54%, rgba(93,255,158,.26), rgba(46,196,170,.10) 50%, rgba(46,196,170,0) 72%)}
+.blob svg{display:block;width:100%;height:100%;overflow:visible}
+.blob .body{transform-origin:24px 25px;animation:breathe 4.6s ease-in-out infinite}
+.blob .arm{transform-origin:24px 25px;animation:sway 5.2s ease-in-out infinite}
+.blob .arm:nth-child(2n){animation-duration:6.1s;animation-direction:reverse}
+.blob .arm:nth-child(3n){animation-delay:-1.7s}
+.blob .eye{transform-origin:24px 24px;animation:blink 5.4s linear infinite}
+.den[data-state=busy] .blob .arm,.den[data-state=computer] .blob .arm{animation-duration:1.5s}
+.den[data-state=busy] .blob .body,.den[data-state=computer] .blob .body{animation-duration:1.7s}
+.den[data-state=ask] .blob svg{transform:rotate(-9deg);transition:transform .35s var(--ease)}
+.blob svg{transition:transform .35s var(--ease)}
+.who{flex:1 1 auto;min-width:0}
+.who h1{margin:0;font:600 17px/1.2 var(--round);letter-spacing:.01em;color:#f3fbf7}
+.status{display:flex;align-items:center;margin:3px 0 0;min-width:0;font-size:12.5px;line-height:1.35;color:var(--mist)}
+.status .dot{flex:0 0 auto;width:7px;height:7px;margin-right:7px;border-radius:50%;background:var(--teal);opacity:.75}
+#statusText{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.den[data-state=busy] .status .dot{background:var(--glow);opacity:1;box-shadow:0 0 8px rgba(93,255,158,.8);animation:pulse 1.25s ease-in-out infinite}
+.den[data-state=ask] .status .dot{background:var(--glow);opacity:1;box-shadow:0 0 10px rgba(93,255,158,.9);animation:pulse .8s ease-in-out infinite}
+.den[data-state=key] .status .dot{background:var(--amber);opacity:1}
+.den[data-state=computer] .status .dot{background:var(--amber);opacity:1;box-shadow:0 0 8px rgba(255,210,122,.8);animation:pulse 1.25s ease-in-out infinite}
+.gear{flex:0 0 auto;width:34px;height:34px;margin-left:6px;border-radius:50%;color:var(--mist);
+  display:flex;align-items:center;justify-content:center;transition:background .16s,color .16s,transform .3s var(--ease)}
+.gear:hover{background:var(--glass-hi);color:var(--bone);transform:rotate(40deg)}
+.gear svg{width:17px;height:17px}
+
+/* ---------------------------------------------------------------- conversation */
+.talk{position:relative;flex:1 1 auto;min-height:0;overflow-x:hidden;overflow-y:auto;overflow-anchor:none;overscroll-behavior:contain;padding:16px 15px 10px;
+  -webkit-mask-image:linear-gradient(180deg,rgba(0,0,0,0) 0,#000 14px,#000 calc(100% - 9px),rgba(0,0,0,0) 100%);
+  mask-image:linear-gradient(180deg,rgba(0,0,0,0) 0,#000 14px,#000 calc(100% - 9px),rgba(0,0,0,0) 100%)}
+.feed,.empty,.working,.field,.hint{max-width:620px;margin-left:auto;margin-right:auto}
+.talk::-webkit-scrollbar{width:10px}
+.talk::-webkit-scrollbar-thumb{background:rgba(160,255,220,.16);border-radius:10px;border:3px solid transparent;background-clip:padding-box}
+.talk::-webkit-scrollbar-thumb:hover{background:rgba(160,255,220,.30);border:3px solid transparent;background-clip:padding-box}
+.feed > * + *{margin-top:12px}
+.sel{-webkit-user-select:text;user-select:text;cursor:auto}
+
+.empty{display:flex;flex-direction:column;justify-content:flex-end;min-height:100%;padding:0 2px 4px}
+.empty p{margin:0 0 14px;max-width:25em;font:400 15px/1.5 var(--round);color:#cfe0d9}
+.empty p b{font-weight:600;color:#f3fbf7}
+.try{display:block;width:100%;text-align:left;padding:9px 13px;border-radius:13px;color:var(--mist);font-size:13.5px;line-height:1.35;
+  background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);transition:background .16s,color .16s,transform .16s var(--ease)}
+.try + .try{margin-top:7px}
+.try:hover{background:var(--glass-hi);color:var(--bone);transform:translateX(3px)}
+
+.row-me{display:flex;justify-content:flex-end}
+.me{max-width:84%;padding:9px 13px 10px;border-radius:17px 17px 5px 17px;color:#ecfff4;white-space:pre-wrap;overflow-wrap:anywhere;word-break:break-word;
+  background:linear-gradient(180deg,rgba(93,255,158,.18),rgba(93,255,158,.10));box-shadow:inset 0 0 0 1px rgba(93,255,158,.28);
+  animation:in-right .24s var(--ease) both}
+
+/* findings: notes hanging on one silk thread per task */
+.hoard{position:relative;padding-left:27px}
+.hoard::before{content:"";position:absolute;left:8px;top:0;bottom:0;width:2px;border-radius:2px;
+  background:linear-gradient(180deg,rgba(46,196,170,0),rgba(46,196,170,.55) 15px,rgba(46,196,170,.55) calc(100% - 15px),rgba(46,196,170,0))}
+.hoard.tied{padding-bottom:12px}
+.hoard.tied::before{background:linear-gradient(180deg,rgba(46,196,170,0),rgba(46,196,170,.55) 15px,rgba(93,255,158,.75))}
+.hoard.tied + .answer{margin-top:0}
+.note{position:relative;padding:8px 12px 9px;border-radius:12px;background:var(--glass);box-shadow:inset 0 0 0 1px rgba(160,255,220,.09);
+  animation:in-left .3s var(--ease) both;transition:background .16s}
+.hoard-list{margin-bottom:-7px}
+.note{margin-bottom:7px}
+.note::before{content:"";position:absolute;left:-23px;top:13px;width:10px;height:10px;border-radius:50%;
+  background:#0b1114;box-shadow:inset 0 0 0 1.5px var(--teal);animation:drop .42s var(--ease) both}
+.note::after{content:"";position:absolute;left:-13px;top:17px;width:13px;height:2px;border-radius:2px;background:rgba(46,196,170,.42)}
+.note.read::before{background:var(--glow);box-shadow:0 0 10px rgba(93,255,158,.75)}
+.note.flash::before{animation:drop .42s var(--ease) both, splash .7s ease-out}
+.note[role=link]{cursor:pointer}
+.note[role=link]:hover{background:var(--glass-hi)}
+.note-t{font-weight:600;font-size:13.5px;line-height:1.32;color:var(--bone);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note-h{margin-top:1px;font-size:11.5px;line-height:1.35;color:var(--teal-soft);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.note-s{margin-top:4px;font-size:12.5px;line-height:1.42;color:var(--mist);overflow:hidden;
+  display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2}
+.note.found .note-s{-webkit-line-clamp:1}
+.hoard-more{position:relative;display:inline-block;margin:0 0 7px;padding:3px 24px 4px 11px;border-radius:999px;font-size:12px;line-height:1.4;color:var(--mist);
+  box-shadow:inset 0 0 0 1px var(--line);transition:background .16s,color .16s}
+.hoard-more:hover{background:var(--glass-hi);color:var(--bone)}
+.hoard-more::before{content:"";position:absolute;left:-21px;top:9px;width:6px;height:6px;border-radius:50%;background:var(--teal);
+  box-shadow:0 -7px 0 -1px rgba(46,196,170,.6),0 7px 0 -1px rgba(46,196,170,.6)}
+.hoard-more::after{content:"";position:absolute;right:10px;top:8px;width:6px;height:6px;border-right:1.5px solid currentColor;border-bottom:1.5px solid currentColor;
+  transform:rotate(45deg);transition:transform .2s var(--ease)}
+.hoard.open .hoard-more::after{transform:translateY(3px) rotate(225deg)}
+
+/* the creature asks */
+.ask{position:relative;max-width:90%;width:-webkit-fit-content;width:fit-content;padding:11px 14px 12px;border-radius:17px 17px 17px 5px;
+  background:linear-gradient(180deg,rgba(93,255,158,.11),rgba(46,196,170,.06));box-shadow:inset 0 0 0 1px rgba(93,255,158,.22);
+  animation:in-left .28s var(--ease) both;transition:opacity .3s,box-shadow .3s}
+.ask.open{box-shadow:inset 0 0 0 1.5px rgba(93,255,158,.8),0 0 0 4px rgba(93,255,158,.09),0 0 28px rgba(93,255,158,.20)}
+.ask-q{font:500 14.5px/1.45 var(--round);color:#f3fff8;white-space:pre-wrap;overflow-wrap:anywhere}
+.ask-f{margin-top:6px;font-size:12px;line-height:1.35;color:var(--glow)}
+.ask.closed{opacity:.55}
+.ask.closed .ask-f{color:var(--mist)}
+
+/* the answer it composed */
+.answer{position:relative;padding:14px 16px 14px;border-radius:18px;
+  background:linear-gradient(180deg,rgba(255,255,255,.08),rgba(255,255,255,.04));
+  box-shadow:inset 0 0 0 1px rgba(160,255,220,.15),inset 0 1px 0 rgba(255,255,255,.08),0 12px 30px rgba(0,0,0,.38);
+  animation:reveal .46s var(--ease) both}
+.md{font-size:14px;line-height:1.56;color:#dfe9e4;overflow-wrap:anywhere}
+.md > :first-child{margin-top:0}
+.md > :last-child{margin-bottom:0}
+.md p{margin:0 0 .72em}
+.md h3{margin:1em 0 .4em;font:600 16px/1.3 var(--round);color:#f6fffa}
+.md h4{margin:.9em 0 .35em;font:600 14px/1.35 var(--sans);color:#f6fffa}
+.md strong{font-weight:650;color:#f6fffa}
+.md em{font-style:italic}
+.md ul,.md ol{margin:0 0 .72em;padding-left:1.35em}
+.md li{margin:.18em 0}
+.md li::marker{color:var(--teal)}
+.md li > ul,.md li > ol{margin:.18em 0 0}
+.md code{font:12.5px/1.4 var(--mono);padding:1px 5px;border-radius:5px;background:rgba(255,255,255,.08)}
+.md pre{margin:0 0 .72em;padding:9px 11px;border-radius:10px;background:rgba(0,0,0,.35);overflow-x:auto;white-space:pre}
+.md pre code{padding:0;background:none}
+.md blockquote{margin:0 0 .72em;padding:1px 0 1px 11px;border-left:2px solid rgba(46,196,170,.5);color:var(--mist)}
+.md hr{height:1px;margin:.9em 0;border:0;background:var(--line)}
+.md .tbl{margin:0 0 .72em;overflow-x:auto}
+.md table{border-collapse:collapse;font-size:13px;line-height:1.4}
+.md th,.md td{padding:5px 9px;text-align:left;vertical-align:top;border-bottom:1px solid var(--line)}
+.md th,.md td.nw{white-space:nowrap}
+.md th{font-weight:600;color:#f6fffa}
+.lnk{color:var(--glow);cursor:pointer;text-decoration:underline;text-decoration-color:rgba(93,255,158,.42);text-underline-offset:2px}
+.lnk:hover{text-decoration-color:var(--glow)}
+.src{display:flex;flex-wrap:wrap;align-items:center;margin:12px -3px -3px;padding-top:9px;border-top:1px solid var(--line)}
+.src-l{margin:3px 5px 3px 3px;font-size:12px;color:var(--dim)}
+.chip{max-width:100%;margin:3px;padding:3px 10px 4px;border-radius:999px;font-size:12px;line-height:1.35;color:#cdf8e2;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  background:rgba(46,196,170,.13);box-shadow:inset 0 0 0 1px rgba(46,196,170,.32);transition:background .16s,color .16s}
+button.chip:hover{background:rgba(93,255,158,.20);color:#fff}
+span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px var(--line)}
+
+.err{display:flex;padding:11px 13px 12px;border-radius:13px;color:#ffdcd4;background:rgba(255,120,100,.08);box-shadow:inset 0 0 0 1px rgba(255,143,122,.36);
+  animation:rise .26s var(--ease) both}
+.err-i{flex:0 0 auto;width:18px;height:18px;margin:1px 10px 0 0;border-radius:50%;background:var(--coral);color:#2a0d08;font:700 12px/18px var(--sans);text-align:center}
+.err-t{min-width:0;white-space:pre-wrap;overflow-wrap:anywhere}
+.sys{padding:1px 12px;text-align:center;font-size:12.5px;line-height:1.4;color:var(--dim);animation:rise .26s var(--ease) both}
+
+.key{padding:14px 16px 15px;border-radius:18px;background:linear-gradient(180deg,rgba(255,210,122,.08),rgba(255,255,255,.03));
+  box-shadow:inset 0 0 0 1px rgba(255,210,122,.30);animation:rise .3s var(--ease) both}
+.biz{padding:14px 16px 15px;border-radius:18px;background:linear-gradient(180deg,rgba(93,255,158,.07),rgba(255,255,255,.03));
+  box-shadow:inset 0 0 0 1px rgba(93,255,158,.26);animation:rise .3s var(--ease) both}
+.biz-h{margin:0 0 4px;font:600 15.5px/1.3 var(--round);color:#eafff3}
+.biz-p{margin:0 0 4px;font-size:13px;line-height:1.5;color:#b9c4bf}
+.biz-l{display:block;margin:11px 0 5px;font-size:12px;font-weight:600;letter-spacing:.02em;color:var(--mist)}
+.biz-i{display:block;width:100%;min-width:0;height:36px;padding:0 12px;border:0;outline:0;border-radius:10px;color:var(--bone);font:14px var(--sans);
+  background:rgba(255,255,255,.06);box-shadow:inset 0 0 0 1px var(--line)}
+.biz-i::placeholder{color:var(--dim)}
+.biz-i:focus{box-shadow:inset 0 0 0 1.5px var(--glow),0 0 0 3px rgba(93,255,158,.12)}
+.biz-apps{display:flex;flex-wrap:wrap;margin:0 -3px}
+.biz-app{margin:3px;padding:6px 12px 7px;border-radius:999px;font-size:13px;line-height:1.3;color:#cdf8e2;background:rgba(46,196,170,.10);
+  box-shadow:inset 0 0 0 1px rgba(46,196,170,.30);transition:background .16s,color .16s}
+.biz-app:hover{background:rgba(93,255,158,.20);color:#fff}
+.biz-app.on{color:#04240f;background:var(--glow);box-shadow:none;font-weight:600}
+.biz-row{display:flex;margin-top:8px}
+.biz-row .biz-i{flex:1 1 auto;width:auto}
+.biz-add{flex:0 0 auto;height:36px;margin-left:8px;padding:0 13px;border-radius:10px;color:var(--bone);background:var(--glass-hi);box-shadow:inset 0 0 0 1px var(--line)}
+.biz-n{margin:8px 0 0;font-size:12px;line-height:1.45;color:var(--mist)}
+.biz-end{display:flex;margin-top:14px}
+.biz-webbox{margin-top:6px}
+.biz-webbox .biz-go{display:block;width:100%;margin-top:8px}
+.biz-save{flex:0 0 auto;height:38px;margin-right:8px;padding:0 14px;border-radius:10px;color:var(--bone);background:var(--glass-hi);box-shadow:inset 0 0 0 1px var(--line)}
+.biz-go{flex:1 1 auto;min-width:0;height:38px;padding:0 12px;border-radius:10px;background:var(--glow);color:#04240f;font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.biz-go:active,.biz-save:active,.biz-add:active{transform:scale(.97)}
+.shop:hover{transform:none}
+.qbtn{position:relative}
+.qbadge{position:absolute;top:-3px;right:-4px;min-width:17px;height:17px;padding:0 4px;border-radius:9px;background:var(--glow);color:#04240f;
+  font:700 11px/17px var(--sans);text-align:center}
+.qbadge[hidden]{display:none}
+.q{padding:14px 16px 12px;border-radius:18px;background:linear-gradient(180deg,rgba(255,196,93,.07),rgba(255,255,255,.03));box-shadow:inset 0 0 0 1px var(--line)}
+.q-h{margin:0 0 2px;font:600 15.5px/1.3 var(--round);color:#fff4df}
+.q-s{margin:0 0 8px;font-size:12px;line-height:1.45;color:var(--mist)}
+.q-e{margin:6px 0 2px;font-size:13px;color:#b9c4bf}
+.q-i{margin:8px 0 0;padding:10px 11px 11px;border-radius:13px;background:rgba(255,255,255,.035);box-shadow:inset 0 0 0 1px var(--line)}
+.q-m{margin:0 0 4px;font-size:12px;font-weight:600;letter-spacing:.02em;color:#ffd79a}
+.q-w{margin:0 0 6px;font-size:12px;line-height:1.45;color:var(--mist)}
+.q-t{display:block;box-sizing:border-box;width:100%;min-height:74px;max-height:220px;padding:8px 10px;border:0;outline:0;border-radius:9px;resize:vertical;
+  color:var(--bone);font:13.5px/1.45 var(--sans);background:rgba(0,0,0,.28);box-shadow:inset 0 0 0 1px var(--line)}
+.q-t:focus{box-shadow:inset 0 0 0 1.5px var(--glow)}
+.q-t[readonly]{opacity:.85}
+.q-a{margin:6px 0 0;font-size:12px;color:#cdf8e2;word-break:break-all}
+.q-row{display:flex;margin-top:8px}
+.q-ok{flex:1 1 auto;height:34px;border-radius:10px;background:var(--glow);color:#04240f;font-weight:600}
+.q-no{flex:0 0 auto;height:34px;margin-left:8px;padding:0 13px;border-radius:10px;color:var(--bone);background:var(--glass-hi);box-shadow:inset 0 0 0 1px var(--line)}
+.q-ok:active,.q-no:active{transform:scale(.97)}
+
+.key-h{margin:0 0 5px;font:600 15.5px/1.3 var(--round);color:#fff7e6}
+.key-p{margin:0 0 11px;font-size:13px;line-height:1.5;color:#b9c4bf}
+.key-e{margin:0 0 10px;font-size:13px;line-height:1.45;color:#ffb9ab;overflow-wrap:anywhere}
+.key-row{display:flex}
+.key-i{flex:1 1 auto;min-width:0;height:36px;padding:0 12px;border:0;outline:0;border-radius:10px;color:var(--bone);font:14px var(--sans);
+  background:rgba(0,0,0,.36);box-shadow:inset 0 0 0 1px rgba(160,255,220,.20);-webkit-user-select:text;user-select:text}
+.key-i::placeholder{color:var(--dim)}
+.key-i:focus{box-shadow:inset 0 0 0 1.5px var(--glow),0 0 0 3px rgba(93,255,158,.12)}
+.key-b{flex:0 0 auto;height:36px;margin-left:8px;padding:0 14px;border-radius:10px;background:var(--glow);color:#04240f;font-weight:600;transition:opacity .16s,transform .12s}
+.key-b:active{transform:scale(.96)}
+.key-b:disabled,.key-i:disabled{opacity:.55;cursor:default}
+.key.ok{padding:9px 14px 10px;background:var(--glass);box-shadow:inset 0 0 0 1px rgba(93,255,158,.28);color:#cdf8e2;font-size:13px}
+
+.talk > .working{display:flex;align-items:center;margin-top:13px;padding-left:5px;font-size:12.5px;color:var(--mist);animation:rise .22s var(--ease) both}
+.working i{display:block;width:6px;height:6px;margin-right:5px;border-radius:50%;background:var(--glow);animation:pulse 1.2s ease-in-out infinite}
+.working i:nth-child(2){animation-delay:.16s}
+.working i:nth-child(3){animation-delay:.32s;margin-right:9px}
+
+.jump{position:absolute;left:50%;bottom:74px;z-index:4;transform:translateX(-50%);padding:5px 13px 6px;border-radius:999px;font-size:12px;color:#04240f;font-weight:600;
+  background:var(--glow);box-shadow:0 6px 18px rgba(0,0,0,.5);animation:rise .2s var(--ease) both}
+
+/* ---------------------------------------------------------------- input bar */
+.bar{position:relative;flex:0 0 auto;padding:6px 12px 12px}
+.field{display:flex;align-items:flex-end;padding:5px 5px 5px 15px;border-radius:22px;background:rgba(255,255,255,.06);
+  box-shadow:inset 0 0 0 1px rgba(160,255,220,.17),inset 0 1px 0 rgba(255,255,255,.05);transition:box-shadow .2s}
+.field:focus-within{box-shadow:inset 0 0 0 1.5px rgba(93,255,158,.62),0 0 0 4px rgba(93,255,158,.08)}
+.den[data-state=ask] .field{animation:beckon 1.7s ease-in-out infinite}
+.field.nudge{animation:nudge .32s ease-in-out}
+#input{flex:1 1 auto;min-width:0;height:34px;max-height:132px;margin:0;padding:7px 8px 7px 0;border:0;outline:0;resize:none;overflow-y:hidden;
+  background:transparent;color:var(--bone);font:14px/1.45 var(--sans);-webkit-user-select:text;user-select:text;cursor:text}
+#input::placeholder{color:var(--dim)}
+#input:disabled{cursor:default}
+.send{flex:0 0 auto;width:34px;height:34px;border-radius:50%;background:var(--glow);color:#04240f;
+  display:flex;align-items:center;justify-content:center;transition:background .18s,color .18s,transform .12s}
+.send svg{width:16px;height:16px}
+.send .i-stop{display:none}
+.send:active{transform:scale(.9)}
+.send:disabled{background:rgba(255,255,255,.08);color:var(--dim);cursor:default;transform:none}
+.send.stop{background:var(--coral);color:#2a0d08}
+.send.stop .i-send{display:none}
+.send.stop .i-stop{display:block}
+.bar > .hint{margin-top:6px;padding:0 8px;font-size:11.5px;line-height:1.35;color:var(--mist)}
+
+@keyframes in-right{from{opacity:0;transform:translate(14px,6px) scale(.98)}to{opacity:1;transform:none}}
+@keyframes in-left{from{opacity:0;transform:translate(-12px,5px)}to{opacity:1;transform:none}}
+@keyframes rise{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+@keyframes reveal{from{opacity:0;transform:translateY(10px);-webkit-clip-path:inset(0 0 100% 0 round 18px);clip-path:inset(0 0 100% 0 round 18px)}
+  to{opacity:1;transform:none;-webkit-clip-path:inset(0 0 0 0 round 18px);clip-path:inset(0 0 0 0 round 18px)}}
+@keyframes pulse{0%,100%{opacity:.4;transform:scale(.82)}50%{opacity:1;transform:scale(1.15)}}
+@keyframes drop{0%{transform:scale(0)}60%{transform:scale(1.55)}100%{transform:scale(1)}}
+@keyframes splash{from{box-shadow:0 0 0 0 rgba(93,255,158,.6)}to{box-shadow:0 0 0 13px rgba(93,255,158,0)}}
+@keyframes breathe{0%,100%{transform:scale(1)}50%{transform:scale(1.045,.965)}}
+@keyframes sway{0%,100%{transform:rotate(-5deg)}50%{transform:rotate(6deg)}}
+@keyframes blink{0%,95.5%,100%{transform:scaleY(1)}97.5%{transform:scaleY(.12)}}
+@keyframes beckon{0%,100%{box-shadow:inset 0 0 0 1.5px rgba(93,255,158,.55),0 0 0 3px rgba(93,255,158,.06)}
+  50%{box-shadow:inset 0 0 0 1.5px rgba(93,255,158,.95),0 0 0 6px rgba(93,255,158,.14)}}
+@keyframes nudge{0%,100%{transform:none}25%{transform:translateX(-5px)}75%{transform:translateX(5px)}}
+@media (prefers-reduced-motion: reduce){
+  *,*::before,*::after{animation:none !important;transition:none !important}
+}
+</style>
+</head>
+<body>
+<div id="den" class="den" data-state="idle">
+  <header class="top">
+    <div class="blob" aria-hidden="true">
+      <svg viewBox="0 0 48 48" fill="none" stroke-linecap="round">
+        <defs>
+          <radialGradient id="blobFill" cx="38%" cy="30%" r="80%">
+            <stop offset="0" stop-color="#26393a"/><stop offset=".45" stop-color="#0d1417"/><stop offset="1" stop-color="#040607"/>
+          </radialGradient>
+        </defs>
+        <g stroke="#2ec4aa" stroke-opacity=".6" stroke-width="4.6">
+          <path class="arm" d="M30 19q6-7 12-6"/><path class="arm" d="M33 23q8-3 11 2"/>
+          <path class="arm" d="M33 28q7 1 9 8"/><path class="arm" d="M29 32q3 7 9 9"/>
+          <path class="arm" d="M18 19q-6-7-12-6"/><path class="arm" d="M15 23q-8-3-11 2"/>
+          <path class="arm" d="M15 28q-7 1-9 8"/><path class="arm" d="M19 32q-3 7-9 9"/>
+        </g>
+        <g stroke="#070b0d" stroke-width="3.3">
+          <path class="arm" d="M30 19q6-7 12-6"/><path class="arm" d="M33 23q8-3 11 2"/>
+          <path class="arm" d="M33 28q7 1 9 8"/><path class="arm" d="M29 32q3 7 9 9"/>
+          <path class="arm" d="M18 19q-6-7-12-6"/><path class="arm" d="M15 23q-8-3-11 2"/>
+          <path class="arm" d="M15 28q-7 1-9 8"/><path class="arm" d="M19 32q-3 7-9 9"/>
+        </g>
+        <g class="body">
+          <ellipse cx="24" cy="25" rx="12" ry="10.4" fill="url(#blobFill) #0a0f12" stroke="#2ec4aa" stroke-opacity=".7" stroke-width="1.1"/>
+          <ellipse cx="19.6" cy="19.4" rx="3.6" ry="1.5" transform="rotate(-24 19.6 19.4)" fill="#fff" fill-opacity=".30"/>
+          <g class="eye">
+            <circle cx="20" cy="24.6" r="4.2" fill="#5dff9e" fill-opacity=".20"/><circle cx="28" cy="24.6" r="4.2" fill="#5dff9e" fill-opacity=".20"/>
+            <circle cx="20" cy="24.6" r="2" fill="#b4ffd2"/><circle cx="28" cy="24.6" r="2" fill="#b4ffd2"/>
+          </g>
+        </g>
+      </svg>
+    </div>
+    <div class="who">
+      <h1>Doupě</h1>
+      <p class="status"><span class="dot"></span><span id="statusText">Čekám na úkol.</span></p>
+    </div>
+    <button id="shop" class="gear shop" type="button" aria-label="Obchod" title="Obchod – s čím mám pracovat">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3.4 7.6h13.2l-.9 8.1a1.5 1.5 0 0 1-1.5 1.3H5.8a1.5 1.5 0 0 1-1.5-1.3z"/><path d="M7 7.4V6.2a3 3 0 0 1 6 0v1.2"/>
+      </svg>
+    </button>
+    <button id="queue" class="gear shop qbtn" type="button" aria-label="Ke schválení" title="Ke schválení – co má odejít ven">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M3 4.5h14v9H8.5L5 16.5v-3H3z"/><path d="m7.2 9 1.9 1.9 3.8-3.8"/>
+      </svg>
+      <span id="qbadge" class="qbadge" hidden>0</span>
+    </button>
+    <button id="gear" class="gear" type="button" aria-label="Nastavení" title="Nastavení">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="10" cy="10" r="2.6"/>
+        <path d="M10 2.2v2.1M10 15.7v2.1M2.2 10h2.1M15.7 10h2.1M4.5 4.5 6 6M14 14l1.5 1.5M4.5 15.5 6 14M14 6l1.5-1.5"/>
+      </svg>
+    </button>
+  </header>
+
+  <main id="talk" class="talk">
+    <div id="empty" class="empty">
+      <p><b>Tady bydlím.</b> Napiš mi dole, co mám najít nebo udělat. Co cestou objevím, střádám tady a složím ti z toho odpověď.</p>
+      <button class="try" type="button">Najdi nejlevnější 4K monitor do 8 000 Kč</button>
+      <button class="try" type="button">Co je tento týden nového ve světě AI?</button>
+      <button class="try" type="button">Najdi v Dokumentech nájemní smlouvu</button>
+    </div>
+    <div id="feed" class="feed" role="log" aria-live="polite"></div>
+    <div id="working" class="working" hidden><i></i><i></i><i></i><span id="workingText">pracuju…</span></div>
+  </main>
+
+  <button id="jump" class="jump" type="button" hidden>Nové zprávy dole</button>
+
+  <footer class="bar">
+    <div id="field" class="field">
+      <textarea id="input" rows="1" maxlength="4000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Zpráva pro tvora" placeholder="Co mám najít nebo udělat?"></textarea>
+      <button id="send" class="send" type="button" aria-label="Poslat" title="Poslat (Enter)" disabled>
+        <svg class="i-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.8 7.4 8 3.2l4.2 4.2"/></svg>
+        <svg class="i-stop" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg>
+      </button>
+    </div>
+    <p id="hint" class="hint" hidden></p>
+  </footer>
+</div>
+
+<script nonce="doupe">
+(function () {
+  'use strict';
+  function $(id) { return document.getElementById(id); }
+  var den = $('den'), talk = $('talk'), feed = $('feed'), empty = $('empty'), working = $('working'),
+      workingText = $('workingText'), input = $('input'), field = $('field'), sendBtn = $('send'),
+      hint = $('hint'), statusText = $('statusText'), jump = $('jump');
+  var S = { busy: false, computer: false, keyMode: false, keyCheck: false, ask: null, hoard: null, keyCard: null, biz: null, q: null,
+            stick: true, keyTimer: 0, hintTimer: 0, lastStop: 0, lastTask: null };
+  var MAX_ITEMS = 240, LIVE_NOTES = 4, MAX_GROW = 132;
+
+  // ------------------------------------------------------------------ bridge to the host
+  function post(obj) {
+    try {
+      var w = window.webkit, h = w && w.messageHandlers && w.messageHandlers.den;
+      if (h && typeof h.postMessage === 'function') { h.postMessage(obj); return; }
+    } catch (e) { /* no host: tests read window.__denOut */ }
+    (window.__denOut = window.__denOut || []).push(obj);
+  }
+
+  // ------------------------------------------------------------------ small helpers (text only, never HTML)
+  function el(tag, cls, text) {
+    var e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text != null) e.textContent = text;
+    return e;
+  }
+  function txt(s) { return document.createTextNode(s); }
+  function clean(s, max) {
+    s = String(s == null ? '' : s).replace(/[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f‎‏‪-‮⁦-⁩]/g, '');
+    if (max && s.length > max) s = s.slice(0, max - 1).replace(/\s+$/, '') + '…';
+    return s;
+  }
+  function oneLine(s, max) { return clean(String(s == null ? '' : s).replace(/\s+/g, ' ').replace(/^ | $/g, ''), max); }
+  function trim(s) { return String(s).replace(/^\s+|\s+$/g, ''); }
+  function plural(n, one, few, many) { return n === 1 ? one : (n >= 2 && n <= 4 ? few : many); }
+  function safeUrl(u) {
+    u = trim(u == null ? '' : u);
+    return (u.length < 2000 && /^https?:\/\/[^\s\u0000-\u001f<>"]+$/i.test(u)) ? u : null;
+  }
+  function hostOf(u) {
+    var m = /^https?:\/\/([^\/?#]+)/i.exec(u || '');
+    if (!m) return '';
+    return m[1].replace(/^.*@/, '').replace(/:\d+$/, '').replace(/^www\./i, '').toLowerCase();
+  }
+  function normUrl(u) { return String(u).replace(/#.*$/, '').replace(/^(https?:\/\/)(www\.)?/i, '').replace(/\/+$/, '').toLowerCase(); }
+  function open(url) { url = safeUrl(url); if (url) post({ open: url }); }
+  function linkish(node, url) {            // clickable WITHOUT href: the den itself can never navigate away
+    node.setAttribute('role', 'link');
+    node.setAttribute('tabindex', '0');
+    node.title = url;
+    node.addEventListener('click', function (e) {
+      var sel = window.getSelection && window.getSelection();
+      if (sel && String(sel).length > 0 && node.contains(sel.anchorNode)) return;      // the owner is selecting text
+      e.preventDefault(); open(url);
+    });
+    node.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); open(url); } });
+    return node;
+  }
+
+  // ------------------------------------------------------------------ scrolling: stay at the bottom unless the owner scrolled up
+  function nearBottom() { return talk.scrollHeight - talk.scrollTop - talk.clientHeight < 56; }
+  function toBottom() { talk.scrollTop = talk.scrollHeight; S.stick = true; jump.hidden = true; }
+  function settle(force) { if (force || S.stick) toBottom(); else jump.hidden = false; }
+  talk.addEventListener('scroll', function () { S.stick = nearBottom(); if (S.stick) jump.hidden = true; });
+  jump.addEventListener('click', function () { toBottom(); });
+  if (typeof ResizeObserver === 'function') {
+    try { var ro = new ResizeObserver(function () { if (S.stick) toBottom(); }); ro.observe(talk); ro.observe(feed); } catch (e) { /* older WebKit */ }
+  }
+  window.addEventListener('resize', function () { if (S.stick) toBottom(); });
+
+  function add(node, force) {
+    empty.hidden = true;
+    den.classList.add('live');
+    feed.appendChild(node);
+    while (feed.children.length > MAX_ITEMS) feed.removeChild(feed.firstChild);
+    settle(force);
+    return node;
+  }
+
+  // ------------------------------------------------------------------ markdown-lite -> DOM (text nodes only)
+  var INLINE = /(\*\*([^\n]+?)\*\*)|(__([^_\n]+?)__)|(`([^`\n]+)`)|(\[([^\]\n]+)\]\(\s*([^()\s]+(?:\([^()\s]*\)[^()\s]*)*)\s*\))|(https?:\/\/[^\s<>"]+)|(\*([^*\s](?:[^*\n]*[^*\s])?)\*)/gi;
+  var WORD = /[0-9A-Za-z_\u00c0-\uffff]/;
+  function link(label, url) { return linkish(el('span', 'lnk', label), url); }
+  function inline(text, parent, depth) {
+    var re = new RegExp(INLINE.source, 'gi'), last = 0, m, u, raw, tail, node;
+    depth = depth || 0;
+    while ((m = re.exec(text))) {
+      if ((m[3] || m[11]) && (WORD.test(text.charAt(m.index - 1)) || (m[3] && WORD.test(text.charAt(re.lastIndex))))) {
+        re.lastIndex = m.index + 1;                  // snake__case__ / 2*3*4: marks inside a word are just characters
+        continue;
+      }
+      if (m.index > last) parent.appendChild(txt(text.slice(last, m.index)));
+      if (m[1] || m[3]) {
+        node = el('strong');
+        if (depth < 4) inline(m[2] || m[4], node, depth + 1); else node.textContent = m[2] || m[4];
+        parent.appendChild(node);
+      } else if (m[5]) {
+        parent.appendChild(el('code', null, m[6]));
+      } else if (m[7]) {
+        u = safeUrl(m[9]);
+        parent.appendChild(u ? link(m[8], u) : txt(m[8]));          // javascript:, file:, data: ... stay plain text
+      } else if (m[10]) {
+        raw = m[10]; tail = '';
+        while (/[.,;:!?…]$/.test(raw) || (/\)$/.test(raw) && raw.indexOf('(') < 0)) { tail = raw.slice(-1) + tail; raw = raw.slice(0, -1); }
+        u = safeUrl(raw);
+        parent.appendChild(u ? link(raw, u) : txt(raw));
+        if (tail) parent.appendChild(txt(tail));
+      } else if (m[11]) {
+        node = el('em');
+        if (depth < 4) inline(m[12], node, depth + 1); else node.textContent = m[12];
+        parent.appendChild(node);
+      }
+      last = re.lastIndex;
+    }
+    if (last < text.length) parent.appendChild(txt(text.slice(last)));
+  }
+  function cells(line) {
+    var t = trim(line).replace(/^\|/, '').replace(/\|$/, ''), out = t.split('|'), i;
+    for (i = 0; i < out.length; i++) out[i] = trim(out[i]);
+    return out;
+  }
+  var TABLE_SEP = /^\s*\|?\s*:?-{2,}:?\s*(\|\s*:?-{2,}:?\s*)*\|?\s*$/;
+  function renderMd(src, root) {
+    var lines = clean(src).replace(/\r\n?/g, '\n').split('\n'), i, ln, t, m, para = null, stack = [], quote = null;
+    function flush() { para = null; stack = []; quote = null; }
+    function item(indent, ordered, text, num) {
+      var top = stack[stack.length - 1], list, li;
+      while (stack.length > 1 && indent < top.indent) { stack.pop(); top = stack[stack.length - 1]; }
+      if (top && indent >= top.indent + 2 && top.li && stack.length < 4) {
+        list = el(ordered ? 'ol' : 'ul'); top.li.appendChild(list);
+        top = { list: list, indent: indent, ordered: ordered, li: null }; stack.push(top);
+      } else if (!top || (stack.length === 1 && top.ordered !== ordered)) {
+        list = el(ordered ? 'ol' : 'ul'); root.appendChild(list);
+        top = { list: list, indent: indent, ordered: ordered, li: null }; stack = [top];
+      }
+      li = el('li');
+      if (ordered && num) li.value = num;
+      inline(text, li);
+      top.list.appendChild(li); top.li = li;
+      para = null; quote = null;
+    }
+    for (i = 0; i < lines.length; i++) {
+      ln = lines[i].replace(/\t/g, '    '); t = trim(ln);
+      if (/^```/.test(t)) {
+        var code = [];
+        for (i++; i < lines.length && !/^\s*```/.test(lines[i]); i++) code.push(lines[i]);
+        var pre = el('pre'); pre.appendChild(el('code', null, code.join('\n'))); root.appendChild(pre);
+        flush(); continue;
+      }
+      if (!t) { flush(); continue; }
+      if ((m = /^(#{1,6})\s+(.*?)\s*#*$/.exec(t))) {
+        var h = el(m[1].length <= 2 ? 'h3' : 'h4'); inline(m[2], h); root.appendChild(h); flush(); continue;
+      }
+      if (/^([-*_])(\s*\1){2,}$/.test(t)) { root.appendChild(el('hr')); flush(); continue; }
+      if (t.indexOf('|') >= 0 && i + 1 < lines.length && TABLE_SEP.test(lines[i + 1]) && lines[i + 1].indexOf('-') >= 0) {
+        var wrap = el('div', 'tbl'), table = el('table'), tr = el('tr'), head = cells(t), row, c;
+        for (c = 0; c < head.length; c++) { var th = el('th'); inline(head[c], th); tr.appendChild(th); }
+        table.appendChild(tr);
+        for (i += 2; i < lines.length && lines[i].indexOf('|') >= 0 && trim(lines[i]); i++) {
+          row = cells(lines[i]); tr = el('tr');
+          for (c = 0; c < head.length; c++) { var td = el('td', (row[c] || '').length <= 14 ? 'nw' : null); inline(row[c] || '', td); tr.appendChild(td); }
+          table.appendChild(tr);
+        }
+        i--; wrap.appendChild(table); root.appendChild(wrap); flush(); continue;
+      }
+      if ((m = /^(\s*)[-*+•]\s+(.*)$/.exec(ln))) { item(m[1].length, false, m[2]); continue; }
+      if ((m = /^(\s*)(\d{1,3})[.)]\s+(.*)$/.exec(ln))) { item(m[1].length, true, m[3], parseInt(m[2], 10)); continue; }
+      if ((m = /^>\s?(.*)$/.exec(t))) {
+        if (!quote) { quote = el('blockquote'); root.appendChild(quote); para = null; stack = []; } else quote.appendChild(el('br'));
+        inline(m[1], quote); continue;
+      }
+      if (stack.length && /^\s{2,}\S/.test(ln) && stack[stack.length - 1].li) {      // continuation of a list item
+        stack[stack.length - 1].li.appendChild(txt(' ')); inline(t, stack[stack.length - 1].li); continue;
+      }
+      stack = []; quote = null;
+      if (!para) { para = el('p'); root.appendChild(para); } else para.appendChild(el('br'));
+      inline(t, para);
+    }
+  }
+
+  // ------------------------------------------------------------------ conversation items
+  function addMe(text) {
+    var row = el('div', 'row-me');
+    row.appendChild(el('div', 'me sel', text));
+    return add(row, true);
+  }
+
+  function layoutHoard(h) {
+    var n = h.notes.length, i, hosts = {}, nh = 0, show, older;
+    if (h.done) {
+      for (i = 0; i < n; i++) { h.notes[i].el.hidden = !h.open; if (h.notes[i].host && !hosts[h.notes[i].host]) { hosts[h.notes[i].host] = 1; nh++; } }
+      h.more.hidden = false;
+      h.more.textContent = n + ' ' + plural(n, 'nález', 'nálezy', 'nálezů') + (nh ? ', ' + nh + ' ' + plural(nh, 'web', 'weby', 'webů') : '');
+    } else {
+      show = h.open ? n : Math.min(n, LIVE_NOTES); older = n - Math.min(n, LIVE_NOTES);
+      for (i = 0; i < n; i++) h.notes[i].el.hidden = i < n - show;
+      h.more.hidden = older < 1;
+      h.more.textContent = h.open ? 'Sbalit starší' : '+ ' + older + ' ' + plural(older, 'starší nález', 'starší nálezy', 'starších nálezů');
+    }
+    h.more.setAttribute('aria-expanded', h.open ? 'true' : 'false');
+    if (h.open) h.box.classList.add('open'); else h.box.classList.remove('open');
+    if (h.done) h.box.classList.add('done');
+  }
+  function hoard() {
+    if (S.hoard && !S.hoard.done) return S.hoard;
+    var box = el('section', 'hoard'), more = el('button', 'hoard-more'), list = el('div', 'hoard-list');
+    box.setAttribute('aria-label', 'Nálezy');
+    more.type = 'button'; more.hidden = true;
+    box.appendChild(more); box.appendChild(list);
+    var h = { box: box, more: more, list: list, notes: [], byUrl: {}, open: false, done: false };
+    more.addEventListener('click', function () { h.open = !h.open; layoutHoard(h); if (S.stick) toBottom(); });
+    S.hoard = h;
+    add(box, false);
+    return h;
+  }
+  function closeHoard(tie) {
+    var h = S.hoard;
+    if (!h || h.done) return null;
+    h.done = true; h.open = false;
+    if (tie) h.box.classList.add('tied');
+    layoutHoard(h);
+    return h;
+  }
+  function note(m) {
+    var title = oneLine(m.title, 160), url = safeUrl(m.url), snippet = oneLine(m.snippet, 320), host = url ? hostOf(url) : '';
+    var kind = m.kind === 'read' ? 'read' : 'found', h, n, key;
+    if (!title && !url && !snippet) return;
+    taskSign();
+    h = hoard(); key = url ? normUrl(url) : null; n = key ? h.byUrl[key] : null;
+    if (n) {                                   // the same page again: the search hit becomes "read"
+      if (kind === 'read') {
+        n.el.classList.remove('found'); n.el.classList.add('read');
+        if (title) n.t.textContent = title;
+        if (snippet) { n.s.textContent = snippet; n.s.hidden = false; }
+        h.notes.splice(h.notes.indexOf(n), 1); h.notes.push(n); h.list.appendChild(n.el);
+      } else if (snippet && !n.s.textContent) { n.s.textContent = snippet; n.s.hidden = false; }
+    } else {
+      n = { el: el('article', 'note sel ' + kind), host: host };
+      n.t = el('div', 'note-t', title || host || 'Nález');
+      n.h = el('div', 'note-h', host); n.h.hidden = !host;
+      n.s = el('div', 'note-s', snippet); n.s.hidden = !snippet;
+      n.el.appendChild(n.t); n.el.appendChild(n.h); n.el.appendChild(n.s);
+      if (url) linkish(n.el, url);
+      if (key) h.byUrl[key] = n;
+      h.notes.push(n); h.list.appendChild(n.el);
+      if (h.notes.length > 60) { var old = h.notes.shift(); h.list.removeChild(old.el); }
+    }
+    n.el.classList.remove('flash'); void n.el.offsetWidth; n.el.classList.add('flash');
+    layoutHoard(h); settle(false);
+  }
+
+  function answer(m) {
+    var text = clean(m.text, 40000), kind = m.kind, warn = /^\s*⚠️?\s*/, tied, card, md, src, list, seen = {}, i, s, url, title, chip, label;
+    taskSign();
+    if (!kind && warn.test(text)) kind = 'error';
+    if (!kind && /^\s*Zastaveno/.test(text)) kind = 'stopped';
+    text = trim(text.replace(warn, ''));
+    tied = closeHoard(kind !== 'error' && kind !== 'stopped');
+    if (kind === 'error') {
+      card = el('div', 'err sel'); card.setAttribute('role', 'alert');
+      card.appendChild(el('span', 'err-i', '!')); card.appendChild(el('div', 'err-t', text || 'Něco se pokazilo.'));
+      return add(card, false);
+    }
+    if (kind === 'stopped') return add(el('div', 'sys', trim(text.replace(/\s*\u23f9\ufe0f?\s*/g, ' ')) || 'Zastaveno.'), false);
+    card = el('article', 'answer sel'); md = el('div', 'md');
+    renderMd(text || '(Tvor se vrátil bez odpovědi.)', md);
+    card.appendChild(md);
+    list = m.sources instanceof Array ? m.sources : [];
+    src = el('div', 'src'); src.appendChild(el('span', 'src-l', 'Zdroje'));
+    for (i = 0; i < list.length && src.children.length <= 12; i++) {
+      s = list[i];
+      if (s && typeof s === 'object') { url = safeUrl(s.url); title = oneLine(s.title, 160); } else { url = safeUrl(s); title = url ? '' : oneLine(s, 80); }
+      label = url ? hostOf(url) : title;
+      if (!label || seen[url || label]) continue;
+      seen[url || label] = 1;
+      if (url) { chip = el('button', 'chip', label); chip.type = 'button'; chip.title = (title ? title + '\n' : '') + url; chip.addEventListener('click', open.bind(null, url)); }
+      else chip = el('span', 'chip', label);
+      src.appendChild(chip);
+    }
+    if (src.children.length > 1) card.appendChild(src);
+    if (tied && feed.lastChild !== tied.box) tied.box.classList.remove('tied');     // something came in between
+    return add(card, false);                 // (an owner who scrolled up to read is not yanked away)
+  }
+
+  function closeAsk(id, quiet) {
+    var a = S.ask;
+    if (!a || (id != null && a.id != null && String(id) !== String(a.id))) return;
+    S.ask = null;
+    a.card.classList.remove('open');
+    if (!quiet) { a.card.classList.add('closed'); a.foot.textContent = 'Otázka už neplatí.'; a.foot.hidden = false; }
+    render();
+  }
+  function ask(m) {
+    var q = trim(clean(m.question != null ? m.question : m.text, 800)) || 'Tvor se na něco ptá.';
+    taskSign();
+    closeAsk(null);
+    closeHoard(false);                     // what it finds after the question hangs on a new thread below it
+    var card = el('div', 'ask sel open'), foot = el('div', 'ask-f', 'Odpověz dole a zmáčkni Enter.');
+    card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Otázka od tvora');
+    card.appendChild(el('div', 'ask-q', q)); card.appendChild(foot);
+    S.ask = { id: m.id == null ? null : m.id, card: card, foot: foot };
+    add(card, true); render(); focusInput();
+  }
+
+  // ------------------------------------------------------------------ API key card
+  function keyDone(ok) {
+    var c = S.keyCard;
+    clearTimeout(S.keyTimer); S.keyTimer = 0;
+    if (!c) return;
+    S.keyCard = null;
+    if (!ok) { if (c.box.parentNode) c.box.parentNode.removeChild(c.box); return; }
+    while (c.box.firstChild) c.box.removeChild(c.box.firstChild);
+    c.box.className = 'key ok'; c.box.textContent = 'Klíč funguje a je uložený.';
+    settle(false);
+  }
+  function sendKey() {
+    var c = S.keyCard, key;
+    if (!c || S.keyCheck) return;
+    key = c.input.value.replace(/\s+/g, '');
+    if (!key) { c.input.focus(); return; }
+    c.input.value = ''; c.input.disabled = true; c.btn.disabled = true; c.btn.textContent = 'Ověřuju…'; c.err.hidden = true;
+    S.keyMode = false; S.keyCheck = true;
+    post({ key: key });
+    render();
+  }
+  function needKey(m) {
+    var err = oneLine(m.error, 300), c = S.keyCard, p;
+    clearTimeout(S.keyTimer); S.keyTimer = 0;
+    S.keyMode = true; S.keyCheck = false;
+    closeHoard(false);
+    if (!c) {
+      c = { box: el('section', 'key') };
+      c.box.appendChild(el('h2', 'key-h', 'Vlož svůj klíč Tvora'));
+      p = el('p', 'key-p sel');
+      p.appendChild(txt('Klíč začíná na tvor_ a dostal jsi ho po nákupu. Zkopíruj ho, vlož sem (Cmd+V) a zmáčkni Enter. Máš vlastní klíč od Anthropic (sk-ant-…)? Funguje taky, najdeš ho na '));
+      p.appendChild(link('console.anthropic.com', 'https://console.anthropic.com/settings/keys'));
+      p.appendChild(txt('. Klíč se uloží jen u tebe v počítači.'));
+      c.box.appendChild(p);
+      c.err = el('p', 'key-e sel'); c.err.setAttribute('role', 'alert'); c.err.hidden = true; c.box.appendChild(c.err);
+      var row = el('div', 'key-row');
+      c.input = el('input', 'key-i'); c.input.type = 'password'; c.input.placeholder = 'tvor_…';
+      c.input.setAttribute('autocomplete', 'off'); c.input.setAttribute('spellcheck', 'false'); c.input.setAttribute('aria-label', 'Klíč Tvora');
+      c.btn = el('button', 'key-b', 'Uložit klíč'); c.btn.type = 'button';
+      row.appendChild(c.input); row.appendChild(c.btn); c.box.appendChild(row);
+      c.input.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); sendKey(); } });
+      c.btn.addEventListener('click', sendKey);
+      S.keyCard = c;
+      add(c.box, true);
+    }
+    c.input.disabled = false; c.btn.disabled = false; c.btn.textContent = 'Uložit klíč';
+    c.err.textContent = err ? 'Klíč nefunguje: ' + err : ''; c.err.hidden = !err;
+    if (feed.lastChild !== c.box) feed.appendChild(c.box);
+    render(); settle(true); focusInput();
+  }
+  // ------------------------------------------------------------------ ke schválení: nic neodejde ven bez majitele
+  function qItem(c, it) {
+    var box = el('div', 'q-i'), meta = [], t, row, ok, no, id = oneLine(it.id, 20), orig = clean(it.text, 3000);
+    meta.push('Krok ' + (it.krok || '?') + ' · ' + oneLine(it.typ, 30));
+    if (it.sit) meta.push(oneLine(it.sit, 30));
+    if (it.komu) meta.push(oneLine(it.komu, 60));
+    box.appendChild(el('p', 'q-m', meta.join(' · ')));
+    if (it.proc) box.appendChild(el('p', 'q-w sel', oneLine(it.proc, 300)));
+    t = el('textarea', 'q-t'); t.value = orig; t.setAttribute('aria-label', 'Text návrhu ' + id); t.setAttribute('spellcheck', 'true');
+    if (it.video) t.readOnly = true;
+    box.appendChild(t);
+    if (it.priloha) box.appendChild(el('p', 'q-a sel', '📎 ' + oneLine(it.priloha, 200)));
+    row = el('div', 'q-row');
+    ok = el('button', 'q-ok', it.video ? 'Použít video' : 'Schválit'); ok.type = 'button';
+    no = el('button', 'q-no', 'Zahodit'); no.type = 'button';
+    t.addEventListener('input', function () { ok.textContent = trim(t.value) !== trim(orig) ? 'Uložit a schválit' : 'Schválit'; });
+    ok.addEventListener('click', function () {
+      var m = { id: id, action: 'approve' };
+      if (!it.video && trim(t.value) !== trim(orig)) m.text = clean(t.value, 3000);
+      ok.disabled = no.disabled = true; post({ queue: m });
+    });
+    no.addEventListener('click', function () { ok.disabled = no.disabled = true; post({ queue: { id: id, action: 'reject' } }); });
+    row.appendChild(ok); row.appendChild(no); box.appendChild(row);
+    c.list.appendChild(box);
+  }
+  function queueCard(m) {
+    var items = Array.isArray(m.items) ? m.items : [], c = S.q, i, badge = $('qbadge');
+    badge.textContent = String(items.length); badge.hidden = !items.length;
+    if (!c) {
+      if (!items.length && !m.note) return;
+      c = { box: el('section', 'q') };
+      c.h = el('h2', 'q-h'); c.box.appendChild(c.h);
+      c.sum = el('p', 'q-s sel'); c.box.appendChild(c.sum);
+      c.note = el('p', 'q-e sel'); c.note.setAttribute('role', 'status'); c.box.appendChild(c.note);
+      c.all = el('button', 'q-ok', 'Schválit vše'); c.all.type = 'button';
+      c.all.addEventListener('click', function () { c.all.disabled = true; post({ queue: { action: 'approve_all' } }); });
+      c.box.appendChild(c.all);
+      c.list = el('div', 'q-l'); c.box.appendChild(c.list);
+      S.q = c;
+      add(c.box, true);
+    }
+    c.h.textContent = items.length ? 'Ke schválení (' + items.length + ')' : 'Ke schválení';
+    c.all.hidden = items.length < 2; c.all.disabled = false; c.all.style.width = '100%';
+    c.sum.textContent = oneLine(m.summary, 300);
+    c.note.textContent = oneLine(m.note, 300) || (items.length ? 'Tohle jde cizím lidem, tak to čeká na tebe. Text můžeš upravit.' : 'Nic nečeká.');
+    while (c.list.firstChild) c.list.removeChild(c.list.firstChild);
+    for (i = 0; i < items.length && i < 30; i++) if (items[i] && items[i].id) qItem(c, items[i]);
+    if (feed.lastChild !== c.box) feed.appendChild(c.box);
+    var ts = c.list.querySelectorAll('.q-t');
+    for (i = 0; i < ts.length; i++) ts[i].style.height = Math.min(220, Math.max(74, ts[i].scrollHeight + 4)) + 'px';
+    render(); settle(true);
+  }
+  // ------------------------------------------------------------------ obchod: s čím má tvor pracovat
+  function bizSend(extra) {
+    var c = S.biz, m = { web: oneLine(c.web.value, 300), about: oneLine(c.about.value, 600) }, k;
+    for (k in extra) if (Object.prototype.hasOwnProperty.call(extra, k)) m[k] = extra[k];
+    post({ biz: m });
+  }
+  function bizConnect(e) {
+    if (S.busy) { S.biz.note.textContent = 'Teď pracuju – propojíme to, až skončím.'; return; }
+    bizSend({ connect: e.currentTarget.getAttribute('data-id') });
+  }
+  function bizOther() {
+    var c = S.biz, u = oneLine(c.other.value, 300);
+    if (!u) { c.other.focus(); return; }
+    if (S.busy) { c.note.textContent = 'Teď pracuju – propojíme to, až skončím.'; return; }
+    c.other.value = '';
+    bizSend({ connect: u });
+  }
+  function bizField(c, label, key, placeholder) {
+    var l = el('label', 'biz-l', label), i = el('input', 'biz-i');
+    i.type = 'text'; i.placeholder = placeholder; i.setAttribute('autocomplete', 'off'); i.setAttribute('spellcheck', 'false');
+    i.setAttribute('aria-label', label);
+    c.box.appendChild(l); c.box.appendChild(i); c[key] = i;
+    return i;
+  }
+  function biz(m) {
+    var p = (m && m.profile) || {}, apps = Array.isArray(p.apps) ? p.apps : [], c = S.biz, i, a, b, row, end;
+    closeHoard(false);
+    if (!c) {
+      c = { box: el('section', 'biz') };
+      c.box.appendChild(el('h2', 'biz-h', 'Obchod – s čím mám pracovat'));
+      c.box.appendChild(el('p', 'biz-p sel', 'Dej mi, co máš. Čím víc toho vím a kam se dostanu, tím hotovější výsledek ti přinesu.'));
+      bizField(c, 'Tvůj web nebo obchod', 'web', 'tvuj-web.cz (nemáš? nech prázdné)');
+      bizField(c, 'Co prodáváš nebo umíš', 'about', 'např. stříhám videa, dělám šablony…');
+      c.box.appendChild(el('span', 'biz-l', 'Propojené aplikace'));
+      c.apps = el('div', 'biz-apps'); c.box.appendChild(c.apps);
+      row = el('div', 'biz-row');
+      c.other = el('input', 'biz-i'); c.other.type = 'text'; c.other.placeholder = 'jiná aplikace: adresa přihlášení';
+      c.other.setAttribute('autocomplete', 'off'); c.other.setAttribute('spellcheck', 'false'); c.other.setAttribute('aria-label', 'Adresa jiné aplikace');
+      c.add = el('button', 'biz-add', 'Propojit'); c.add.type = 'button';
+      row.appendChild(c.other); row.appendChild(c.add); c.box.appendChild(row);
+      c.box.appendChild(el('span', 'biz-l', 'Tvoje AI – Tvor ji bude ovládat a tvořit s ní (texty, web)'));
+      c.ais = el('div', 'biz-apps'); c.box.appendChild(c.ais);
+      c.rez = el('button', 'biz-app', ''); c.rez.type = 'button';
+      c.rez.addEventListener('click', function () { bizSend({ rezim: S.biz.rezim === 'spolu' ? 'sam' : 'spolu' }); });
+      c.box.appendChild(c.rez);
+      c.warn = el('p', 'biz-n sel'); c.box.appendChild(c.warn);
+      c.webBox = el('div', 'biz-webbox');
+      c.webBox.appendChild(el('span', 'biz-l', 'Nemáš web? Napiš, jaký chceš, a Tvor ti ho postaví'));
+      c.pokyny = el('textarea', 'q-t'); c.pokyny.placeholder = 'např. kavárna v Brně, útulná, menu, otevírací doba, rezervace telefonem…';
+      c.pokyny.setAttribute('aria-label', 'Pokyny k webu');
+      c.webBox.appendChild(c.pokyny);
+      c.mk = el('button', 'biz-go', 'Vytvořit web'); c.mk.type = 'button';
+      c.mk.addEventListener('click', function () {
+        if (S.busy) { S.biz.note.textContent = 'Teď pracuju – web udělám, až skončím.'; return; }
+        bizSend({ pokyny: clean(S.biz.pokyny.value, 2000), create_web: true });
+      });
+      c.webBox.appendChild(c.mk);
+      c.box.appendChild(c.webBox);
+      c.note = el('p', 'biz-n sel'); c.note.setAttribute('role', 'status'); c.box.appendChild(c.note);
+      end = el('div', 'biz-end');
+      c.save = el('button', 'biz-save', 'Uložit'); c.save.type = 'button';
+      c.go = el('button', 'biz-go', 'Uložit a pustit se do práce'); c.go.type = 'button';
+      end.appendChild(c.save); end.appendChild(c.go); c.box.appendChild(end);
+      c.save.addEventListener('click', function () { bizSend({}); });
+      c.go.addEventListener('click', function () { if (!S.busy) bizSend({ start: true }); });
+      c.add.addEventListener('click', bizOther);
+      c.other.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); bizOther(); } });
+      c.web.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); bizSend({}); } });
+      c.about.addEventListener('keydown', function (e) { if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); bizSend({}); } });
+      S.biz = c;
+      add(c.box, true);
+    }
+    c.web.value = oneLine(p.web, 300);       // every message from the card carries both fields, so this never eats typing
+    c.about.value = oneLine(p.about, 600);
+    while (c.apps.firstChild) c.apps.removeChild(c.apps.firstChild);
+    for (i = 0; i < apps.length && i < 14; i++) {
+      a = apps[i];
+      if (!a || !a.id) continue;
+      b = el('button', 'biz-app' + (a.ok ? ' on' : ''), (a.ok ? '✓ ' : '+ ') + oneLine(a.name || a.id, 40)); b.type = 'button';
+      b.title = a.ok ? 'Propojeno – kliknutím otevřu znovu' : 'Propojit: otevřu přihlášení';
+      b.setAttribute('data-id', oneLine(a.id, 300));
+      b.addEventListener('click', bizConnect);
+      c.apps.appendChild(b);
+    }
+    var ais = Array.isArray(p.ais) ? p.ais : [], cur = (p.ai && p.ai.id) || '', aiB;
+    c.rezim = (p.ai && p.ai.rezim) || 'sam';
+    while (c.ais.firstChild) c.ais.removeChild(c.ais.firstChild);
+    ais = ais.concat([{ id: '', name: 'Žádnou nemám' }]);
+    for (i = 0; i < ais.length && i < 10; i++) {
+      aiB = el('button', 'biz-app' + (ais[i].id === cur ? ' on' : ''), (ais[i].id === cur ? '✓ ' : '') + oneLine(ais[i].name, 30));
+      aiB.type = 'button'; aiB.setAttribute('data-ai', oneLine(ais[i].id, 20));
+      aiB.addEventListener('click', function (e) { bizSend({ ai: e.currentTarget.getAttribute('data-ai') }); });
+      c.ais.appendChild(aiB);
+    }
+    c.rez.hidden = c.warn.hidden = !cur;
+    c.rez.className = 'biz-app' + (c.rezim === 'spolu' ? ' on' : '');
+    c.rez.textContent = c.rezim === 'spolu' ? '✓ Enter v AI mačkám já' : 'Tvor v AI odesílá sám (přepnout: Enter mačkám já)';
+    c.warn.textContent = cur ? oneLine(p.ai_upozorneni, 400) : '';
+    c.webBox.hidden = false;
+    if (p.pokyny_web && !c.pokyny.value) c.pokyny.value = clean(p.pokyny_web, 2000);
+    c.mk.textContent = p.web ? 'Upravit web podle pokynů' : 'Vytvořit web';
+    c.note.textContent = oneLine(m.note, 300) || 'Klikni na aplikaci: otevřu ji a ty se přihlásíš, pokud tam ještě nejsi. Heslo nikdy nepíšu já.';
+    if (feed.lastChild !== c.box) feed.appendChild(c.box);
+    render(); settle(true);
+  }
+
+  function taskSign() {                    // anything that only happens during a task: the key check is over
+    if (S.keyCheck) { S.keyCheck = false; keyDone(true); render(); }
+  }
+
+  // ------------------------------------------------------------------ state -> controls
+  function canStop() { return ((S.busy && !S.keyMode && !S.keyCheck) || S.computer) && !S.ask; }
+  function render() {
+    var stop = canStop(), locked = S.keyMode || S.keyCheck;
+    den.setAttribute('data-state', S.keyMode ? 'key' : S.ask ? 'ask' : S.computer ? 'computer' : (S.busy ? 'busy' : 'idle'));
+    if (stop) sendBtn.classList.add('stop'); else sendBtn.classList.remove('stop');
+    var label = stop ? 'Zastavit' : (S.ask ? 'Odpovědět' : 'Poslat');
+    sendBtn.setAttribute('aria-label', label);
+    sendBtn.title = stop ? 'Zastavit (Esc)' : label + ' (Enter)';
+    sendBtn.disabled = !stop && (locked || !trim(input.value));
+    input.disabled = locked;
+    input.placeholder = S.ask ? 'Odpověz tvorovi…' : locked ? 'Nejdřív vlož klíč v kartě nahoře' :
+      (S.busy || S.computer) ? 'Tvor pracuje… Esc ho zastaví' : (feed.children.length ? 'Napiš další zprávu…' : 'Co mám najít nebo udělat?');
+    var work = (S.busy || S.computer) && !S.ask && !S.keyMode;
+    workingText.textContent = S.keyCheck ? 'ověřuju klíč…' : (S.computer ? 'ovládám počítač…' : 'pracuju…');
+    if (working.hidden === work) { working.hidden = !work; if (S.stick) toBottom(); }
+  }
+  function setBusy(on) {
+    S.busy = !!on;
+    if (!S.busy) {
+      S.computer = false;
+      if (S.keyCheck) {                    // a failed key is followed by need_key within a moment; silence = it works
+        clearTimeout(S.keyTimer);
+        S.keyTimer = setTimeout(function () { if (S.keyCheck) { S.keyCheck = false; keyDone(true); render(); } }, 450);
+      }
+      closeAsk(null);
+      closeHoard(false);
+    }
+    render();
+  }
+  function say(text, ms) {
+    clearTimeout(S.hintTimer);
+    hint.textContent = text; hint.hidden = !text;
+    if (text) S.hintTimer = setTimeout(function () { hint.hidden = true; }, ms || 3200);
+  }
+  function nudge(text) {
+    field.classList.remove('nudge'); void field.offsetWidth; field.classList.add('nudge');
+    say(text);
+  }
+  function grow() {
+    input.style.height = 'auto';
+    var h = input.scrollHeight;
+    input.style.height = Math.max(34, Math.min(h, MAX_GROW)) + 'px';
+    input.style.overflowY = h > MAX_GROW ? 'auto' : 'hidden';
+    if (S.stick) toBottom();
+  }
+  function focusInput() {
+    try {
+      if (S.keyMode && S.keyCard) S.keyCard.input.focus();
+      else if (!input.disabled) input.focus();
+    } catch (e) { /* not focusable right now */ }
+  }
+  function stop() {
+    var now = Date.now();
+    if (now - S.lastStop < 300) return;
+    S.lastStop = now;
+    post({ stop: true });
+  }
+  function submit() {
+    var text = trim(clean(input.value, 4000));
+    if (S.keyMode || S.keyCheck) return;
+    if (S.ask) {
+      if (!text) return;
+      var a = S.ask;
+      addMe(text);
+      post({ reply: a.id, text: text });
+      a.foot.hidden = true;
+      closeAsk(null, true);
+    } else if (S.busy || S.computer) {
+      nudge('Tvor ještě pracuje. Esc nebo tlačítko Stop ho zastaví.');
+      return;
+    } else {
+      if (!text) return;
+      S.lastTask = text;
+      addMe(text);
+      S.busy = true;                       // until the host says busy=false (no double sends)
+      post({ task: text });
+    }
+    input.value = ''; say(''); grow(); render(); focusInput();
+  }
+
+  // ------------------------------------------------------------------ commands from the host
+  function handle(m) {
+    if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return false; } }
+    if (!m || typeof m !== 'object') return false;
+    try {
+      switch (m.cmd) {
+        case 'status': var st = oneLine(m.text, 300); statusText.textContent = st; statusText.title = st; break;
+        case 'user':
+          var u = trim(clean(m.text, 4000));
+          taskSign();
+          if (u && u !== S.lastTask) addMe(u);
+          S.lastTask = null;
+          break;
+        case 'note': note(m); break;
+        case 'answer': S.lastTask = null; answer(m); render(); break;
+        case 'busy': setBusy(m.on !== false && m.on !== 0); if (!S.busy) S.lastTask = null; break;
+        case 'computer': S.computer = (m.on !== false && m.on !== 0); if (S.computer) taskSign(); render(); break;
+        case 'need_key': needKey(m); break;
+        case 'biz': biz(m); break;
+        case 'queue': queueCard(m); break;
+        case 'ask': ask(m); break;
+        case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
+        case 'focus': focusInput(); break;
+        case 'ping': post({ pong: true }); break;
+        default: return false;
+      }
+    } catch (e) {
+      post({ log: 'handle ' + m.cmd + ': ' + (e && e.message ? e.message : e) });
+      return false;
+    }
+    return true;
+  }
+
+  // ------------------------------------------------------------------ events
+  input.addEventListener('input', function () { grow(); render(); });
+  input.addEventListener('keydown', function (e) {
+    if (e.key === 'Enter' && !e.shiftKey && !e.altKey && !e.isComposing && e.keyCode !== 229) { e.preventDefault(); submit(); }
+  });
+  sendBtn.addEventListener('click', function () { if (canStop()) stop(); else submit(); });
+  $('gear').addEventListener('click', function () { post({ settings: true }); });
+  $('shop').addEventListener('click', function () {
+    if (S.biz && S.biz.box.parentNode) { feed.appendChild(S.biz.box); settle(true); }
+    if (!S.busy) post({ biz: { open: true } });
+  });
+  $('queue').addEventListener('click', function () { post({ queue: { action: 'open' } }); });
+  var tries = empty.querySelectorAll('.try'), k;
+  function tryIt(e) { input.value = e.currentTarget.textContent; grow(); render(); focusInput(); }
+  for (k = 0; k < tries.length; k++) tries[k].addEventListener('click', tryIt);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'Escape' && canStop()) { e.preventDefault(); stop(); }
+    else if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); post({ settings: true }); }
+  });
+  // nothing may ever replace the den: no dropped files/links, no "Reload" from the context menu
+  document.addEventListener('dragover', function (e) { e.preventDefault(); });
+  document.addEventListener('drop', function (e) { e.preventDefault(); });
+  document.addEventListener('contextmenu', function (e) {
+    var t = e.target, tag = t && t.tagName, sel = window.getSelection && String(window.getSelection());
+    if (tag === 'TEXTAREA' || tag === 'INPUT' || sel) return;
+    e.preventDefault();
+  });
+  window.addEventListener('error', function (e) { post({ log: String(e && e.message || e) }); });
+
+  window.den = { handle: handle, state: function () {
+    return { busy: S.busy, computer: S.computer, keyMode: S.keyMode, keyCheck: S.keyCheck,
+             ask: S.ask ? S.ask.id : null, asking: !!S.ask, stop: canStop(), items: feed.children.length };
+  } };
+  grow(); render(); focusInput();
+  post({ ready: true });
+})();
+</script>
+</body>
+</html>
+"""
+
+
+# ====================================================================================================
+#  Noční verze doupěte: tvor si v noční směně (nocni.py) vylepšuje tuhle stránku a majitel ji přijme
+#  příkazem „nasadit“.  Přijatá verze leží vedle kódu jako den.html; tovární DEN_HTML výše se nikdy
+#  nemění a je vždy po ruce jako pojistka.
+# ====================================================================================================
+import hashlib as _hashlib  # noqa: E402
+import os as _os  # noqa: E402
+import re as _re  # noqa: E402
+import sys as _sys  # noqa: E402
+
+HERE = _os.path.dirname(_os.path.abspath(__file__))
+CUSTOM_NAME = "den.html"
+MAX_HTML = 400000
+# co v noční verzi nesmí přibýt oproti tovární (počet výskytů se jen porovnává – nic se nespouští)
+GUARDED = ("<iframe", "<object", "<embed", "<link", "<base", "<form", "<frame", "<meta", "<script", "srcdoc",
+           "src=", "@import", "url(", "http://", "https://", "javascript:", "eval(", "new function", "import(",
+           "fetch(", "xmlhttprequest", "websocket", "eventsource", "sendbeacon", "window.open", "location.",
+           "document.cookie", "localstorage", "sessionstorage", "indexeddb", "serviceworker", "document.write",
+           "innerhtml", "outerhtml", "insertadjacenthtml", "postmessage", "messagehandlers", "__denout")
+_CSP_RE = _re.compile(r'<meta http-equiv="Content-Security-Policy" content="[^"]*">')
+_POST_RE = _re.compile(r"\bpost\(")
+_STAMP_RE = _re.compile(r"\n?<!-- zaklad:([0-9a-f]{12}) -->\s*$")
+
+
+def factory_id():
+    """Otisk tovární stránky: noční verze platí jen pro tu tovární, ze které vznikla."""
+    return _hashlib.sha1(DEN_HTML.encode("utf-8")).hexdigest()[:12]
+
+
+def base_of(html):
+    m = _STAMP_RE.search(html or "")
+    return m.group(1) if m else None
+
+
+def unstamp(html):
+    return _STAMP_RE.sub("", html or "")
+
+
+def stamp(html):
+    return unstamp(html).rstrip("\n") + "\n<!-- zaklad:%s -->\n" % factory_id()
+
+
+def check_html(html):
+    """Pevná pravidla pro noční verzi stránky.  Vrací seznam vad (prázdný = v pořádku).  Stránka smí mít
+    jiný vzhled a chování, ale nesmí umět nic navíc: stejný zákaz sítě (CSP) a žádné nové cesty ven."""
+    if not isinstance(html, str):
+        return ["stránka není text"]
+    body = unstamp(html)
+    if not 2000 <= len(body) <= MAX_HTML:
+        return ["stránka má podivnou velikost (%d znaků)" % len(body)]
+    bad = []
+    csp = _CSP_RE.search(DEN_HTML)
+    csp = csp.group(0) if csp else None
+    if not csp or body.count(csp) != 1 or len(_CSP_RE.findall(body)) != 1:
+        bad.append("zákaz sítě (meta Content-Security-Policy) musí zůstat přesně jak je")
+    elif body.index(csp) > min([i for i in (body.find("<script"), body.find("<style")) if i >= 0] or [0]):
+        bad.append("zákaz sítě musí být v hlavičce před prvním skriptem a stylem")
+    low, ref = body.lower(), DEN_HTML.lower()
+    for tok in GUARDED:
+        if low.count(tok) > ref.count(tok):
+            bad.append("přibylo „%s“ (v noční verzi nesmí přibývat)" % tok)
+    if len(_POST_RE.findall(body)) > len(_POST_RE.findall(DEN_HTML)):
+        bad.append("přibylo posílání zpráv tvorovi (post) – okno nesmí umět nic navíc")
+    return bad
+
+
+def current_html(base=None):
+    """(html, custom): přijatá noční verze doupěte, když patří k téhle tovární stránce a projde pravidly;
+    jinak tovární stránka.  Nikdy nevyhodí výjimku."""
+    path = _os.path.join(base or HERE, CUSTOM_NAME)
+    try:
+        if not _os.path.isfile(path):
+            return DEN_HTML, False
+        with open(path, encoding="utf-8") as f:
+            html = f.read()
+        if base_of(html) != factory_id():
+            raise ValueError("je z jiné verze tvora")
+        bad = check_html(html)
+        if bad:
+            raise ValueError(bad[0])
+        return unstamp(html), True
+    except Exception as e:
+        try:
+            _sys.stderr.write("[doupě] noční verzi (%s) nepoužiju: %s – beru tovární\n" % (CUSTOM_NAME, e))
+            _sys.stderr.flush()
+        except Exception:
+            pass
+        return DEN_HTML, False
+
+
+def mark_bad(why="", base=None):
+    """Noční verze se v okně nerozběhla → odložit ji (den.html.vadne), ať příště naběhne tovární."""
+    path = _os.path.join(base or HERE, CUSTOM_NAME)
+    try:
+        if _os.path.isfile(path):
+            _os.replace(path, path + ".vadne")
+            return True
+    except Exception:
+        pass
+    return False

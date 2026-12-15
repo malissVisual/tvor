@@ -1,0 +1,2 @@
+# Adresa serveru Tvora (mozek pro zákazníky). Před rozesláním Tvora zákazníkům sem napiš adresu svého serveru:
+# https://tvor.tvoje-domena.cz

@@ -1,0 +1,8 @@
+anthropic>=0.40
+markdown>=3.5
+playwright>=1.45
+python-dotenv>=1.0
+rich>=13.7
+pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
+pyobjc-framework-WebKit>=10.0; sys_platform == "darwin"
+imageio-ffmpeg>=0.5
