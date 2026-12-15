@@ -10,3 +10,4 @@ venv/
 *.zip
 server/tvor.db
 server/weby/
+tests/live/vysledky.jsonl

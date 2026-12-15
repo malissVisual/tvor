@@ -2102,6 +2102,7 @@ class Spider:
     def say(self, msg):
         self.check_quit()
         self._msg = msg
+        self._last_said = msg
         short = msg if len(msg) <= 44 else msg[:43].rstrip() + "…"
         self.overlay.say(short, for_=2.6)            # krátká bublina, ať nezakrývá práci
         self.overlay.status(msg)
@@ -3230,6 +3231,30 @@ def publish_task(task, history=None):
 
 
 def run_task(client, spider, task, history=None, extra=None):
+    """Úkol + (SPIDER_RESULT_FILE) zápis výsledku a času – pro testy spolehlivosti."""
+    t0 = time.monotonic()
+    n0 = len(CA.STEP_LOG)
+    r = None
+    try:
+        r = _run_task(client, spider, task, history, extra)
+        return r
+    finally:
+        path = os.getenv("SPIDER_RESULT_FILE")
+        if path:
+            try:
+                steps = CA.STEP_LOG[n0:]
+                with open(path, "a", encoding="utf-8") as f:
+                    f.write(json.dumps({"task": task, "s": round(time.monotonic() - t0, 1),
+                                        "answer": (r or {}).get("answer") if isinstance(r, dict) else None,
+                                        "pc_steps": len(steps),
+                                        "pc_model_s": round(sum(x["model_s"] for x in steps), 1),
+                                        "pc_akce_s": round(sum(x["akce_s"] for x in steps), 1),
+                                        "said": getattr(spider, "_last_said", None)}, ensure_ascii=False) + "\n")
+            except Exception:
+                pass
+
+
+def _run_task(client, spider, task, history=None, extra=None):
     """history = předchozí výměny [{"role": "user"|"assistant", "content": text}, …] – navazující zpráva
     („a co ten druhý?“) tak ví, o čem byla řeč.
     extra = role navíc s vlastními nástroji (.system, .tools, .names, .max_steps, .handle(name, args, spider))."""
@@ -3938,7 +3963,7 @@ def main():
                 client = None
             app = App(spider, overlay, host, routes, client=client)
             try:
-                app.run(initial_task=initial)
+                app.run(initial_task=initial, max_tasks=int(os.getenv("SPIDER_MAX_TASKS", "0") or 0) or None)
             except (UserQuit, BrowserClosed):
                 pass
             except KeyboardInterrupt:
