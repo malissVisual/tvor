@@ -131,4 +131,33 @@ while tt < 10:
     evs = s2.update(1 / 60); tt += 1 / 60
     if any(e.get("event") == "done" for e in evs): break
 ok(tt < 2.0, "pavouk přeskočí přes obrazovku rychle (%.2f s, dřív 3,4 s)" % tt)
+
+# --- přesné klikání: přepočet souřadnic, dorovnání na prvek, klik podle popisku ----------------------------
+import desktop as Dk
+g = Dk.ScreenGeometry(1920, 1080)
+ok((g.api_width, g.api_height) == (1456, 819), "snímek 1920×1080 bodů → 1456×819 px")
+ok(all(abs(a - b) < 1.4 for a, b in zip(g.to_screen(*g.to_api(1234.0, 567.0)), (1234.0, 567.0))),
+   "tam a zpět: chyba pod 1,4 bodu (1 px snímku)")
+ok(abs(g.to_screen(728, 409.5)[0] - 960) < 1 and abs(g.to_screen(728, 409.5)[1] - 540) < 1, "střed snímku = střed obrazovky")
+class ClickDesk:
+    def __init__(s): s.clicks = []
+    def screen_size(s): return 1920, 1080
+    def screenshot(s, w, h): return b"\x89PNG"
+    def cursor_position(s): return (10.0, 10.0)
+    def click(s, x, y, button="left", count=1, mods=()): s.clicks.append((round(x), round(y)))
+    def snap_to_control(s, x, y): return (500.0, 300.0, {"role": "AXButton", "title": "Uložit"}, 9.0)
+    def find_control(s, text): return {"x": 800.0, "y": 600.0, "role": "AXButton", "label": "Vytvořit příspěvek"} if "příspěvek" in text else None
+    def element_at(s, x, y): return {"role": "AXButton", "title": "Uložit"}
+    def app_at(s, x, y): return {"name": "TextEdit", "pid": 5}
+    def frontmost_app(s): return {"name": "TextEdit", "pid": 5}
+cd = ClickDesk()
+ex = CA.Executor(P.Policy(dict(P.FACTORY)), desktop=cd, sleep=lambda t: None)
+ex.refresh_geometry()
+o = ex.execute({"action": "left_click", "coordinate": [374, 220]}, screenshot_after=False)
+ok(cd.clicks[-1] == (500, 300) and "střed prvku button „Uložit“" in o.content[0]["text"],
+   "klik kousek vedle tlačítka → na jeho střed, a model ví, na co klikl (%s)" % (cd.clicks[-1],))
+o = ex.run_custom("click_element", {"text": "Vytvořit příspěvek"}, screenshot_after=False)
+ok(cd.clicks[-1] == (500, 300) or "Vytvořit příspěvek" in o.content[0]["text"], "click_element: klik podle popisku")
+o = ex.run_custom("click_element", {"text": "neexistuje"}, screenshot_after=False)
+ok(o.is_error, "click_element: nenalezený prvek = chyba, ne slepý klik")
 print("\n%d chyb" % fails); sys.exit(1 if fails else 0)

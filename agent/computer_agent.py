@@ -179,6 +179,14 @@ OPEN_APP_TOOL = {
                    "'Kalkulačka', 'Mail'. Rychlejší a spolehlivější než hledat ikonu.",
     "input_schema": {"type": "object", "properties": {"name": {"type": "string"}}, "required": ["name"]},
 }
+CLICK_ELEMENT_TOOL = {
+    "name": "click_element",
+    "description": "Klikne na tlačítko, odkaz, záložku nebo pole v okně aplikace v popředí podle jeho POPISKU "
+                   "(např. 'Uložit', 'Vytvořit příspěvek', 'Komu'). Přesnější než klik podle pixelů – použij ho, "
+                   "kdykoli cíl má čitelný popisek. Když prvek nenajde, klikni podle snímku.",
+    "input_schema": {"type": "object", "properties": {"text": {"type": "string", "description": "popisek prvku"}},
+                     "required": ["text"]},
+}
 LIST_APPS_TOOL = {
     "name": "list_apps",
     "description": "Vrátí názvy aplikací nainstalovaných na Macu.",
@@ -552,6 +560,23 @@ class Executor:
             region = (x0, y0, x1, y1)
         if kind in P.POINTER and pt is None and start is None:
             pt = self._safe(d.cursor_position)          # akce v místě kurzoru
+        snap_note = None
+        if pt is not None and name in ("left_click", "right_click", "double_click", "triple_click", "middle_click") \
+                and a.get("coordinate") is not None and getattr(d, "snap_to_control", None):
+            # klik kousek vedle tlačítka/odkazu → na jeho střed; a vědět, na co se kliká
+            sn = self._safe(d.snap_to_control, *pt)
+            if sn:
+                sx, sy, info, moved = sn
+                lab = _short(_label(info), 50) if info else ""
+                if info and moved > 0.5:
+                    pt = (sx, sy)
+                    snap_note = "Klik posunut o %.0f bodů na střed prvku %s „%s“." % (
+                        moved, str(info.get("role", ""))[2:].lower(), lab)
+                elif info:
+                    snap_note = "Klik na %s „%s“." % (str(info.get("role", ""))[2:].lower(), lab)
+                else:
+                    snap_note = ("Pod kurzorem není žádné tlačítko, odkaz ani pole – ověř na snímku, že se klik "
+                                 "trefil (nebo použij click_element s popiskem).")
         p0 = start or pt
 
         # ---- kontext pro pravidla
@@ -623,7 +648,7 @@ class Executor:
             self._remember_cursor()
         if result is not None:
             return result
-        out = ToolOutput([text_block("OK")], changed=True, kind=name)
+        out = ToolOutput([text_block("OK" + (" – " + snap_note if snap_note else ""))], changed=True, kind=name)
         if screenshot_after and self.policy.can_see:
             self.settle_wait()
             out.content += self.screenshot_blocks()
@@ -719,6 +744,8 @@ class Executor:
     # ---------------------------------------------------------------- vlastní nástroje
     def custom_tools(self):
         tools = []
+        if getattr(self.desktop, "find_control", None) and self.policy.data.get("computer_control"):
+            tools.append(CLICK_ELEMENT_TOOL)
         if self.policy.open_apps:
             tools.append(OPEN_APP_TOOL)
             if self.list_apps_cb:
@@ -729,6 +756,19 @@ class Executor:
         inp = dict(inp or {})
         try:
             self._check_stop()
+            if name == "click_element":
+                text = str(inp.get("text") or "").strip()
+                hit = self._safe(self.desktop.find_control, text) if text else None
+                if not hit:
+                    return _err(f"Prvek „{text[:60]}“ jsem v okně v popředí nenašel – klikni podle snímku "
+                                f"(nebo zkus přesnější popisek).", kind=name)
+                g = self.geometry or self.refresh_geometry()
+                ax, ay = g.to_api(hit["x"], hit["y"])
+                out = self.execute({"action": "left_click", "coordinate": [ax, ay]}, screenshot_after)
+                if not out.is_error:
+                    out.content.insert(0, text_block(f"Kliknuto na {hit['role'][2:].lower()} „{hit['label']}“ "
+                                                     f"(střed prvku, [{ax}, {ay}] ve snímku)."))
+                return out
             if name == "list_apps":
                 if not self.list_apps_cb:
                     return _err("Error: list_apps tu není k dispozici.", kind=name)

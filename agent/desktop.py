@@ -347,6 +347,7 @@ class _Mac:
         sig(ax, "AXUIElementGetPid", I32, V, P(I32))
         sig(ax, "AXUIElementSetMessagingTimeout", I32, V, ctypes.c_float)
         sig(ax, "AXUIElementPerformAction", I32, V, V)
+        sig(ax, "AXValueGetValue", B, V, U32, V)
 
         sig(iio, "CGImageDestinationCreateWithData", V, V, V, SZ, V)
         sig(iio, "CGImageDestinationAddImage", None, V, V, V)
@@ -961,6 +962,122 @@ class MacDesktop:
         info["window_title"] = w.get("title") or ""
         info["own"] = w["pid"] in self.own_pids
         return info
+
+    ACTIONABLE = ("AXButton", "AXLink", "AXTextField", "AXTextArea", "AXSearchField", "AXCheckBox",
+                  "AXRadioButton", "AXPopUpButton", "AXComboBox", "AXMenuItem", "AXMenuButton", "AXTab",
+                  "AXDisclosureTriangle", "AXSlider", "AXIncrementor", "AXMenuBarItem", "AXDockItem", "AXCell",
+                  "AXRow", "AXImage")
+
+    def _ax_frame(self, el):
+        """(x, y, w, h) prvku v bodech obrazovky | None."""
+        pos, size = self._ax_copy(el, "AXPosition"), self._ax_copy(el, "AXSize")
+        try:
+            if not pos or not size:
+                return None
+            p, z = CGPoint(), CGPoint()                    # CGSize má stejné rozložení jako CGPoint
+            if (self.m.ax.AXValueGetValue(pos, 1, ctypes.byref(p)) and
+                    self.m.ax.AXValueGetValue(size, 2, ctypes.byref(z)) and z.x > 0 and z.y > 0):
+                return p.x, p.y, z.x, z.y
+            return None
+        finally:
+            self.m.release(pos, size)
+
+    def _actionable_el(self, root, x, y):
+        """Prvek v bodě, nebo jeho nejbližší rodič, na který jde kliknout → (info, rámeček) | None."""
+        out = ctypes.c_void_p()
+        if self.m.ax.AXUIElementCopyElementAtPosition(root, ctypes.c_float(x), ctypes.c_float(y),
+                                                      ctypes.byref(out)) != 0 or not out.value:
+            return None
+        el, hold = out.value, [out.value]
+        try:
+            for _ in range(4):                              # text uvnitř tlačítka/odkazu → tlačítko/odkaz
+                role = self._ax_str(el, "AXRole") or ""
+                if role in self.ACTIONABLE and role != "AXImage":
+                    fr = self._ax_frame(el)
+                    if fr and fr[2] * fr[3] < 400 * 300:     # ne celé okno / obrovská plocha
+                        return self._ax_info(el, parent=False), fr
+                    return None
+                p = self._ax_copy(el, "AXParent")
+                if not p:
+                    return None
+                hold.append(p)
+                el = p
+            return None
+        finally:
+            self.m.release(*hold)
+
+    def snap_to_control(self, x, y, radius=14.0):
+        """Klik „vedle“: když v (x, y) není tlačítko/odkaz/pole, ale kousek vedle ano, vrátí střed toho prvku.
+        → (x, y, info | None, posun v bodech).  Bez Zpřístupnění vrací bod beze změny."""
+        w = self.window_at(x, y)
+        root = self._app_element(w["pid"]) if w else None
+        if not root:
+            return x, y, None, 0.0
+        try:
+            hit = self._actionable_el(root, x, y)
+            if hit:
+                info, fr = hit
+                return x, y, info, 0.0                      # trefa – střed nevnucujeme (pole s textem apod.)
+            for r in (radius / 3.0, 2 * radius / 3.0, radius):
+                for k in range(8):
+                    a = k * math.pi / 4.0
+                    px, py = x + r * math.cos(a), y + r * math.sin(a)
+                    hit = self._actionable_el(root, px, py)
+                    if hit:
+                        info, (fx, fy, fw, fh) = hit
+                        cx, cy = fx + fw / 2.0, fy + fh / 2.0
+                        return cx, cy, info, math.hypot(cx - x, cy - y)
+            return x, y, None, 0.0
+        finally:
+            self.m.release(root)
+
+    def find_control(self, text, max_nodes=3000):
+        """Tlačítko/odkaz/pole s popiskem `text` v okně aplikace v popředí (nejdřív přesná shoda, pak obsahuje)
+        → {"x", "y", "role", "label"} (střed v bodech) | None."""
+        want = " ".join(str(text or "").split()).lower()
+        front = self.frontmost_app()
+        if not want or not front or not front.get("pid"):
+            return None
+        app = self._app_element(front["pid"])
+        win = self._ax_copy(app, "AXFocusedWindow") if app else None
+        keep, best, seen = [], [None, None], [0]
+
+        def label(el):
+            for attr in ("AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp"):
+                t = self._ax_str(el, attr)
+                if t and t.strip():
+                    return " ".join(t.split())
+            return ""
+
+        def walk(el, depth):
+            if seen[0] > max_nodes or depth > 40 or best[0] is not None:
+                return
+            seen[0] += 1
+            role = self._ax_str(el, "AXRole") or ""
+            if role in self.ACTIONABLE:
+                t = label(el)
+                tl = t.lower()
+                if tl == want or (want in tl and best[1] is None):
+                    fr = self._ax_frame(el)
+                    if fr:
+                        hit = {"x": fr[0] + fr[2] / 2.0, "y": fr[1] + fr[3] / 2.0, "role": role, "label": t[:80]}
+                        if tl == want:
+                            best[0] = hit
+                        else:
+                            best[1] = hit
+            ch = self._ax_copy(el, "AXChildren")
+            if ch:
+                keep.append(ch)
+                for i in range(self.m.cf.CFArrayGetCount(ch)):
+                    walk(self.m.cf.CFArrayGetValueAtIndex(ch, i), depth + 1)
+
+        try:
+            if win:
+                walk(win, 0)
+            return best[0] or best[1]
+        finally:
+            self.m.release(*keep)
+            self.m.release(win, app)
 
     def element_at(self, x, y):
         """Prvek uživatelského rozhraní v bodě (role, popisky, rodič) | None."""

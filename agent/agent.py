@@ -2945,7 +2945,9 @@ class Spider:
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
             return CA.run_computer_task(ThinkingClient(client), COMPUTER_MODEL, pc_task, ex, say_cb=self.say,
                                         max_steps=COMPUTER_MAX_STEPS, max_tokens=MAX_TOKENS,
-                                        fast_model=(FAST_MODEL if ROUTING and FAST_MODEL != COMPUTER_MODEL
+                                        # rychlý model míří méně přesně → na ovládání plochy jen na výslovné přání
+                                        fast_model=(FAST_MODEL if os.getenv("SPIDER_COMPUTER_FAST") == "1"
+                                                    and ROUTING and FAST_MODEL != COMPUTER_MODEL
                                                     and CA.api_mode_for(FAST_MODEL) == CA.api_mode_for(COMPUTER_MODEL)
                                                     else None),
                                         system_extra=VISIBLE_WORK_CS + (obchod.PC_RULES if biz is not None else "") + (
