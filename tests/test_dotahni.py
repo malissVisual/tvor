@@ -160,4 +160,65 @@ o = ex.run_custom("click_element", {"text": "Vytvořit příspěvek"}, screensho
 ok(cd.clicks[-1] == (500, 300) or "Vytvořit příspěvek" in o.content[0]["text"], "click_element: klik podle popisku")
 o = ex.run_custom("click_element", {"text": "neexistuje"}, screenshot_after=False)
 ok(o.is_error, "click_element: nenalezený prvek = chyba, ne slepý klik")
+
+# --- pauza mezerníkem a ukázka -------------------------------------------------------------------------------
+import threading, time as _t
+fired = []
+w = Dk.EscWatcher(lambda: fired.append("esc"), on_space=lambda pid=None: True, on_input=lambda e: fired.append(e))
+w.active = True
+ok(w.handle(Dk.EV_KEYDOWN, Dk.KEY_SPACE) is False, "mezerník-povel se do aplikace nepošle (spolkne se)")
+ok(w.handle(Dk.EV_KEYDOWN, Dk.KEY_SPACE, synthetic=True) is True, "tvorova vlastní mezera (EVENT_TAG) pauzu nespustí")
+ok(w.handle(Dk.EV_KEYDOWN, Dk.KEY_SPACE, flags=Dk.FLAG_CMD) is True, "⌘mezerník (Spotlight) zůstane systému")
+w.handle(Dk.EV_KEYDOWN, 53); _t.sleep(0.05)
+ok("esc" in fired, "Esc dál zastaví úkol")
+ok(Dk.key_label(8, Dk.FLAG_CMD, "c") == "⌘C" and Dk.key_label(36, 0) == "Enter" and Dk.key_label(0, 0, "a") is None,
+   "zkratky a Enter se zapíšou, obyčejné písmeno ne (soukromí)")
+PC = A.PauseControl(); PC.own_pids = {777}
+CA.clear_stop()
+ok(PC.on_space() is False and not CA.PAUSE.is_set(), "mimo úkol je mezerník obyčejná mezera")
+PC.task_on = True
+ok(PC.on_space(777) is False and not CA.PAUSE.is_set(), "mezera do tvorova panelu (píšeš mu) nepozastaví")
+ok(PC.on_space(55) is True and CA.PAUSE.is_set(), "mezerník během úkolu = pauza")
+PC.text_focus = True
+ok(PC.on_space(55) is False and CA.PAUSE.is_set(), "v pauze při psaní do pole je mezerník mezera (nepokračuje)")
+PC.text_focus = False
+ok(PC.on_space(55) is True and not CA.PAUSE.is_set(), "mezerník znovu = pokračuj")
+class Desk2:
+    def app_at(s, x, y): return {"name": "Tvor", "pid": 777} if x < 10 else {"name": "Notes", "pid": 5}
+    def element_at(s, x, y): return {"role": "AXButton", "title": "Nová poznámka"}
+    def focused_element(s): return {"role": "AXTextArea"}
+PC.desk = Desk2(); PC.pause(); CA.resume()
+for ev in ({"t": 1, "kind": "click", "x": 300, "y": 40, "button": "left"}, {"t": 2, "kind": "text"}, {"t": 3, "kind": "text"},
+           {"t": 4, "kind": "key", "key": "Enter"}, {"t": 5, "kind": "click", "x": 3, "y": 3, "button": "left"}):
+    PC.on_input(ev)
+st = PC.steps()
+ok(st == ["klikl na tlačítko „Nová poznámka“ v aplikaci Notes", "napsal text (2 znaků)", "stiskl Enter"],
+   "kroky ukázky čitelně, klik do tvorova okna vynechán (%s)" % st)
+CA.request_pause()
+threading.Timer(0.3, CA.resume).start()
+info = PC.hold(None, sleep=_t.sleep, poll=0.05)
+ok(not CA.PAUSE.is_set() and info["steps"] == st and PC.text_focus is False, "hold čeká na pokračování a vrátí ukázku")
+
+# Executor v pauze: akce se neprovede, model dostane, co majitel udělal, a čerstvý snímek
+cd2 = ClickDesk()
+ex2 = CA.Executor(P.Policy(dict(P.FACTORY)), desktop=cd2, sleep=lambda t: None,
+                  pause_cb=lambda: {"steps": ["klikl na tlačítko „Uložit“ v aplikaci TextEdit"], "note": "ukládej přes ⌘S"})
+ex2.refresh_geometry()
+CA.request_pause()
+o = ex2.execute({"action": "left_click", "coordinate": [374, 220]}, screenshot_after=False)
+txt = o.content[0]["text"]
+ok(not cd2.clicks and "NEPROVEDLA" in txt and "„Uložit“" in txt and "ukládej přes ⌘S" in txt and not CA.PAUSE.is_set(),
+   "v pauze se stará akce neprovede, model ví, co majitel udělal a řekl")
+ok(ex2.demos and ex2.demos[0]["note"] == "ukládej přes ⌘S", "ukázka se zapamatuje pro uložení dovednosti")
+o = ex2.execute({"action": "left_click", "coordinate": [374, 220]}, screenshot_after=False)
+ok(cd2.clicks and not o.is_error, "po pauze tvor pokračuje (pohyb myší během pauzy není převzetí)")
+
+import dovednosti as DV
+dp = os.path.join(tempfile.mkdtemp(), "dov.json")
+ok(DV.add("ulož dokument v TextEditu", [], "", path=dp) is None, "prázdná ukázka se neuloží")
+DV.add("ulož dokument v TextEditu jako PDF", ["stiskl ⌘P", "klikl na nabídka „PDF“ v aplikaci TextEdit"], "PDF je vlevo dole", path=dp)
+DV.add("napiš e-mail mámě", ["klikl na tlačítko „Nová zpráva“ v aplikaci Mail"], "", path=dp)
+pt = DV.prompt_text("ulož ten dokument jako pdf", path=dp)
+ok("NAUČENÉ OD MAJITELE" in pt and "⌘P" in pt and "Nová zpráva" not in pt, "příště se použije jen podobná ukázka")
+ok(DV.prompt_text("kolik je hodin v Tokiu", path=dp) == "", "u nesouvisejícího úkolu nic")
 print("\n%d chyb" % fails); sys.exit(1 if fails else 0)

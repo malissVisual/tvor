@@ -12,3 +12,4 @@ server/tvor.db
 server/weby/
 tests/live/vysledky.jsonl
 tests/live/hodnoceni.jsonl
+agent/dovednosti.json

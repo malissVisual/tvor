@@ -1017,7 +1017,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       a.foot.hidden = true;
       closeAsk(null, true);
     } else if (S.busy || S.computer) {
-      nudge('Tvor ještě pracuje. Esc nebo tlačítko Stop ho zastaví.');
+      nudge('Tvor ještě pracuje. Mezerník ho pozastaví (můžeš mu to ukázat), Esc nebo Stop ho zastaví.');
       return;
     } else {
       if (!text) return;

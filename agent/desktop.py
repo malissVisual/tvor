@@ -243,6 +243,7 @@ TAP_CALLBACK = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint3
 UTF8 = 0x08000100
 kCGHIDEventTap, kCGSessionEventTap = 0, 1
 kCGMouseEventClickState, kCGKeyboardEventKeycode, kCGEventSourceUserData = 1, 9, 42
+kCGEventTargetUnixProcessID = 41
 kCGScrollEventUnitLine = 1
 EV_LDOWN, EV_LUP, EV_RDOWN, EV_RUP, EV_MOVED, EV_LDRAG = 1, 2, 3, 4, 5, 6
 EV_KEYDOWN, EV_ODOWN, EV_OUP = 10, 25, 26
@@ -319,6 +320,8 @@ class _Mac:
         sig(cg, "CGEventSetFlags", None, V, U64)
         sig(cg, "CGEventSetIntegerValueField", None, V, U32, I64)
         sig(cg, "CGEventGetIntegerValueField", I64, V, U32)
+        sig(cg, "CGEventGetFlags", U64, V)
+        sig(cg, "CGEventKeyboardGetUnicodeString", None, V, ctypes.c_ulong, P(ctypes.c_ulong), P(ctypes.c_uint16))
         sig(cg, "CGEventPost", None, U32, V)
         sig(cg, "CGPreflightScreenCaptureAccess", B)
         sig(cg, "CGRequestScreenCaptureAccess", B)
@@ -1448,14 +1451,40 @@ def get_desktop(**kw):
 
 
 # ============================================================ Esc = kill switch
-class EscWatcher:
-    """Globální Esc → on_escape() (listen-only CGEventTap ve vlastním vlákně).
-    Ignoruje naše syntetické události (EVENT_TAG). Potřebuje Zpřístupnění (nebo Sledování vstupu).
-        w = EscWatcher(computer_agent.request_stop); w.start(); …; w.stop()"""
+FLAG_SHIFT, FLAG_CTRL, FLAG_ALT, FLAG_CMD = 1 << 17, 1 << 18, 1 << 19, 1 << 20
+KEY_NAMES = {36: "Enter", 76: "Enter", 48: "Tab", 51: "Backspace", 117: "Delete", 53: "Esc", 49: "mezerník",
+             123: "←", 124: "→", 125: "↓", 126: "↑", 115: "Home", 119: "End", 116: "PageUp", 121: "PageDown"}
+KEY_SPACE = 49
 
-    def __init__(self, on_escape, keycode=53):
+
+def key_label(keycode, flags, char=""):
+    """Čitelný popis úhozu pro záznam ukázky: '⌘C', 'Enter', '⇧Tab' – obyčejný znak bez modifikátoru = None
+    (běžné psaní se nezaznamenává po znacích, jen se spočítá – kvůli heslům a soukromí)."""
+    mods = "".join(sym for bit, sym in ((FLAG_CTRL, "⌃"), (FLAG_ALT, "⌥"), (FLAG_SHIFT, "⇧"), (FLAG_CMD, "⌘"))
+                   if flags & bit)
+    name = KEY_NAMES.get(int(keycode))
+    if name and name != "mezerník":
+        return mods + name
+    if flags & (FLAG_CMD | FLAG_CTRL):
+        return mods + (char.upper() if char else "#%d" % keycode)
+    return None
+
+
+class EscWatcher:
+    """Globální Esc → on_escape() (CGEventTap ve vlastním vlákně), volitelně mezerník → on_space() a záznam
+    vstupu majitele (ukázka během pauzy). Ignoruje naše syntetické události (EVENT_TAG) – tvorovo vlastní psaní
+    tedy mezerníkem nic nepozastaví. Potřebuje Zpřístupnění (nebo Sledování vstupu).
+        w = EscWatcher(computer_agent.request_stop); w.start(); …; w.stop()
+    on_space(pid cílové aplikace) → True = mezerník byl povel (pauza/pokračovat) a do aplikace se nepošle; False = obyčejná mezera.
+    on_input(event) dostává při w.recording = True slovníky {"t", "kind": "click"|"key"|"text", …}."""
+
+    def __init__(self, on_escape, keycode=53, on_space=None, on_input=None):
         self.on_escape = on_escape
         self.keycode = keycode
+        self.on_space = on_space
+        self.on_input = on_input
+        self.recording = False
+        self.active = False                         # tap smí událost spolknout (jen s on_space)
         self._thread = None
         self._rl = None
         self._port = None
@@ -1474,11 +1503,22 @@ class EscWatcher:
         self._ready.wait(timeout)
         return self.ok
 
+    def _mask(self):
+        m = 1 << EV_KEYDOWN
+        if self.on_input is not None:
+            m |= (1 << EV_LDOWN) | (1 << EV_RDOWN)
+        return m
+
     def _run(self):
         try:
             m = _Mac.get()
             self._cb = TAP_CALLBACK(self._callback)
-            self._port = m.cg.CGEventTapCreate(kCGSessionEventTap, 0, 1, 1 << EV_KEYDOWN, self._cb, None)
+            self._port = None
+            if self.on_space is not None:          # aktivní tap (mezerník-povel se spolkne); jinak jen poslech
+                self._port = m.cg.CGEventTapCreate(kCGSessionEventTap, 0, 0, self._mask(), self._cb, None)
+                self.active = bool(self._port)
+            if not self._port:
+                self._port = m.cg.CGEventTapCreate(kCGSessionEventTap, 0, 1, self._mask(), self._cb, None)
             if not self._port:
                 self.ok = False
                 return
@@ -1497,19 +1537,66 @@ class EscWatcher:
         finally:
             self._ready.set()
 
+    def _char(self, m, event):
+        try:
+            n = ctypes.c_ulong(0)
+            buf = (ctypes.c_uint16 * 4)()
+            m.cg.CGEventKeyboardGetUnicodeString(event, 4, ctypes.byref(n), buf)
+            return "".join(chr(buf[i]) for i in range(min(n.value, 4)))
+        except Exception:
+            return ""
+
+    def handle(self, etype, keycode=0, flags=0, synthetic=False, x=None, y=None, char="", pid=None):
+        """Rozhodnutí bez CoreGraphics (testovatelné): vrátí False = událost spolknout, True = propustit."""
+        if synthetic:
+            return True
+        if etype == EV_KEYDOWN:
+            if keycode == self.keycode:
+                threading.Thread(target=self.on_escape, daemon=True).start()
+                return True
+            plain = not (flags & (FLAG_CMD | FLAG_CTRL | FLAG_ALT))
+            if keycode == KEY_SPACE and plain and self.on_space is not None:
+                try:
+                    if self.on_space(pid):
+                        return not self.active      # povel: do aplikace ne (umí-li to tap)
+                except Exception:
+                    pass
+            if self.recording and self.on_input is not None:
+                lab = key_label(keycode, flags, char)
+                ev = {"t": time.time(), "kind": "key", "key": lab} if lab else {"t": time.time(), "kind": "text"}
+                self._emit(ev)
+        elif etype in (EV_LDOWN, EV_RDOWN) and self.recording and self.on_input is not None:
+            self._emit({"t": time.time(), "kind": "click", "x": x, "y": y,
+                        "button": "left" if etype == EV_LDOWN else "right"})
+        return True
+
+    def _emit(self, ev):
+        threading.Thread(target=self.on_input, args=(ev,), daemon=True).start()
+
     def _callback(self, proxy, etype, event, refcon):
         try:
             m = _Mac.get()
             if etype in (0xFFFFFFFE, 0xFFFFFFFF):          # tap vypnutý timeoutem → znovu zapnout
                 if self._port:
                     m.cg.CGEventTapEnable(self._port, True)
-            elif etype == EV_KEYDOWN and event:
-                if (m.cg.CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) == self.keycode
-                        and m.cg.CGEventGetIntegerValueField(event, kCGEventSourceUserData) != EVENT_TAG):
-                    threading.Thread(target=self.on_escape, daemon=True).start()
+                return event
+            if not event:
+                return event
+            synthetic = m.cg.CGEventGetIntegerValueField(event, kCGEventSourceUserData) == EVENT_TAG
+            if etype == EV_KEYDOWN:
+                kc = int(m.cg.CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode))
+                fl = int(m.cg.CGEventGetFlags(event))
+                ch = self._char(m, event) if (self.recording and fl & (FLAG_CMD | FLAG_CTRL)) else ""
+                pid = int(m.cg.CGEventGetIntegerValueField(event, kCGEventTargetUnixProcessID)) if kc == KEY_SPACE else None
+                keep = self.handle(etype, kc, fl, synthetic, char=ch, pid=pid)
+            elif etype in (EV_LDOWN, EV_RDOWN):
+                p = m.cg.CGEventGetLocation(event)
+                keep = self.handle(etype, synthetic=synthetic, x=float(p.x), y=float(p.y))
+            else:
+                keep = True
+            return event if keep else None
         except Exception:
-            pass
-        return event
+            return event
 
     def stop(self):
         if self._rl:

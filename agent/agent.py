@@ -39,6 +39,7 @@ from rich.tree import Tree
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import computer_agent as CA  # noqa: E402
+import dovednosti  # noqa: E402
 import nocni  # noqa: E402
 import obchod  # noqa: E402
 import prodej  # noqa: E402
@@ -1117,20 +1118,25 @@ class Overlay:
             out, self._hints = self._hints, []
         return out
 
-    def ask(self, question, timeout=600.0, options=None):
+    def ask(self, question, timeout=600.0, options=None, cancel=None, show_wait=True):
         """Tvor se majitele na něco zeptá přímo v okně (doupěti) a v bublině u sebe; majitel odpoví tamtéž
         (klikem na možnost, „Najdi sám“ = prázdná odpověď, nebo vlastním textem). Vrací text odpovědi,
         nebo None (bez panelu, Stop, konec, nikdo neodpověděl)."""
         if not self.panel:
             return None
         i = self.send("ask", ack=True, question=str(question)[:800], options=list(options or [])[:4],
-                      wait=int(timeout))
+                      wait=int(timeout) if show_wait else 0)
         if i is None:
             return None
         key = str(i)
+        def done():
+            return (key in self._answers or self._dead or _stopping() or "error" in self._acks.get(key, {})
+                    or bool(cancel and cancel()))
+        end = time.monotonic() + timeout
         with self._cond:
-            self._cond.wait_for(lambda: key in self._answers or self._dead or _stopping()
-                                or "error" in self._acks.get(key, {}), timeout)
+            while not done() and time.monotonic() < end:     # cancel() se ptá i bez probuzení (po 0,3 s)
+                self._cond.wait(min(0.3, max(0.0, end - time.monotonic())) if cancel else
+                                max(0.0, end - time.monotonic()))
             ans = self._answers.pop(key, None)
             self._acks.pop(key, None)
         if ans is None:
@@ -2935,7 +2941,12 @@ class Spider:
         ex = CA.Executor(POLICY, desktop=VisibleDesktop(factory, ov, state), visual_cb=make_visual_cb(ov, state),
                          confirm_cb=self.confirm, own_pids=own, open_app_cb=lambda n: self.open_app(n, checked=True),
                          resolve_app_cb=self._resolve_app, list_apps_cb=self.list_apps, log_cb=self._computer_log,
-                         settle=COMPUTER_SETTLE)
+                         settle=COMPUTER_SETTLE, pause_cb=lambda: PAUSER.hold(ov, say=self.say))
+        PAUSER.desk = ex._desktop
+        PAUSER.own_pids |= set(own)
+        skills = dovednosti.prompt_text(task)
+        if skills:
+            dlog("dovednosti pro úkol:", skills[:300])
         ov.send("computer", on=True)                 # panel: Stop + „Esc nebo Stop ho zastaví“
         if not self.esc_ok:
             ov.status("Esc mimo panel teď nefunguje – zastavíš mě tlačítkem Stop (nebo Esc v panelu).")
@@ -2950,13 +2961,19 @@ class Spider:
                                                     and ROUTING and FAST_MODEL != COMPUTER_MODEL
                                                     and CA.api_mode_for(FAST_MODEL) == CA.api_mode_for(COMPUTER_MODEL)
                                                     else None),
-                                        system_extra=VISIBLE_WORK_CS + (obchod.PC_RULES if biz is not None else "") + (
+                                        system_extra=VISIBLE_WORK_CS + skills + (obchod.PC_RULES if biz is not None else "") + (
                                             "\n\nWeb má majitel otevřený v Safari (tvoje okno v Safari je to, které jsi otevřel "
                                             "naposled). Pracuj v Safari – žádný jiný prohlížeč neotvírej." if self.sf is not None else ""))
         except D.DesktopError as e:
             self.mood("confused")
             return f"Chyba: {e}"
         finally:
+            for demo in ex.demos:                    # co majitel během pauzy ukázal → příště to udělám stejně
+                try:
+                    if dovednosti.add(task, demo.get("steps"), demo.get("note")):
+                        console.print("[green]   📚 Naučil jsem se nový postup (dovednosti.json).[/]")
+                except Exception as e:
+                    dlog("dovednost se neuložila:", e)
             ov.send("computer", on=False)
             if CA.STOP.is_set():
                 ov.send("stop")                      # zrušit rozběhnuté animace chapadel
@@ -2970,6 +2987,162 @@ class Spider:
             self.mood("confused")
             console.print(f"[yellow]   ✋ {entry.get('desc') or entry.get('action')}: "
                           f"{entry.get('reason') or 'majitel nepovolil'}[/]")
+
+
+# ====================================================================================
+#  Pauza mezerníkem: úkol běží dál, majitel něco udělá / ukáže, tvor pak pokračuje (a naučí se to)
+# ====================================================================================
+TEXT_ROLES = ("AXTextField", "AXTextArea", "AXSearchField", "AXComboBox", "AXSecureTextField")
+PAUSE_HELP = ("⏸ Pauza – úkol nekončí. Udělej to ručně (já se dívám a učím), případně mi napiš, jak dál. "
+              "Pokračuju mezerníkem nebo tlačítkem Pokračuj.")
+RESUME = "Pokračuj"
+
+
+def _role_name(role):
+    return {"AXButton": "tlačítko", "AXLink": "odkaz", "AXMenuItem": "položka menu", "AXMenuBarItem": "menu",
+            "AXTextField": "pole", "AXTextArea": "textové pole", "AXSearchField": "vyhledávací pole",
+            "AXCheckBox": "zaškrtávátko", "AXRadioButton": "volba", "AXTab": "záložka", "AXPopUpButton": "nabídka",
+            "AXStaticText": "text", "AXImage": "obrázek", "AXCell": "buňka", "AXRow": "řádek",
+            "AXSecureTextField": "pole pro heslo"}.get(str(role or ""), "prvek")
+
+
+class PauseControl:
+    """Mezerník během úkolu = pauza (CA.PAUSE), ne Stop. Tvorovo vlastní psaní je označené (EVENT_TAG), takže ho
+    nepozastaví. Během pauzy se zaznamenává, co majitel dělá: kliknutí (aplikace + prvek pod kurzorem) a klávesové
+    zkratky; obyčejné psaní jen jako počet znaků (hesla a texty se nikam neukládají ani neposílají).
+    Pokračovat: mezerník (když majitel zrovna nepíše do textového pole – tam je mezerník obyčejná mezera),
+    tlačítko „Pokračuj“, nebo odpověď v bublině / panelu (= pokyn, jak dál)."""
+
+    def __init__(self):
+        self.task_on = False            # běží úkol, který jde pozastavit
+        self.text_focus = False         # majitel má fokus v textovém poli (mezerník = mezera, ne „pokračuj“)
+        self.watcher = None             # desktop.EscWatcher (záznam vstupu)
+        self.desk = None                # plocha pro popis kliknutí (element_at / app_at / focused_element)
+        self.own_pids = set()
+        self.events = []
+        self._lock = threading.Lock()
+
+    # --- z vlákna klávesnice: musí být rychlé
+    def on_space(self, pid=None):
+        if not self.task_on or (pid and pid in self.own_pids):
+            return False                             # mezera do tvorova panelu (píšeš mu) je obyčejná mezera
+        if not CA.PAUSE.is_set():
+            self.pause()
+            return True
+        if self.text_focus:
+            return False
+        CA.resume()
+        return True
+
+    def pause(self):
+        with self._lock:
+            self.events = []
+        if self.watcher is not None:
+            self.watcher.recording = True
+        CA.request_pause()
+
+    def on_input(self, ev):
+        ev = dict(ev)
+        if ev.get("kind") == "click" and self.desk is not None and ev.get("x") is not None:
+            try:
+                app = self.desk.app_at(ev["x"], ev["y"]) or {}
+            except Exception:
+                app = {}
+            if app.get("own") or app.get("pid") in self.own_pids:
+                return                               # klik do tvorova okna (Pokračuj, panel) není ukázka
+            try:
+                el = self.desk.element_at(ev["x"], ev["y"]) or {}
+            except Exception:
+                el = {}
+            ev["app"] = app.get("name") or ""
+            ev["role"] = el.get("role") or ""
+            ev["label"] = CA._short(CA._label(el), 60)
+        with self._lock:
+            self.events.append(ev)
+
+    def steps(self):
+        """Události → čitelné kroky (v pořadí). Po sobě jdoucí psaní se slije do „psaní (N znaků)“."""
+        with self._lock:
+            evs = sorted(self.events, key=lambda e: e.get("t", 0))
+        out, typed = [], 0
+
+        def flush():
+            nonlocal typed
+            if typed:
+                out.append("napsal text (%d znaků)" % typed)
+                typed = 0
+        for e in evs:
+            k = e.get("kind")
+            if k == "text":
+                typed += 1
+                continue
+            flush()
+            if k == "key" and e.get("key"):
+                out.append("stiskl " + e["key"])
+            elif k == "click":
+                what = _role_name(e.get("role"))
+                lab = (" „%s“" % e["label"]) if e.get("label") else ""
+                where = (" v aplikaci %s" % e["app"]) if e.get("app") else ""
+                btn = "klikl pravým na " if e.get("button") == "right" else "klikl na "
+                out.append("%s%s%s%s" % (btn, what, lab, where))
+        flush()
+        dedup = []
+        for x in out:                               # dvojklik = dva stejné kroky → jeden
+            if not dedup or dedup[-1] != x:
+                dedup.append(x)
+        return dedup
+
+    def _probe_focus(self):
+        d = self.desk
+        if d is None and D.IS_MAC:
+            try:
+                d = self.desk = D.get_desktop(own_pids=list(self.own_pids))
+            except Exception:
+                d = None
+        try:
+            el = d.focused_element() if d is not None and hasattr(d, "focused_element") else None
+        except Exception:
+            el = None
+        self.text_focus = bool(el and el.get("role") in TEXT_ROLES)
+
+    def hold(self, ov=None, say=None, poll=0.25, sleep=time.sleep):
+        """pause_cb pro computer_agent.Executor: čeká, dokud pauza trvá. Vrací {"steps", "note"}."""
+        if say:
+            try:
+                say(PAUSE_HELP)
+            except Exception:
+                pass
+        box = {}
+        th = None
+        if ov is not None and getattr(ov, "panel", False):
+            def ask():
+                box["ans"] = ov.ask(PAUSE_HELP, timeout=3600, options=[RESUME], show_wait=False,
+                                    cancel=lambda: not CA.PAUSE.is_set())
+            th = threading.Thread(target=ask, daemon=True)
+            th.start()
+        while CA.PAUSE.is_set() and not _stopping():
+            self._probe_focus()
+            if "ans" in box:                         # odpověď v bublině / panelu = pokračuj (s pokynem)
+                break
+            sleep(poll)
+        CA.resume()
+        if th is not None:
+            th.join(1.0)
+        if self.watcher is not None:
+            self.watcher.recording = False
+        self.text_focus = False
+        note = " ".join(str(box.get("ans") or "").split())
+        if note.lower() in (RESUME.lower(), FIND_SELF.lower()):
+            note = ""
+        try:
+            hints = ov.take_hints() if ov is not None else []
+        except Exception:
+            hints = []
+        note = " | ".join([x for x in [note] + list(hints or []) if x])
+        return {"steps": self.steps(), "note": note}
+
+
+PAUSER = PauseControl()
 
 
 # ====================================================================================
@@ -3326,6 +3499,14 @@ def _run_task(client, spider, task, history=None, extra=None):
                         console.print(spider.tree)
                         return {"task": task, "answer": answer, "sources": args.get("sources") or [],
                                 "visited": visited}
+                    pnote = ""
+                    if CA.PAUSE.is_set():                   # mezerník mezi kroky: počkat, co majitel udělá
+                        info = PAUSER.hold(spider.overlay, say=spider.say)
+                        pnote = ("⏸ Majitel tě pozastavil. " + ("Mezitím udělal: " + "; ".join(info["steps"]) + ". "
+                                 if info["steps"] else "") + ("Řekl ti: „%s“. " % info["note"] if info["note"] else "")
+                                 + "Počítej s tím, že se obrazovka mohla změnit.\n\n")
+                        if info["steps"] or info["note"]:
+                            dovednosti.add(task, info["steps"], info["note"])
                     console.print(f"[bold cyan]→ {name}[/] {json.dumps(args, ensure_ascii=False)}")
                     err = False
                     try:
@@ -3364,6 +3545,8 @@ def _run_task(client, spider, task, history=None, extra=None):
                         raise
                     except Exception as e:
                         out, err = f"Chyba: {str(e)[:400]}", True
+                    if pnote and isinstance(out, str):
+                        out = pnote + out
                     if isinstance(out, str):
                         evidence.append(out[-4000:])
                     tr = {"type": "tool_result", "tool_use_id": block.id, "content": out}
@@ -3633,7 +3816,11 @@ class App:
             return True
         if not esc_available():
             return False
-        w = D.EscWatcher(self.request_stop)
+        w = D.EscWatcher(self.request_stop, on_space=PAUSER.on_space, on_input=PAUSER.on_input)
+        PAUSER.watcher = w
+        ov = self.overlay
+        PAUSER.own_pids |= {p for p in (getattr(ov, "overlay_pid", None), getattr(getattr(ov, "proc", None), "pid", None),
+                                        os.getpid()) if p}
         try:
             ok = w.start()
         except Exception:
@@ -3734,6 +3921,7 @@ class App:
         self.stopped = False
         self.spider.esc_ok = self._ensure_esc()
         self.running = True
+        PAUSER.task_on = True               # mezerník teď = pauza
         self.overlay.task_active = True
         self._mood_reset = None
         self._idle_since = time.monotonic()
@@ -3789,6 +3977,8 @@ class App:
                 console.print(f"[red]{msg}[/]")
         finally:
             self.running = False
+            PAUSER.task_on = False
+            CA.resume()
             self.overlay.task_active = False
             if CA.STOP.is_set():
                 self.overlay.send("stop")          # zrušit zbylé animace chapadel
@@ -3948,7 +4138,7 @@ def main():
     from playwright.sync_api import sync_playwright
 
     console.print(Panel("🕷️  [bold]Web Spider AI Agent[/] běží.\n"
-                        "[dim]Úkoly zadávej v panelu pavouka (nebo v okně prohlížeče). Esc / Stop = zastavit úkol, "
+                        "[dim]Úkoly zadávej v panelu pavouka (nebo v okně prohlížeče). Mezerník = pauza (ukážeš mu, jak dál), Esc / Stop = zastavit úkol, "
                         "Ctrl+C = konec.[/]", border_style="magenta"))
     console.print(f"[dim]⚙️  Smí: {POLICY.describe_cs()}  ({POLICY.path})[/]")
     if POLICY.load_error:

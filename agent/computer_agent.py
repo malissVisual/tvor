@@ -79,6 +79,18 @@ def clear_stop():
     """Volat na začátku každého úkolu (agent.py)."""
     STOP_WHY[0] = ""
     STOP.clear()
+    PAUSE.clear()
+
+
+PAUSE = threading.Event()     # pauza (mezerník / tlačítko): úkol NEKONČÍ, tvor jen čeká, než majitel dodělá své
+
+
+def request_pause():
+    PAUSE.set()
+
+
+def resume():
+    PAUSE.clear()
 
 
 class StopRequested(Exception):
@@ -274,7 +286,7 @@ class Executor:
     def __init__(self, policy, desktop=None, visual_cb=None, confirm_cb=None, stop_event=None, *,
                  settle=0.25, settle_max=2.0, max_long_side=D.MAX_LONG_SIDE, max_pixels=None, own_pids=(), open_app_cb=None,
                  resolve_app_cb=None, list_apps_cb=None, log_cb=None, point_before_confirm=True,
-                 takeover_px=60.0, app_settle=1.5, sleep=time.sleep):
+                 takeover_px=60.0, app_settle=1.5, sleep=time.sleep, pause_cb=None):
         self.policy = policy
         self._desktop = desktop
         self.visual_cb = visual_cb
@@ -298,6 +310,8 @@ class Executor:
         self.stop_reason = None
         self.last_messages = None
         self._last_cursor = None
+        self.pause_cb = pause_cb          # pause_cb() → {"steps": [...], "note": "..."}; čeká, dokud pauza trvá
+        self.demos = []                   # co majitel během pauz ukázal (agent si to uloží jako dovednost)
         self._last_point = None
         self._to_ok = None
 
@@ -430,8 +444,40 @@ class Executor:
     def _remember_cursor(self):
         self._last_cursor = self._safe(self.desktop.cursor_position)
 
+    def _paused(self, name, screenshot_after=True):
+        """Pauza: akce se NEPROVEDE, tvor počká, až majitel dodělá své (pause_cb), a model dostane, co majitel
+        udělal / řekl, a čerstvý snímek – pokračuje od skutečného stavu, ne od toho, co si pamatoval."""
+        info = {}
+        if self.pause_cb:
+            info = self._safe(self.pause_cb) or {}
+        else:
+            while PAUSE.is_set() and not self.stopped:
+                self.sleep(0.2)
+        PAUSE.clear()
+        self._check_stop()
+        self._remember_cursor()                       # majitel hýbal myší – to není převzetí, to byla pauza
+        self._last_point = None
+        steps = [str(x) for x in (info.get("steps") or []) if str(x).strip()][:40]
+        note = " ".join(str(info.get("note") or "").split())[:600]
+        self.demos.append({"blocked": name, "steps": steps, "note": note})
+        self._note({"action": "pause", "steps": len(steps), "note": bool(note)})
+        txt = "⏸ Majitel tě pozastavil – akce „%s“ se NEPROVEDLA. " % name
+        txt += ("Během pauzy sám udělal (v tomto pořadí):\n" + "\n".join("- " + x for x in steps) + "\n") if steps \
+            else "Během pauzy jsem nezachytil žádné jeho kliknutí ani klávesy.\n"
+        if note:
+            txt += "Řekl ti: „%s“\n" % note
+        txt += ("Podívej se na aktuální snímek a pokračuj od místa, kde skončil – co už udělal, neopakuj. Původní "
+                "akci zopakuj jen tehdy, když je pořád potřeba. Postup, který ti ukázal, používej i dál.")
+        out = ToolOutput([text_block(txt)], changed=True, kind=name)
+        if screenshot_after and self.policy.can_see:
+            self.settle_wait()
+            out.content += self.screenshot_blocks()
+        return out
+
     def _check_takeover(self):
         """Majitel sáhl na myš (kurzor je jinde, než ho tvor nechal) → tvor přestane."""
+        if PAUSE.is_set():
+            return                                    # pauza: myš je teď majitelova, úkol ale běží dál
         if not self.takeover_px or self._last_cursor is None:
             return
         cur = self._safe(self.desktop.cursor_position)
@@ -517,6 +563,8 @@ class Executor:
 
     def _execute(self, name, a, screenshot_after):
         self._check_stop()
+        if PAUSE.is_set():
+            return self._paused(name, screenshot_after)
         if name not in MEMBERS:
             return _err(f"Error: neznámá akce „{name}“.", kind=name)
         try:
@@ -756,6 +804,8 @@ class Executor:
         inp = dict(inp or {})
         try:
             self._check_stop()
+            if PAUSE.is_set():
+                return self._paused(name, screenshot_after)
             if name == "click_element":
                 text = str(inp.get("text") or "").strip()
                 hit = self._safe(self.desktop.find_control, text) if text else None

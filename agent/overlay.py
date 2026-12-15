@@ -940,7 +940,7 @@ class Panel:
             self.computer = bool(m.get("on", True))
             if self.computer:
                 self._key_check = False          # a task runs: there is something to stop
-                self.set_status("Tvor ovládá počítač – Esc nebo Stop ho zastaví")
+                self.set_status("Tvor ovládá počítač – mezerník = pauza (ukážeš mu to), Esc nebo Stop = konec")
             self.update_buttons()
         elif c == "permissions":
             missing = [str(x) for x in (m.get("missing") or [])]
