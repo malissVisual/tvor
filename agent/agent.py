@@ -4385,6 +4385,15 @@ def onboard_permissions(ov):
         st = {}
     need = (("screen", POLICY.can_see), ("accessibility", bool(POLICY.computer_control)))
     missing = [k for k, want in need if want and st.get(k) is False]
+    if os.environ.get("TVOR_APP") and POLICY.can_see and "screen" not in missing:
+        # snímky můžou jít i bez záznamu (názvy oken), ale bez položky „Tvor“ v seznamu Záznamu obrazovky macOS
+        # snímek časem zablokuje → když systém sám říká „nepovoleno“, ať se Tvor do seznamu přidá
+        try:
+            f = getattr(D._Mac.get().cg, "CGPreflightScreenCaptureAccess", None)
+            if f and not f():
+                missing = missing + ["screen"]
+        except Exception:
+            pass
     if missing and os.environ.get("TVOR_APP"):
         # běží jako Tvor.app: systémový dotaz přidá „Tvor“ do seznamu v Nastavení – majitel jen přepne vypínač
         try:
