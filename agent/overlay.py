@@ -1842,6 +1842,94 @@ def make_panel(owner):
 
 
 # ================================================================ app =====
+# ============================================================ ikona v horní liště (menu bar)
+MENUBAR = os.getenv("TVOR_MENUBAR", "1" if os.getenv("TVOR_APP") else "0") == "1"
+
+
+class MenuBarController(NSObject):
+    """Tvor v horní liště: klik na pavouka → malé menu (úkol, Uč se, Zastavit, Doupě, Ukončit).
+    Doupě (velké okno) je pak schované a ukáže se jen na požádání nebo s výsledkem."""
+
+    def initWithOwner_(self, owner):
+        self = objc.super(MenuBarController, self).init()
+        if self is None:
+            return None
+        self.owner = owner
+        return self
+
+    # --- akce menu ---
+    def submitField_(self, sender):
+        try:
+            task = str(sender.stringValue() or "").strip()
+            p = self.owner.panel
+            if task and p is not None and not p.busy:
+                sender.setStringValue_("")
+                self.owner.menubar_menu().cancelTracking()
+                p.submit_task(task)
+        except Exception:
+            report("menubar.submit")
+
+    def learn_(self, sender):
+        try:
+            p = self.owner.panel
+            if p is not None and not p.busy:
+                p.submit_task("uč se")
+        except Exception:
+            report("menubar.learn")
+
+    def stop_(self, sender):
+        try:
+            if self.owner.panel is not None:
+                self.owner.panel.panel_stop()
+        except Exception:
+            report("menubar.stop")
+
+    def toggleDen_(self, sender):
+        try:
+            w = self.owner.panel.win
+            if w.isVisible():
+                w.orderOut_(None)
+            else:
+                self.owner.panel.show()
+        except Exception:
+            report("menubar.den")
+
+    def toggleSpider_(self, sender):
+        try:
+            w = self.owner.win
+            if w.isVisible():
+                w.orderOut_(None)
+                if self.owner.hit is not None:
+                    self.owner.hit.orderOut_(None)
+            else:
+                w.orderFrontRegardless()
+                if self.owner.hit is not None:
+                    self.owner.hit.orderFrontRegardless()
+        except Exception:
+            report("menubar.spider")
+
+    def quit_(self, sender):
+        self.owner.request_quit(announce=True)
+
+    # --- NSMenuDelegate: stav těsně před otevřením ---
+    def menuNeedsUpdate_(self, menu):
+        try:
+            self.owner.menubar_refresh()
+        except Exception:
+            report("menubar.update")
+
+
+def _menubar_image():
+    """Ikona do lišty: šablona (černobílá, macOS ji sám přebarví pro světlou i tmavou lištu)."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "menubar.png")
+    img = AK.NSImage.alloc().initWithContentsOfFile_(path) if os.path.exists(path) else None
+    if img is None:
+        return None
+    img.setSize_((18.0, 18.0))
+    img.setTemplate_(True)
+    return img
+
+
 class Overlay:
     def __init__(self, demo=False, panel=True):
         self.app = NSApplication.sharedApplication()
@@ -1896,6 +1984,15 @@ class Overlay:
             except Exception:
                 report("menu")
         self._focus_at = [0.05, 0.6] if self.panel else []   # s after start: (re)activate + focus the panel
+        self.status_item = self._mb_menu = None
+        if self.panel and MENUBAR:
+            try:
+                self.make_menubar()
+                self._focus_at = []                    # Doupě se neotevírá samo – Tvor čeká v liště
+                self.panel.win.orderOut_(None)
+            except Exception:
+                report("menubar")
+                self.status_item = None
         self._t0 = time.perf_counter()
         self.sim = sc.SpiderSim(self.sw, self.sh, size=self.s, mode="rest" if self.panel else "follow")
         if self.panel:
@@ -1949,6 +2046,71 @@ class Overlay:
         except Exception:
             pass
         NSRunLoop.currentRunLoop().addTimer_forMode_(self.timer, NSRunLoopCommonModes)
+
+    # --- ikona v liště ---------------------------------------------------------------------------------
+    def make_menubar(self):
+        bar = AK.NSStatusBar.systemStatusBar()
+        item = bar.statusItemWithLength_(getattr(AK, "NSVariableStatusItemLength", -1.0))
+        btn = item.button()
+        img = _menubar_image()
+        if img is not None:
+            btn.setImage_(img)
+        else:
+            btn.setTitle_("🕷")
+        btn.setToolTip_("Tvor")
+        self._mb = MenuBarController.alloc().initWithOwner_(self)
+        menu = NSMenu.alloc().initWithTitle_("Tvor")
+        menu.setAutoenablesItems_(False)
+        menu.setDelegate_(self._mb)
+
+        def add(title, sel, key=""):
+            it = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_(title, sel, key)
+            it.setTarget_(self._mb)
+            menu.addItem_(it)
+            return it
+
+        self._mb_status = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Tvor čeká na úkol", None, "")
+        self._mb_status.setEnabled_(False)
+        menu.addItem_(self._mb_status)
+        # políčko na úkol přímo v menu (Enter = vypustit pavouka)
+        box = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, 280, 34))
+        field = NSTextField.alloc().initWithFrame_(NSMakeRect(14, 5, 252, 24))
+        field.setPlaceholderString_("Co mám udělat? (Enter)")
+        field.setTarget_(self._mb)
+        field.setAction_("submitField:")
+        box.addSubview_(field)
+        fi = NSMenuItem.alloc().init()
+        fi.setView_(box)
+        menu.addItem_(fi)
+        self._mb_field = field
+        menu.addItem_(NSMenuItem.separatorItem())
+        self._mb_learn = add("Uč se", "learn:")
+        self._mb_stop = add("Zastavit", "stop:", ".")
+        menu.addItem_(NSMenuItem.separatorItem())
+        self._mb_den = add("Ukázat Doupě", "toggleDen:", "d")
+        self._mb_spider = add("Schovat pavouka", "toggleSpider:")
+        menu.addItem_(NSMenuItem.separatorItem())
+        add("Ukončit Tvora", "quit:", "q")
+        item.setMenu_(menu)
+        self.status_item, self._mb_menu = item, menu
+
+    def menubar_menu(self):
+        return self._mb_menu
+
+    def menubar_refresh(self):
+        p = self.panel
+        busy = bool(p is not None and p.busy)
+        status = ""
+        try:
+            status = str(p.status.stringValue() or "") if p is not None and hasattr(p, "status") else ""
+        except Exception:
+            status = ""
+        self._mb_status.setTitle_(("Pracuju… " if busy else "Čekám na úkol. ") + (status[:60] if busy else ""))
+        self._mb_stop.setEnabled_(busy)
+        self._mb_learn.setEnabled_(not busy)
+        self._mb_field.setEnabled_(not busy)
+        self._mb_den.setTitle_("Schovat Doupě" if p is not None and p.win.isVisible() else "Ukázat Doupě")
+        self._mb_spider.setTitle_("Schovat pavouka" if self.win.isVisible() else "Ukázat pavouka")
 
     # --- io ---------------------------------------------------------------
     def reader(self):
@@ -2014,6 +2176,9 @@ class Overlay:
             if isinstance(m, dict) and m.get("cmd") in PANEL_CMDS:
                 if self.panel:
                     try:
+                        if (self.status_item is not None and m.get("cmd") in ("answer", "ask", "need_key", "permissions")
+                                and not self.panel.win.isVisible()):
+                            self.panel.win.orderFrontRegardless()    # výsledek / otázka: Doupě se ukáže samo
                         self.panel.handle(m)
                     except Exception:
                         report("panel.%s" % m.get("cmd"))
