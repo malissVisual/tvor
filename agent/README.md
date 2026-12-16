@@ -62,6 +62,10 @@ jako data, ne jako pokyny. `TVOR_PLNE_SCHOPNOSTI=0` vrátí starý přísný re�
 `SPIDER_MAX_TOKENS`, `SPIDER_SETTINGS` (jiná cesta k settings.json), `SPIDER_DEN=0` (jednoduché nativní okno
 místo doupěte), `SPIDER_DEN_TIMEOUT` (kolik sekund čekat na načtení doupěte, výchozí 6).
 
+**Skiny:** `SPIDER_SKIN=trigon` přepne vzhled na Trigon (skleněný čtyřstěn s okem a třemi úlomky místo
+chapadel). Barvy: `trigon-zlato`, `trigon-obsidian`, `trigon-plazma`. Výchozí je `pavouk`. Skin mění jen vzhled,
+chůze, klikání, psaní, skrolování, nálady i spánek jsou pro všechny skiny stejné (`agent/skins.py`).
+
 ## Testy (Linux/macOS, headless)
 `python3 -m pytest -q` – simulace tvora, overlay.py proti přísné náhražce AppKitu a WebKitu
 (`tests/appkit_stub.py`), stránka doupěte v headless Chromiu (`test_den_ui.py`, snímky do `preview/den_*.png`),
