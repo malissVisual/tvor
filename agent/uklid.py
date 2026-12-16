@@ -90,7 +90,7 @@ def plan(aplikace, aktivni_pid, vlastni_pid):
             srovnat = pid
             continue
         if (a.get("bundle") or "").lower() == FINDER_ID:
-            finder_zavrit = a.get("oken", 0) > 0
+            finder_zavrit = True                # i okna, která AX hned nevrátí (jiná plocha, pod jiným oknem)
             continue
         if a.get("oken", 0) > 0:
             schovat.append(pid)
@@ -228,11 +228,17 @@ def uklid():
     zavreno = 0
     if p["finder_zavrit"]:
         fpid = next((a["pid"] for a in apps if a["bundle"].lower() == FINDER_ID), None)
-        for w in (podle_pid.get(fpid, (None, []))[1] if fpid else []):
-            try:
-                zavreno += 1 if ax.zavri(w) else 0
-            except Exception:
-                pass
+        import time
+        for _ in range(3):                      # po zavření se seznam oken mění: projít znovu, dokud něco zbývá
+            okna = ax.okna(fpid) if fpid else []
+            if not okna:
+                break
+            for w in okna:
+                try:
+                    zavreno += 1 if ax.zavri(w) else 0
+                except Exception:
+                    pass
+            time.sleep(0.3)
 
     srovnano = 0
     if p["srovnat"] is not None:
