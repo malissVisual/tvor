@@ -344,7 +344,17 @@ def kroky():
 
 
 def _aktivni_pid(vlastni_pid):
-    """Aplikace s nejvyšším normálním oknem na obrazovce (ne Tvor) = ta, se kterou majitel pracuje."""
+    """Aplikace, se kterou majitel pracuje: ta, která má klávesnici (kam píše).  Jen když je to Tvor sám,
+    rozhodne nejvyšší normální okno na obrazovce."""
+    try:
+        from AppKit import NSWorkspace
+        fa = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if fa is not None:
+            pid, b = int(fa.processIdentifier()), str(fa.bundleIdentifier() or "").lower()
+            if pid != vlastni_pid and not b.startswith("cz.tvor.") and fa.activationPolicy() == 0:
+                return pid
+    except Exception:
+        pass
     try:
         import Quartz
         wins = Quartz.CGWindowListCopyWindowInfo(
