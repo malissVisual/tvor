@@ -196,7 +196,7 @@ class Safari:
         except ValueError:
             raise SafariError("Safari nevrátilo číslo okna (%r)" % str(out)[:60])
 
-    def open(self, url, timeout=20.0):
+    def open(self, url, timeout=8.0, on_tick=None):
         """Otevře adresu v tvorově okně (když okno není nebo ho majitel zavřel, udělá nové) a počká na načtení."""
         if self.win is None:
             self._new(url)
@@ -208,18 +208,30 @@ class Safari:
             except SafariError:               # okno je pryč → nové
                 self.win = None
                 self._new(url)
-        self.wait(timeout)
+        self.wait(timeout, on_tick)
 
-    def wait(self, timeout=20.0):
-        """Počká, až se text stránky ustálí (dvakrát po sobě stejná délka).  Nenačtená stránka nevadí – čte se, co je."""
+    def wait(self, timeout=8.0, on_tick=None):
+        """Počká, až je stránka použitelná – stačí hotové DOM s textem, na reklamy a měření se nečeká (ČNB a spol.
+        se „načítají“ donekonečna).  on_tick() se volá průběžně (cookie okno zavřít hned, jak naskočí).
+        Nenačtená stránka nevadí – čte se, co je."""
         end = time.monotonic() + timeout
         self.sleep(SETTLE[0])
         if self.js_ok is not False:            # stav DOM, když Safari dovolí JavaScript – žádné hádání podle pauz
+            tick = 0.0
             while time.monotonic() < end:
-                st = self.js("document.readyState")
+                st = self.js("document.readyState + '|' + ((document.body && document.body.innerText) || '').length")
                 if st is None:
                     break
-                if st.strip() == "complete":
+                state, _, n = st.strip().partition("|")
+                if on_tick and time.monotonic() - tick > 0.5:
+                    tick = time.monotonic()
+                    try:
+                        on_tick()
+                    except NotAllowed:
+                        raise
+                    except Exception:
+                        pass
+                if state == "complete" or (state == "interactive" and n.isdigit() and int(n) > 300):
                     return True
                 self.sleep(0.15)
         last, same = -1, 0

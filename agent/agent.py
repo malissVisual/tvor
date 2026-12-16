@@ -2767,13 +2767,15 @@ class Spider:
                            on_tap=lambda: sf.js("(function(){var a=document.querySelector('[data-tvor-target]');"
                                                 "if(a){a.click();return 1}return 0})()"))
         t0 = time.monotonic()
-        while time.monotonic() - t0 < 8:
+        while time.monotonic() - t0 < 4:
             self.check_quit()
             now, _ = sf.info()
             if now and now != before:
-                time.sleep(0.6)
+                sf.wait(8, on_tick=lambda: sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()"
+                                                 % COOKIE_JS))
                 return True
             time.sleep(0.2)
+        self.say("Odkaz nereaguje – jdu rovnou na adresu")
         return False
 
     def _sf_key_passages(self, sf, n=3):
@@ -2826,7 +2828,8 @@ class Spider:
         self.check_quit()
         if not self._sf_click_link(sf, url):                   # odkaz je na stránce → doběhne k němu a klikne
             self.say(f"Jdu na: {url[:80]}")
-            sf.open(url)
+            sf.open(url, on_tick=lambda: sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()"
+                                               % COOKIE_JS))  # cookie okno pryč hned, jak naskočí
         try:                                                   # cookie lišta a vyskakovací okna pryč (JavaScript)
             sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()" % COOKIE_JS)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % COOKIE_HIDE_JS)
