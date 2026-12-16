@@ -52,5 +52,15 @@ else
   fi
 fi
 
+# macOS (od verze 26) připisuje Zpřístupnění / Záznam obrazovky přímo Pythonu tvora.  .venv proto musí ukazovat na
+# PŘESNOU verzi Pythonu (cpython-3.12.16-…), ne na „cpython-3.12-…“, kterou uv při aktualizaci přesměruje na nový
+# soubor – jinak by macOS po každé aktualizaci povolení „zapomněl“.
+if [ "$(uname)" = "Darwin" ] && [ -L .venv/bin/python ]; then
+  real="$(readlink -f .venv/bin/python 2>/dev/null)"
+  if [ -n "$real" ] && [ -x "$real" ] && [ "$(readlink .venv/bin/python)" != "$real" ]; then
+    ln -sfn "$real" .venv/bin/python
+  fi
+fi
+
 echo $$ > .tvor.pid        # instalátor podle toho pozná a ukončí starou běžící kopii
 exec "$PY" agent.py "$@"
