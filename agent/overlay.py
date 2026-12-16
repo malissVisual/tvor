@@ -2413,6 +2413,8 @@ class Overlay:
                 msg = "Úklid plochy se nepovedl."
             finally:
                 self._uk_run = False
+                # po úklidu pavouk odejde do rohu, ať nesedí přes okna, která právě srovnal
+                self.inq.put({"cmd": "walk", "id": "uk-roh", "x": 70.0 * self.s, "y": self.sh - 150.0 * self.s})
                 parts = []
                 if done["move"]:
                     parts.append("srovnal okna")
