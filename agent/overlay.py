@@ -882,6 +882,14 @@ class Panel:
 
     # --- geometry for the creature -------------------------------------
     def perch(self, screen_h, s):
+        si = getattr(self.owner, "status_item", None)
+        if si is not None and (not self.win.isVisible() or self.win.isMiniaturized()):
+            # bublina schovaná: pavouk po práci odpočívá u ikony v liště (vpravo nahoře), ne přes okna
+            try:
+                b = si.button().window().frame()
+                return (b.origin.x + b.size.width / 2.0, 44.0 * s)
+            except Exception:
+                return None
         if not self.win.isVisible() or self.win.isMiniaturized():
             return None
         f = self.win.frame()

@@ -260,9 +260,14 @@ def system_for(policy=None):
         s.append("web_search sám 3 výsledky viditelně přečte a jejich texty ti vrátí v poli „read“ – pracuj s nimi. "
                  "Další stránky dočítej přes open_url nebo read_results. Crawl spouštěj s visible=true.")
         s.append("V odpovědi čísluj body 1., 2., 3. … a do sources dej jedno URL na položku, každé na nový řádek.")
-        s.append("Kartičky nálezů v doupěti vznikají SAMY: každá stránka, kterou otevřeš (open_url) nebo přečteš, se tam "
-                 "uloží – žádný další nástroj na to nepotřebuješ. Majitel chce stránky vidět otevřené: hlavní zdroj "
-                 "otevři přes open_url, ne jen z textu web_search.")
+        s.append("Kartičky nálezů v doupěti vznikají SAMY – v odpovědi je nezmiňuj. Stránky z pole „read“ jsou už "
+                 "přečtené: NEotvírej je znovu přes open_url, radši přečti JINÝ zdroj. Před finish ale musí být "
+                 "v okně vpředu nejlepší, důvěryhodný zdroj (oficiální web, úřad, velké médium) – když jsi naposled "
+                 "otevřel slabou nebo nespolehlivou stránku (kalkulačky, firemní blogy, katalogy), otevři hlavní "
+                 "zdroj přes open_url. Slabé weby (SEO katalogy, blogy prodejců) nepoužívej jako jediný zdroj.")
+        s.append("U míst (pošta, úřad, obchod, restaurace) uveď úplnou adresu (ulice, číslo, PSČ, město) a otevírací "
+                 "dobu PŘESNĚ podle zdroje – nic nezaokrouhluj ani neslučuj. U praktických rad uveď konkrétní čísla "
+                 "a kde je zdroj píše.")
         s.append("Dlouhé stránky a PDF čti celé: když odpověď nástroje skončí „další část: read_more…“, "
                  "zavolej read_more, dokud části nedojdou. Celý web projdi nástrojem crawl (hloubka 1–2, "
                  "limit 10–40) a nálezy pak dočti přes open_url nebo read_more.")
@@ -863,6 +868,34 @@ COOKIE_HIDE_JS = r"""() => {
       if (cs.overflowY === 'hidden' || cs.overflow === 'hidden') el.style.setProperty('overflow', 'auto', 'important');
       if (cs.position === 'fixed') el.style.setProperty('position', 'static', 'important');
     }
+  }
+  return n;
+}"""
+
+AD_HIDE_JS = r"""() => {
+  // Reklamy a lepící widgety přes text (spodní reklamní lišta, „Trending“, doporučené články v rohu): schovat.
+  // Jen fixed/sticky prvky, které nejsou navigace stránky. Vrací počet schovaných.
+  if (!document.body) return 0;
+  const W = innerWidth, H = innerHeight;
+  const idre = /(^|[\s_-])(ads?|advert|banner|sklik|adform|ssp|gpt|dfp|sponsor|promo|sticky-?ad|branding|outbrain|taboola|trending|recommend|teaser|popup|newsletter)([\s_-]|$)|google_ads|adsbygoogle|doubleclick/i;
+  const txre = /^(reklama|advertisement|sponzorov|sponsored|trending|doporu[čc]ujeme)/i;
+  const srcre = /doubleclick|googlesyndication|adform|sklik|seznam\.cz\/.*ad|outbrain|taboola|criteo|adnxs|rubicon|pubmatic/i;
+  let n = 0;
+  const hide = e => { e.style.setProperty('display', 'none', 'important'); e.setAttribute('data-spider-hidden', '1'); n++; };
+  for (const e of [...document.querySelectorAll('body *')].slice(0, 6000)) {
+    if (e.closest('[data-spider-hidden]') || e.closest('header, nav, [role=navigation], [role=banner]')) continue;
+    const cs = getComputedStyle(e);
+    if (cs.display === 'none' || (cs.position !== 'fixed' && cs.position !== 'sticky')) continue;
+    const r = e.getBoundingClientRect();
+    if (r.width < 80 || r.height < 40 || r.width > W * 0.98 && r.height > H * 0.9) continue;
+    if (r.top < 70 && r.height < 90) continue;                       // horní lišta webu
+    const idc = (e.id || '') + ' ' + (typeof e.className === 'string' ? e.className : '');
+    const t = (e.innerText || '').trim();
+    const fr = [...e.querySelectorAll('iframe')].map(f => f.src || f.id || '').join(' ');
+    const adlike = idre.test(idc) || txre.test(t) || srcre.test(fr) || (e.tagName === 'IFRAME' && srcre.test(e.src || ''));
+    const bottomBar = r.top > H * 0.55 && t.length < 400 && !!e.querySelector('iframe, img');
+    const sideBox = (r.left > W * 0.55 || r.right < W * 0.45) && r.width < W * 0.45 && /trending|doporu|nejčten|p[řr]e[čc]t[ěe]te/i.test(t.slice(0, 80));
+    if (adlike || bottomBar || sideBox) hide(e);
   }
   return n;
 }"""
@@ -3031,6 +3064,7 @@ class Spider:
             self._sf_cookie(sf)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % COOKIE_HIDE_JS)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % POPUP_JS)
+            sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % AD_HIDE_JS)
         except (Stop, SF.NotAllowed):
             raise
         except Exception:
