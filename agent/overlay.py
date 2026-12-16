@@ -50,6 +50,7 @@ from Foundation import NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer, NSURL
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spider_core as sc  # noqa: E402
+import skins  # noqa: E402
 
 FPS = 60.0
 PANEL_W, PANEL_H = 400.0, 300.0
@@ -1861,6 +1862,7 @@ class Overlay:
         self._focus_at = [0.05, 0.6] if self.panel else []   # s after start: (re)activate + focus the panel
         self._t0 = time.perf_counter()
         self.sim = sc.SpiderSim(self.sw, self.sh, size=self.s, mode="rest" if self.panel else "follow")
+        self.paint = skins.painter(os.getenv("SPIDER_SKIN"))   # look only: the sim is the same for every skin
         if self.panel:
             pr = self.panel.perch(self.sh, self.s)
             if pr:
@@ -2032,7 +2034,7 @@ class Overlay:
                 self._dirty = None
                 self.view.setNeedsDisplay_(True)
         geo = sim.geometry()
-        self.view._ops = sc.paint_ops(geo)
+        self.view._ops = self.paint(geo)
         self.view._bubble = geo["bubble"]
         self.invalidate(geo)
         if self.hit is not None:
