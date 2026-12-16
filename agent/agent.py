@@ -1147,7 +1147,19 @@ class Overlay:
             self._cond.notify_all()
 
     def stop_task(self):
-        """Stop / Esc: ukončí běžící ÚKOL (ne aplikaci) – kill switch, probudit čekání, zrušit animace."""
+        """Stop / Esc: ukončí běžící ÚKOL (ne aplikaci) – kill switch, probudit čekání, zrušit animace.
+        Dvakrát do 3 s (Esc Esc / Stop Stop) = nouzová brzda: tvor se okamžitě celý vypne, ať dělá cokoli."""
+        now = time.monotonic()
+        if now - getattr(self, "_last_stop", -99.0) < 3.0:
+            console.print("[red]⏹⏹ Nouzové zastavení – Tvor se vypíná.[/]")
+            try:
+                self.send("say", text="Vypínám se ⏹")
+                if self.proc is not None:
+                    self.proc.terminate()
+            except Exception:
+                pass
+            os._exit(0)
+        self._last_stop = now
         CA.request_stop()
         self.wake()
         self.send("stop")
@@ -4445,8 +4457,12 @@ class App:
 
     # ---------- Stop / Esc ----------
     def request_stop(self):
-        """Esc (globálně) – ukončí běžící úkol; mimo úkol se ignoruje."""
+        """Esc (globálně) – ukončí běžící úkol; mimo úkol jen dvojité Esc vypne tvora (nouzová brzda)."""
         if not self.running:
+            if self.overlay.on and time.monotonic() - getattr(self.overlay, "_last_stop", -99.0) < 3.0:
+                self.overlay.stop_task()
+            elif self.overlay.on:
+                self.overlay._last_stop = time.monotonic()
             return
         CA.STOP_WHY[0] = "Esc (klávesnice)"
         if self.overlay.on:
