@@ -223,10 +223,20 @@ def permission_text(kind, host=None):
         return (f"Tvor nevidí na obrazovku – chybí oprávnění „Záznam obrazovky“. Otevři Nastavení systému → "
                 f"Soukromí a zabezpečení → Záznam obrazovky (v novějším macOS „Záznam obrazovky a systémového "
                 f"zvuku“) a zapni „{host}“ (když tam není, přidej ho tlačítkem +). Potom {host} úplně ukonči "
-                f"(⌘Q) a tvora spusť znovu – bez restartu se oprávnění neprojeví.")
+                f"(⌘Q) a tvora spusť znovu – bez restartu se oprávnění neprojeví." + _python_hint())
     return (f"Tvor nemůže hýbat myší ani psát – chybí oprávnění „Zpřístupnění“. Otevři Nastavení systému → "
             f"Soukromí a zabezpečení → Zpřístupnění a zapni „{host}“ (když tam není, přidej ho tlačítkem +; "
-            f"je-li už zapnutý a nefunguje, vypni ho a znovu zapni).")
+            f"je-li už zapnutý a nefunguje, vypni ho a znovu zapni)." + _python_hint())
+
+
+def _python_hint():
+    """Když macOS připisuje oprávnění přímo Pythonu tvora (ne Terminálu), musí být v seznamu i on."""
+    try:
+        exe = os.path.realpath(sys.executable)
+    except Exception:
+        return ""
+    return (f"\n\nPokud „{host_app_name()}“ zapnutý máš a tvor to pořád hlásí, přidej tlačítkem + i samotný Python "
+            f"tvora: ⌘⇧G a vlož {exe}")
 
 
 # ============================================================ ctypes vazby (jen macOS)
@@ -426,7 +436,53 @@ def permission_status():
     if not out["screen"] and screen_works(m):          # dotaz lže (nová verze macOS / python bez podpisu) → věř skutečnosti
         out["screen"] = True
     out["accessibility"] = bool(m.ax.AXIsProcessTrusted())
+    if not out["accessibility"] and ax_works(m):         # stejně jako u snímků: věř skutečné zkoušce, ne dotazu
+        out["accessibility"] = True
     return out
+
+
+kAXErrorAPIDisabled = -25211
+_ax_ok_cache = [0.0]
+
+
+def ax_verdict(err):
+    """Čistá funkce: chyba AXUIElementCopyAttributeValue → True (funguje) / False (Zpřístupnění chybí) / None."""
+    if err == 0:
+        return True
+    if err == kAXErrorAPIDisabled:
+        return False
+    return None
+
+
+def ax_works(m=None):
+    """Skutečná zkouška Zpřístupnění: zeptá se Docku (běží vždy) na jeho roli.  Bez oprávnění macOS vrátí
+    kAXErrorAPIDisabled.  → True / False / None (nejde poznat)."""
+    if not IS_MAC:
+        return None
+    if _ax_ok_cache[0] and time.monotonic() - _ax_ok_cache[0] < 600:
+        return True
+    try:
+        m = m or _Mac.get()
+        pid = 0
+        r = subprocess.run(["pgrep", "-x", "Dock"], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and r.stdout.split():
+            pid = int(r.stdout.split()[0])
+        if not pid:
+            return None
+        el = m.ax.AXUIElementCreateApplication(pid)
+        if not el:
+            return None
+        out = ctypes.c_void_p()
+        try:
+            err = m.ax.AXUIElementCopyAttributeValue(el, m.cfstr("AXRole"), ctypes.byref(out))
+        finally:
+            m.release(out.value if out.value else None, el)
+        v = ax_verdict(err)
+        if v:
+            _ax_ok_cache[0] = time.monotonic()
+        return v
+    except Exception:
+        return None
 
 
 # vlastníci oken, jejichž názvy jsou vidět i BEZ Záznamu obrazovky (systémová okna) – nepočítají se jako důkaz
@@ -1257,7 +1313,7 @@ class MacDesktop:
         self._post(ev, flags)
 
     def _require_control(self):
-        if not self.m.ax.AXIsProcessTrusted():
+        if not self.m.ax.AXIsProcessTrusted() and not ax_works(self.m):
             raise PermissionMissing("accessibility", permission_text("accessibility"))
 
     def cursor_position(self):

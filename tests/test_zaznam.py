@@ -139,6 +139,8 @@ W = [{"pid": 1, "owner": "Window Server", "title": "Menubar"}, {"pid": 2, "owner
 ok(D.visible_foreign_titles(W) == [], "systémová okna a okna tvora nejsou důkaz oprávnění")
 ok(D.visible_foreign_titles(W + [{"pid": 9, "owner": "Safari", "title": "Seznam.cz"}]) == ["Seznam.cz"],
    "název cizího okna = Záznam obrazovky funguje")
+ok(D.ax_verdict(0) is True and D.ax_verdict(-25211) is False and D.ax_verdict(-25204) is None,
+   "Zpřístupnění: skutečná zkouška AX rozhodne místo AXIsProcessTrusted")
 
 print("\n%s (%d chyb)" % ("VŠE OK" if not fails else "CHYBY", fails))
 sys.exit(1 if fails else 0)
