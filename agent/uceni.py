@@ -12,7 +12,7 @@ Po každém běžném úkolu (bez příkazu) trenér krátce zkontroluje i ten �
 Dozor:   během KAŽDÉHO úkolu se trenér každých ~10 s (TVOR_DOZOR_S) podívá na poslední kroky a obrazovku.  Když tvor
          dělá něco mimo zadání, dostane hned opravu a úkol nesmí dokončit, dokud ji trenér neuzná.  „dozor vypni“.
 Stopka:  Esc / Stop v panelu ukončí úkol i celé učení.  „uč se stop“ vypne kontrolu po úkolech.
-Limit:   TVOR_UCENI_TOKENY (výchozí 400 000 tokenů za den, počítá se VŠECHNO, co tvor za den pošle do API,
+Limit:   TVOR_UCENI_TOKENY (výchozí 2 000 000 tokenů za den, počítá se VŠECHNO, co tvor za den pošle do API,
          i běžná práce), TVOR_UCENI_KOL (nejvíc 10 kol za den).  Po dosažení limitu se učení samo zastaví.
 
 Soubory (doupe/uceni/, jen na Macu, do gitu nejdou): lekce.json, denik.jsonl, navrhy.md, limit.json, stav.json
@@ -26,7 +26,7 @@ import time
 import unicodedata
 
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doupe", "uceni")
-DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "400000") or 0)
+DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "2000000") or 0)
 DENNI_KOLA = int(os.getenv("TVOR_UCENI_KOL", "0") or 0)          # 0 = kola nehlídat, hlídá se jen limit tokenů
 MAX_LEKCI = 30
 KONTROLA_TOKENY = 2500            # max. délka odpovědi trenéra
@@ -40,7 +40,10 @@ PRANI = """Co majitel od tvora chce (měřítko pro trenéra):
 - Práce má být vidět na obrazovce.
 - Adresy neodhadovat, stránky 404 a text cookie lišt nepočítat jako nálezy, zdroje bez duplicit.
 - Po přerušení navázat („pokračuj“), nezapomenout rozdělaný úkol.
-- Víc stránek číst najednou (pomocní pavouci), ne po jedné."""
+- Víc stránek číst najednou (pomocní pavouci), ne po jedné.
+- Nehledat zbytečnosti: jen to, co úkol chce, nejkratší cestou; žádné opakované hledání téhož.
+- Vizualizace musí být dotažená: pavouk vidět u toho, co právě dělá, nálezy hotové kartičky v doupěti, žádné
+  rozpracované/prázdné okno, nic nedělat napůl.  Co majitel na obrazovce uvidí za 10 sekund, musíš vidět taky."""
 
 TRENER_SYS = """Jsi trenér Tvora – AI pavouka, který na Macu majitele pracuje jako člověk (web, aplikace, myš, klávesnice).
 Dostaneš záznam, jak tvor udělal jeden úkol: kroky (nástroj, vstup, výsledek, chyba, čas), konečnou odpověď a případně
@@ -430,8 +433,10 @@ DOZOR_MODEL = os.getenv("TVOR_DOZOR_MODEL", "").strip()          # prázdné = r
 
 DOZOR_SYS = """Jsi trenér Tvora a díváš se mu přes rameno PRŮBĚŽNĚ (každých pár sekund), zatímco pracuje na úkolu.
 Dostaneš zadání, posledních pár kroků (nástroj, vstup, výsledek) a snímek obrazovky.  Rozhodni, jestli tvor teď
-dělá něco, co neodpovídá zadání nebo přáním majitele.  Hlas jen skutečné odchylky – ne drobnosti a ne věci, které
-teprve rozpracovává.
+dělá něco, co neodpovídá zadání nebo přáním majitele.  Dívej se hlavně na SNÍMEK očima majitele: co by on za 10 s
+viděl špatně – otevřené cookie/vyskakovací okno, přes které tvor pracuje, pavouk jinde, než se pracuje, prázdné nebo
+napůl hotové okno či kartička, zbytečné hledání, stání na místě.  To hlas hned.  Nehlas jen to, co tvor právě
+rozpracovává správným směrem.
 
 %s
 

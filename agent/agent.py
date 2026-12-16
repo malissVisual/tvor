@@ -3851,7 +3851,7 @@ def _run_task(client, spider, task, history=None, extra=None):
     if extra is None:                                # paměť rozpracovaného úkolu (navázání po přerušení)
         spider.progress = {"task": task, "read": [], "found": []}
     spider.trace = []                                # kroky pro trenéra (učení)
-    dozor = uceni.Dozor(client, uceni.DOZOR_MODEL or FAST_MODEL or MODEL, task) if extra is None else None
+    dozor = uceni.Dozor(client, uceni.DOZOR_MODEL or MODEL, task) if extra is None else None
     dozor_stop = 0                                   # kolikrát trenér nepustil finish (pojistka proti zacyklení)
     spider.busy = True
     visited = []
