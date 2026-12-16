@@ -69,6 +69,7 @@ CRAWL_DELAY = float(os.getenv("SPIDER_CRAWL_DELAY", "1.0"))
 ROBOTS = os.getenv("SPIDER_ROBOTS", "1") != "0"
 SEARCH_LIMIT = int(os.getenv("SPIDER_SEARCH_LIMIT", "10"))
 VISIBLE = os.getenv("SPIDER_VISIBLE", "1") != "0"   # 1 = každé čtení je vidět v okně
+SEARCH_READ = int(os.getenv("SPIDER_SEARCH_READ", "3"))   # kolik výsledků hned viditelně přečíst
 NAV_TIMEOUT = 25000          # ms
 CLICK_NAV_WAIT = 8.0         # s – jak dlouho po kliku čekat, než se začne navigovat
 WALK_PX_S = 650.0            # výchozí rychlost chůze overlaye (spider_core.WALK_SPEED)
@@ -231,8 +232,8 @@ def system_for(policy=None):
                  "je → ověř fakta → finish s odpovědí a zdroji (URL). Dělej to i tehdy, když odpověď znáš z hlavy – "
                  "ověř ji a doplň čerstvými zdroji. HNED a bez nástrojů odpověz jen na pozdrav, poděkování, "
                  "krátkou konverzaci nebo otázku o sobě.")
-        s.append("Výsledky hledání čti viditelně a po jednom nástrojem read_results (count 3) – majitel musí "
-                 "vidět, jak ke každému jdeš a čteš ho. open_url ber jen na doplnění. Crawl spouštěj s visible=true.")
+        s.append("web_search sám 3 výsledky viditelně přečte a jejich texty ti vrátí v poli „read“ – pracuj s nimi. "
+                 "Další stránky dočítej přes open_url nebo read_results. Crawl spouštěj s visible=true.")
         s.append("V odpovědi čísluj body 1., 2., 3. … a do sources dej jedno URL na položku, každé na nový řádek.")
         s.append("Dlouhé stránky a PDF čti celé: když odpověď nástroje skončí „další část: read_more…“, "
                  "zavolej read_more, dokud části nedojdou. Celý web projdi nástrojem crawl (hloubka 1–2, "
@@ -3624,7 +3625,23 @@ def _run_task(client, spider, task, history=None, extra=None):
                     err = False
                     try:
                         if name == "web_search":
-                            out = json.dumps(spider.search(str(args.get("query", ""))), ensure_ascii=False)
+                            res = spider.search(str(args.get("query", "")))
+                            out = json.dumps(res, ensure_ascii=False)
+                            if SEARCH_READ and isinstance(res, list) and res:
+                                reads = []
+                                for i, r in enumerate(res[:SEARCH_READ], 1):
+                                    spider.say(f"Čtu výsledek {i}/{min(SEARCH_READ, len(res))}")
+                                    console.print(f"[cyan]čtu výsledek {i}: {r['url'][:90]}[/]")
+                                    try:
+                                        reads.append(spider.open(r["url"]))
+                                    except Stop:
+                                        raise
+                                    except Exception as e:
+                                        console.print(f"[dim]výsledek {i} selhal: {str(e)[:80]}[/]")
+                                        reads.append(f"CHYBA: {str(e)[:120]}")
+                                    time.sleep(0.6)
+                                out = json.dumps({"query": str(args.get("query", "")),
+                                                  "results": res, "read": reads}, ensure_ascii=False)
                         elif name == "open_url":
                             visited.append(args.get("url", ""))
                             out = spider.open(str(args.get("url", "")))
