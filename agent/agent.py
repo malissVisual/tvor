@@ -4884,6 +4884,14 @@ def main():
     if POLICY.load_error:
         console.print(f"[yellow]{POLICY.load_error}[/]")
     initial = " ".join(sys.argv[1:]).strip() or None
+    auto = os.path.join(os.path.dirname(os.path.abspath(__file__)), ".autostart")
+    if not initial and os.path.exists(auto):      # jednorázový úkol po startu (Tvor.app nemá argumenty), např. „uč se“
+        try:
+            with open(auto, encoding="utf-8") as f:
+                initial = f.read().strip() or None
+            os.remove(auto)
+        except OSError:
+            pass
     overlay = Overlay()
     _install_signal_handlers(overlay)
     host = None
