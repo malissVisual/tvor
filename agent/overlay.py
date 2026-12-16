@@ -2102,6 +2102,12 @@ class Overlay:
         win.orderFrontRegardless()
 
     def move_hit(self):
+        # při práci tvor kliká tam, kde stojí – klikací místo na jeho těle by mu klik „ukradlo“ (cookie tlačítko
+        # pod pavoukem by nešlo zmáčknout), takže během úkolu je propustné
+        busy = bool(getattr(self.panel, "busy", False) or getattr(self.panel, "computer", False))
+        if busy != getattr(self, "_hit_busy", None):
+            self.hit.setIgnoresMouseEvents_(busy)
+            self._hit_busy = busy
         x, y = float(self.sim.x), float(self.sh) - float(self.sim.y)      # AppKit: origin bottom-left
         if self._hit_at is None or abs(x - self._hit_at[0]) + abs(y - self._hit_at[1]) > 3.0:
             r = HIT_R * self.s

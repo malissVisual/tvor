@@ -60,6 +60,17 @@ ok(len(runs) == 1 and "kol učení" in out, "denní limit kol")
 U.DENNI_KOLA = 0; runs.clear(); stops = iter([False] * 9 + [True] * 9)
 out = U.sezeni(0, "a", beh, kontroluj, lambda t: None, lambda: next(stops))
 ok(len(runs) >= 4 and "zastaveno" in out, "„uč se“ bez čísla jede pořád, dokud Esc (%d kol)" % len(runs))
+
+# kontrola kódem: čísla a adresy z odpovědi proti CELÝM výstupům (i stránkám, které web_search čte sám)
+tr = [{"name": "web_search", "args": {"query": "kurz eura"}, "out": json.dumps({"query": "kurz eura",
+       "results": [{"url": "https://www.kurzy.cz/kurzy-men/", "title": "x"}],
+       "read": ["Kurz EUR dnes 24,49 Kč, nákup 24,368 a prodej 24,612. " + "x" * 900]}, ensure_ascii=False)}]
+ov = U.overeni("Euro stojí 24,49 Kč (nákup 24,368, prodej 24,612), zdroj https://www.kurzy.cz/kurzy-men/.", tr)
+ok(not ov["cisla_chybi"] and not ov["url_chybi"], "čísla přečtená přes web_search jsou doložená (%s)" % ov)
+ov = U.overeni("Euro stojí 25,10 Kč, viz https://www.cnb.cz/kurzy", tr)
+ok(ov["cisla_chybi"] == ["25,10"] and ov["url_chybi"] == ["https://www.cnb.cz/kurzy"], "vymyšlené číslo a adresa se chytí")
+ok(U.prectene(tr)[0]["url"].startswith("https://www.kurzy.cz") and U.prectene(tr)[0]["znaku"] > 900,
+   "trenér vidí, co web_search opravdu přečetl")
 import agent as A
 pol = A.P if hasattr(A, "P") else None
 import permissions as P

@@ -750,7 +750,7 @@ COOKIE_JS = r"""(consentFrame) => {
     '[id*=gdpr i], [class*=gdpr i], [id*=cmp i], [class*=cmp i], [id*=privacy i], [class*=privacy i], ' +
     '[aria-modal=true], [role=dialog], [role=alertdialog]');
   const accept = ['přijmout vše', 'přijmout všechny', 'přijmout všechna', 'povolit vše', 'povolit všechny', 'souhlasím se vším',
-    'přijmout a zavřít', 'souhlasím a pokračovat', 'souhlasím', 'přijmout', 'povolit', 'rozumím', 'beru na vědomí',
+    'přijmout a zavřít', 'souhlasím a pokračovat', 'souhlasím', 'souhlas', 'souhlasit', 'přijmout', 'povolit', 'rozumím', 'beru na vědomí',
     'accept all', 'allow all', 'accept & continue', 'accept and continue', 'agree and continue', 'i agree', 'agree',
     'accept', 'allow', 'got it', 'i understand', 'alle akzeptieren', 'akzeptieren', 'zustimmen', 'ok', 'pokračovat', 'continue'];
   const reject = ['odmítnout vše', 'odmítnout', 'reject all', 'reject', 'decline all', 'decline', 'nesouhlasím',
@@ -3860,6 +3860,7 @@ def _run_task(client, spider, task, history=None, extra=None):
     try:
         max_steps = extra.max_steps if extra is not None else MAX_STEPS
         did_work = POLICY.publish_task             # úkol, kde se něco DĚLÁ (ne jen otázka) → konec chce důkaz
+        fakta_stop = 0                             # kolikrát kontrola kódem odmítla nedoložená čísla/adresy
         evidence, checks, nudges = [], 0, 0        # výstupy nástrojů (důkazy), odmítnutá „hotovo“, popostrčení
         spider.overlay.take_hints()                # co majitel napsal dřív, k tomuhle úkolu nepatří
         try:
@@ -3895,6 +3896,20 @@ def _run_task(client, spider, task, history=None, extra=None):
                             spider.say("Trenér mě ještě nepustí ✋")
                             tool_results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
                                                  "content": "Ještě nekonči: " + veto})
+                            continue
+                    if name == "finish" and fakta_stop < 2 and step < max_steps and spider.trace:
+                        # tvrdá kontrola kódem: čísla a adresy v odpovědi musí stát v tom, co tvor opravdu přečetl
+                        ov = uceni.overeni(str(args.get("answer", "")), spider.trace)
+                        bad = ov["cisla_chybi"][:6] + ov["url_chybi"][:4]
+                        if bad:
+                            fakta_stop += 1
+                            dlog("finish odmítnut – nedoložené:", bad)
+                            spider.say("Tohle nemám ověřené – dočtu to")
+                            tool_results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
+                                                 "content": "Ještě nekonči: tohle v odpovědi nestojí v žádné stránce, "
+                                                 "kterou jsi přečetl: " + "; ".join(bad) + ". Otevři stránku, kde to "
+                                                 "opravdu je (open_url / read_pages), nebo to z odpovědi vyhoď. Nic "
+                                                 "neodhaduj."})
                             continue
                     if name == "finish":
                         miss = finish_problem(args, did_work, evidence) if checks < MAX_FINISH_CHECKS else None

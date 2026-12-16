@@ -596,7 +596,7 @@ def open_privacy_pane(kind):
 # ---------------- popisky tlačítek souhlasových a vyskakovacích oken (čisté funkce – testovatelné)
 CONSENT_ACCEPT = ("přijmout vše", "přijmout všechny", "přijmout všechna", "povolit vše", "povolit všechny",
                   "souhlasím se vším", "přijmout a zavřít", "souhlasím a pokračovat", "rozumím a přijímám",
-                  "rozumím a souhlasím", "souhlasím", "přijmout", "souhlas a zavřít", "rozumím", "accept all",
+                  "rozumím a souhlasím", "souhlasím", "souhlas", "souhlasit", "přijmout", "souhlas a zavřít", "rozumím", "accept all",
                   "allow all", "accept and continue", "i agree", "agree", "accept", "ok, rozumím")
 CONSENT_REJECT = ("odmítnout vše", "odmítnout", "nesouhlasím", "pouze nezbytné", "jen nezbytné", "reject all",
                   "reject", "decline all", "decline")

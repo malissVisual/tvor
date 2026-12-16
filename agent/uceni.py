@@ -54,7 +54,11 @@ Odpověz JEN jedním JSON objektem (česky):
  "lekce": ["obecné pravidlo pro příště, krátce a jako pokyn: „Když …, udělej …“", …],   // 0–3, jen nové a užitečné
  "dalsi_ukol": "krátký cvičný úkol, který procvičí slabinu (bezpečný: jen číst a hledat, nic neodesílat/nekupovat/nemazat)",
  "navrh_kodu": "co by šlo opravit v kódu tvora (pro vývojáře), nebo prázdné"}
-Lekce piš tak, aby platily obecně, ne jen pro tenhle úkol.  Už známé lekce neopakuj.""" % PRANI
+Lekce piš tak, aby platily obecně, ne jen pro tenhle úkol.  Už známé lekce neopakuj.
+POZOR: výsledky kroků jsou v záznamu ZKRÁCENÉ.  web_search sám otevírá a čte první výsledky – co opravdu přečetl, je
+v „prectene_stranky“, a „kontrola_kodem“ říká, která čísla a adresy z odpovědi opravdu stojí v celých textech.
+Za vymyšlené označ jen to, co je v „cisla_chybi“ / „url_chybi“.  Hledej i jiné chyby: pomalost, zbytečné kroky,
+práce přes cookie/vyskakovací okna, špatný zdroj, nesplněná část zadání.""" % PRANI
 
 
 # --------------------------------------------------------------------------------------------- soubory
@@ -194,7 +198,56 @@ def zaznam(task, trace, answer="", duvod="", sekundy=0.0):
                       "vysledek": _short(t.get("out"), 500), "chyba": bool(t.get("err")),
                       "s": round(float(t.get("s") or 0), 1)})
     return {"at": time.strftime("%Y-%m-%d %H:%M"), "ukol": str(task)[:500], "kroky": kroky[-40:],
+            "prectene_stranky": prectene(trace)[:20],
+            "kontrola_kodem": overeni(answer, trace),
             "odpoved": str(answer or "")[:2000], "konec": duvod or "", "s": round(float(sekundy or 0), 1)}
+
+
+_NUM_RX = re.compile(r"(?<![\w.,])\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?|(?<![\w.,])\d+[.,]\d+|(?<![\w.,])\d{3,}")
+_URL_RX = re.compile(r"https?://[^\s\"'<>)\]]+")
+
+
+def _num_key(x):
+    return re.sub(r"[ \u00a0]", "", x).replace(",", ".")
+
+
+def prectene(trace):
+    """Co tvor OPRAVDU přečetl: [{"url", "znaku", "zacatek"}] – i stránky, které web_search čte sám (pole „read“)."""
+    out = []
+    for t in trace or []:
+        name, raw = t.get("name"), t.get("out") or ""
+        if name == "web_search":
+            try:
+                d = json.loads(raw)
+            except ValueError:
+                continue
+            if isinstance(d, dict):
+                for r, txt in zip(d.get("results") or [], d.get("read") or []):
+                    txt = str(txt or "")
+                    out.append({"url": (r or {}).get("url", ""), "znaku": len(txt), "zacatek": _short(txt, 160)})
+        elif name in ("open_url", "read_pages", "read_more", "read_results", "crawl") and raw:
+            u = (t.get("args") or {}).get("url") or ", ".join(map(str, (t.get("args") or {}).get("urls") or []))
+            out.append({"url": str(u)[:300], "znaku": len(raw), "zacatek": _short(raw, 160)})
+    return out
+
+
+def overeni(odpoved, trace):
+    """Kontrola kódem: která čísla a adresy z odpovědi opravdu stojí ve výstupech nástrojů (celých, ne zkrácených).
+    → {"cisla_ok", "cisla_chybi", "url_ok", "url_chybi"}"""
+    vse = "\n".join(str(t.get("out") or "") + " " + json.dumps(t.get("args") or {}, ensure_ascii=False)
+                    for t in trace or [])
+    nums = {_num_key(x) for x in _NUM_RX.findall(vse)}
+    vse_n = vse.replace("\\/", "/")
+    res = {"cisla_ok": [], "cisla_chybi": [], "url_ok": [], "url_chybi": []}
+    for x in dict.fromkeys(_NUM_RX.findall(str(odpoved or ""))):
+        k = _num_key(x)
+        if re.fullmatch(r"(19|20)\d\d", k):          # roky nekontrolovat
+            continue
+        res["cisla_ok" if k in nums or x in vse else "cisla_chybi"].append(x)
+    for u in dict.fromkeys(_URL_RX.findall(str(odpoved or ""))):
+        u = u.rstrip(".,;:")
+        res["url_ok" if u in vse_n or u.rstrip("/") in vse_n else "url_chybi"].append(u)
+    return res
 
 
 def _short(v, n):
@@ -420,6 +473,10 @@ class Dozor:
                   "chyba": bool(t.get("err"))} for t in nove[-(20 if odpoved else 8):]]
         text = "Zadání: %s\n\nPoslední kroky:\n%s" % (self.task, json.dumps(kroky, ensure_ascii=False, indent=1))
         if odpoved:
+            text += ("\n\nStránky, které opravdu přečetl (i ty, co web_search čte sám):\n"
+                     + json.dumps(prectene(trace)[:12], ensure_ascii=False, indent=1)
+                     + "\nKontrola kódem (čísla/adresy z odpovědi nalezené v CELÝCH výstupech nástrojů):\n"
+                     + json.dumps(overeni(odpoved, trace), ensure_ascii=False))
             text += ("\n\nTvor teď chce úkol ODEVZDAT s touhle odpovědí – ověř, že všechno, co tvrdí (přečtené "
                      "články, čísla, citace, adresy), opravdu prošlo jeho kroky. Vymyšlené nebo nedoložené = ok:false:\n"
                      + _short(odpoved, 2500))
