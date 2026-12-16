@@ -1719,7 +1719,10 @@ class EscWatcher:
                 threading.Thread(target=self.on_escape, daemon=True).start()
                 return True
             plain = not (flags & (FLAG_CMD | FLAG_CTRL | FLAG_ALT))
-            if keycode == KEY_SPACE and plain and self.on_space is not None:
+            now = time.time()
+            typing = now - getattr(self, "_last_key", 0.0) < 1.5    # majitel píše (jinde) → mezerník je mezera
+            self._last_key = now
+            if keycode == KEY_SPACE and plain and self.on_space is not None and not typing:
                 try:
                     if self.on_space(pid):
                         return not self.active      # povel: do aplikace ne (umí-li to tap)

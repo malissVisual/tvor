@@ -348,7 +348,13 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 .act .ic svg{width:16px;height:16px}
 .act.stop .ic{background:rgba(255,143,122,.16);color:var(--coral)}
 .act:disabled{opacity:.35;cursor:default;transform:none;background:var(--glass)}
-.empty p{display:none}
+.empty{display:none !important}
+.live{margin:10px 12px 0;padding:10px 12px}
+.actions{padding:8px 12px 2px;gap:6px}
+.act{padding:8px 10px;font-size:12.5px}
+.act .ic{width:24px;height:24px}
+.top{padding:9px 10px 8px 12px}
+.blob{width:36px;height:36px}
 .empty::before{content:"Rychlé úkoly";display:block;margin:0 2px 8px;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
 </style>
 </head>

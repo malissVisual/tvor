@@ -2215,11 +2215,22 @@ class Overlay:
         AK.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
             self._mb, "resignedKey:", getattr(AK, "NSWindowDidResignKeyNotification", "NSWindowDidResignKeyNotification"), w)
 
+        # klik kamkoli jinam (do Claude, Safari…) bublinu schová – i když zrovna nebyla aktivní
+        def outside(ev):
+            try:
+                self.menubar_resigned()
+            except Exception:
+                report("menubar.outside")
+        try:
+            self._mb_monitor = AK.NSEvent.addGlobalMonitorForEventsMatchingMask_handler_((1 << 1) | (1 << 3), outside)
+        except Exception:
+            report("menubar.monitor")
+
     def menubar_place(self):
         """Doupě přesně pod ikonu v liště."""
         w = self.panel.win
         f = self.status_item.button().window().frame()
-        W, H = 420.0, min(640.0, self.sh - 80.0)
+        W, H = 340.0, min(470.0, self.sh - 80.0)
         x = f.origin.x + f.size.width / 2.0 - W / 2.0
         scr = NSScreen.mainScreen().visibleFrame()
         x = max(scr.origin.x + 8.0, min(x, scr.origin.x + scr.size.width - W - 8.0))
@@ -2682,12 +2693,19 @@ class Overlay:
             sim.set_selection(None)
         sim.cursor_held = self._warp is not None
         # majitel pracuje myší kolem pavouka → pavouk zprůhlední, ať nezakrývá, na co se kliká
-        near = user and math.hypot(mx - sim.x, my - sim.y) < 230.0 * self.s
-        alpha = 0.45 if near else 1.0
-        if alpha != getattr(self, "_alpha", 1.0):
-            self._alpha = alpha
+        d = math.hypot(mx - sim.x, my - sim.y)
+        near = getattr(self, "_near", False)
+        near = user and (d < 300.0 * self.s if near else d < 220.0 * self.s)     # hystereze: žádné přeblikávání
+        self._near = near
+        goal = 0.5 if near else 1.0
+        cur = getattr(self, "_alpha", 1.0)
+        nxt = cur + (goal - cur) * 0.12                                          # plynulé zprůhlednění
+        if abs(nxt - goal) < 0.02:
+            nxt = goal
+        if abs(nxt - cur) > 0.004:
+            self._alpha = nxt
             try:
-                self.win.setAlphaValue_(alpha)
+                self.win.setAlphaValue_(nxt)
             except Exception:
                 pass
         if not self._torcka_on:

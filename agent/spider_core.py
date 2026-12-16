@@ -68,7 +68,7 @@ REST_ANG = (26.0, 64.0, 114.0, 152.0)
 REST_D = 0.60                           # rest distance as fraction of leg reach
 CURL_WRAP = 48.0                        # deg the curled tip wraps around the core
 LEN_K = (1.0, 0.90, 0.86, 0.95)
-FEMUR, TIBIA = 95.0, 125.0              # -> reach 220 px for the front tendrils
+FEMUR, TIBIA = 66.0, 86.0               # -> reach ~152 px: menší nožičky, ať chodí, ne se plazí
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
 WALK_SPEED, WANDER_SPEED, REST_SPEED = 650.0, 220.0, 420.0
@@ -77,9 +77,9 @@ ACCEL = 1900.0
 # Locomotion has two regimes.  Stepping looks smooth only while the tips move slowly, so the
 # creature STEPS at up to STEP_SPEED and covers longer trips in a FLOW: the tendrils let go and
 # stream behind the core (no stepping -> no strobing tips), then it lands and re-plants.
-STEP_SPEED = 300.0                      # px/s - fastest walk on planted tendrils
-FLOW_ON, FLOW_OFF = 345.0, 215.0        # px/s - streaming starts above / ends below (hysteresis)
-FLOW_DIST = 360.0                       # px - trips at least this long are covered flowing
+STEP_SPEED = 480.0                      # px/s - fastest walk on planted tendrils
+FLOW_ON, FLOW_OFF = 1e9, 1e9 - 1.0      # tekuté „plazení“ vypnuto: tvor vždycky kráčí po nožičkách
+FLOW_DIST = 1e9                         # (dlouhé cesty: rychlé krůčky, opravdu daleko skok)
 TURN_RATE = 5.2                         # rad/s - fastest turn towards a task target (tendrils swirl along)
 TURN_FLOW = 6.5                         # rad/s - heading follows the travel direction while flowing
 TURN_ACC = 34.0                         # rad/s^2
@@ -2250,8 +2250,8 @@ class SpiderSim:
             self._gait_flow(h, speed)
             return
         spe = speed + abs(self.omega) * 80 * s
-        self.step_T = clamp(105 * s / max(spe, 1e-3), 0.17, 0.30)
-        self._lift = (12 + 10 * min(1.0, spe / (450 * s))) * s
+        self.step_T = clamp(80 * s / max(spe, 1e-3), 0.11, 0.28)
+        self._lift = (16 + 12 * min(1.0, spe / (450 * s))) * s      # nožičky se zvedají a ťukají shora
         prog = {}
         for l in self.legs:
             if l.swing and not l.locked:
@@ -2271,6 +2271,8 @@ class SpiderSim:
                 if p >= 1.0:
                     l.swing = False
                     l.fx, l.fy, l.z = tx, ty, 0.0
+                    if not l.emerg and speed > 20 * s and len(self.ripples) < 12:
+                        self.ripples.append([tx, ty, RIPPLE_LIFE * 0.35, 0.14])   # ťuknutí nožičky o plochu
                 elif not l.emerg:
                     # single emergency / fidget steps do not block their group from its turn
                     prog[l.group] = min(prog.get(l.group, 1.0), p)
