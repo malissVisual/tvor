@@ -11,7 +11,7 @@ def ok(c, m):
     global fails
     print(("ok   " if c else "FAIL ") + m); fails += 0 if c else 1
 
-ok(U.prikaz("uč se") == ("sezeni", (3, None)) and U.prikaz("Uč se 5") == ("sezeni", (5, None)), "„uč se“, „uč se 5“")
+ok(U.prikaz("uč se") == ("sezeni", (0, None)) and U.prikaz("Uč se 5") == ("sezeni", (5, None)), "„uč se“, „uč se 5“")
 ok(U.prikaz("uč se: najdi kurz eura") == ("sezeni", (1, "najdi kurz eura")), "„uč se: úkol“")
 ok(U.prikaz("uč se stop")[0] == "vypni" and U.prikaz("co ses naučil")[0] == "zprava", "stop / zpráva")
 ok(U.prikaz("najdi, jak se učit anglicky") is None, "běžný úkol není příkaz")
@@ -57,6 +57,9 @@ runs.clear()
 out = U.sezeni(5, "a", beh, kontroluj, lambda t: None, lambda: False)
 ok(len(runs) == 1 and "kol učení" in out, "denní limit kol")
 
+U.DENNI_KOLA = 0; runs.clear(); stops = iter([False] * 9 + [True] * 9)
+out = U.sezeni(0, "a", beh, kontroluj, lambda t: None, lambda: next(stops))
+ok(len(runs) >= 4 and "zastaveno" in out, "„uč se“ bez čísla jede pořád, dokud Esc (%d kol)" % len(runs))
 import agent as A
 pol = A.P if hasattr(A, "P") else None
 import permissions as P

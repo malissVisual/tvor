@@ -423,8 +423,55 @@ def permission_status():
     out = {}
     f = getattr(m.cg, "CGPreflightScreenCaptureAccess", None)
     out["screen"] = bool(f()) if f else True
+    if not out["screen"] and screen_works(m):          # dotaz lže (nová verze macOS / python bez podpisu) → věř skutečnosti
+        out["screen"] = True
     out["accessibility"] = bool(m.ax.AXIsProcessTrusted())
     return out
+
+
+# vlastníci oken, jejichž názvy jsou vidět i BEZ Záznamu obrazovky (systémová okna) – nepočítají se jako důkaz
+_SYS_OWNERS = ("window server", "dock", "control center", "systemuiserver", "spotlight", "notification center",
+               "notificationcenter", "wallpaper", "loginwindow", "textinputmenuagent", "screencaptureui")
+_screen_ok_cache = [0.0]
+
+
+def visible_foreign_titles(wins, own_pids=()):
+    """Čistá funkce: názvy cizích oken z CGWindowListCopyWindowInfo.  Bez Záznamu obrazovky je macOS prázdné vrací
+    u všech aplikací kromě vlastních a pár systémových – takže alespoň jeden název = oprávnění ve skutečnosti JE."""
+    own = set(own_pids or ()) | {os.getpid(), os.getppid()}
+    return [w["title"] for w in wins if w.get("title") and w.get("pid") not in own
+            and (w.get("owner") or "").strip().lower() not in _SYS_OWNERS
+            and "python" not in (w.get("owner") or "").lower()]          # okna tvora (overlay) se nepočítají
+
+
+def screen_works(m=None):
+    """True = snímky reálně fungují (cizí okna mají čitelné názvy), None = nejde poznat.  Kladný výsledek se drží
+    10 min, ať se seznam oken nečte pořád."""
+    if not IS_MAC:
+        return None
+    if time.monotonic() - _screen_ok_cache[0] < 600 and _screen_ok_cache[0]:
+        return True
+    try:
+        m = m or _Mac.get()
+        k = m.k
+        arr = m.cg.CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0)
+        if not arr:
+            return None
+        wins = []
+        try:
+            for i in range(m.cf.CFArrayGetCount(arr)):
+                d = m.cf.CFArrayGetValueAtIndex(arr, i)
+                wins.append({"pid": int(m.dict_num(d, k["kCGWindowOwnerPID"]) or 0),
+                             "owner": m.dict_str(d, k["kCGWindowOwnerName"]) or "",
+                             "title": m.dict_str(d, k["kCGWindowName"]) or ""})
+        finally:
+            m.release(arr)
+        if visible_foreign_titles(wins):
+            _screen_ok_cache[0] = time.monotonic()
+            return True
+    except Exception:
+        pass
+    return None
 
 
 def listen_access():
@@ -688,7 +735,7 @@ class MacDesktop:
 
     def _require_screen(self):
         f = getattr(self.m.cg, "CGPreflightScreenCaptureAccess", None)
-        if f and not f():
+        if f and not f() and not screen_works(self.m):
             raise PermissionMissing("screen", permission_text("screen"))
 
     def screenshot(self, width, height):

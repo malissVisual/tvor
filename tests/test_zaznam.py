@@ -133,5 +133,12 @@ names = [t["name"] for t in A.tools_for(P.Policy(dict(P.FACTORY)))]
 ok("read_pages" in names and "read_pages" in A.system_for(P.Policy(dict(P.FACTORY))), "nástroj read_pages je v nabídce")
 ok("NIKDY neodhaduj" in A.system_for(P.Policy(dict(P.FACTORY))), "prompt: adresy neodhadovat")
 
+# oprávnění: CGPreflight může lhát → když cizí okna mají čitelné názvy, Záznam obrazovky ve skutečnosti funguje
+W = [{"pid": 1, "owner": "Window Server", "title": "Menubar"}, {"pid": 2, "owner": "Dock", "title": "Dock"},
+     {"pid": 3, "owner": "python3.12", "title": "Doupě"}]
+ok(D.visible_foreign_titles(W) == [], "systémová okna a okna tvora nejsou důkaz oprávnění")
+ok(D.visible_foreign_titles(W + [{"pid": 9, "owner": "Safari", "title": "Seznam.cz"}]) == ["Seznam.cz"],
+   "název cizího okna = Záznam obrazovky funguje")
+
 print("\n%s (%d chyb)" % ("VŠE OK" if not fails else "CHYBY", fails))
 sys.exit(1 if fails else 0)

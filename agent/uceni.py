@@ -3,7 +3,7 @@
 uceni.py – Tvor se učí sám: udělá úkol, Claude (trenér) se podívá, jak ho dělal, napíše mu chyby a pravidla,
 tvor si je zapíše a příště podle nich pracuje.  Pak si trenér řekne o další cvičný úkol a kolo jede znovu.
 
-Smyčka (příkaz „uč se“ / „uč se 5“):
+Smyčka (příkaz „uč se“ = pořád až do denního limitu / Esc, „uč se 5“ = 5 kol):
     úkol → tvor ho viditelně udělá → záznam kroků (nástroje, chyby, čas, výsledek, snímek obrazovky)
          → trenér (Claude API) → {"chyby", "lekce", "dalsi_ukol", "navrh_kodu"}
          → lekce do lekce.json (jdou do promptu tvora), návrhy kódu do navrhy.md → další kolo
@@ -27,7 +27,7 @@ import unicodedata
 
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doupe", "uceni")
 DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "400000") or 0)
-DENNI_KOLA = int(os.getenv("TVOR_UCENI_KOL", "10") or 0)
+DENNI_KOLA = int(os.getenv("TVOR_UCENI_KOL", "0") or 0)          # 0 = kola nehlídat, hlídá se jen limit tokenů
 MAX_LEKCI = 30
 KONTROLA_TOKENY = 2500            # max. délka odpovědi trenéra
 _LOCK = threading.Lock()
@@ -288,7 +288,7 @@ def prikaz(task):
         return ("zprava", None)
     m = re.fullmatch(r"(?:uc se|uc se sam|trenuj|trening)(?: (\d{1,2}))?(?: kol\w*)?", t)
     if m:
-        return ("sezeni", (int(m.group(1)) if m.group(1) else 3, None))
+        return ("sezeni", (int(m.group(1)) if m.group(1) else 0, None))      # 0 = pořád, dokud stačí limit / Esc
     m = re.match(r"^\s*(?:uč se|uc se|trénuj|trenuj)\s*:\s*(.+)$", raw, re.I)
     if m:
         return ("sezeni", (1, m.group(1).strip()))
@@ -318,11 +318,14 @@ VYCHOZI_UKOLY = (
 
 
 def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
-    """Trénink: až `kol` kol.  beh(úkol) → (záznam, snímek) – úkol udělá tvor;  kontroluj(záznam, snímek) → hodnocení;
+    """Trénink: až `kol` kol (0 = bez konce – jede, dokud nedojde denní limit nebo Esc).  beh(úkol) → (záznam, snímek) – úkol udělá tvor;  kontroluj(záznam, snímek) → hodnocení;
     oznam(text) → panel / bublina;  stop() → True = Esc/konec.  Vrací markdown shrnutí pro majitele."""
     hotovo, nove, chyby, duvod = 0, 0, [], ""
     ukol = prvni or ""
-    for i in range(max(1, int(kol or 1))):
+    kol = max(0, int(kol or 0))
+    i = -1
+    while kol == 0 or i + 1 < kol:
+        i += 1
         ok, why = zbyva()
         if not ok:
             duvod = why
@@ -333,7 +336,7 @@ def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
         if not ukol:
             ukol = VYCHOZI_UKOLY[(dnes().get("kola", 0) + i) % len(VYCHOZI_UKOLY)]
         kolo_navic()
-        oznam("Učení – kolo %d/%d: %s" % (i + 1, kol, ukol[:80]))
+        oznam("Učení – kolo %d%s: %s" % (i + 1, "/%d" % kol if kol else "", ukol[:80]))
         z, snimek = beh(ukol)
         if stop():
             duvod = "zastaveno"
@@ -343,6 +346,10 @@ def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
         n = uloz_vysledek(z, h)
         hotovo += 1
         nove += n
+        d = dnes()
+        oznam("Učení – kolo %d hotovo%s, +%d lekcí, dnes %s tokenů. Jedu dál (Esc = konec)." % (
+            i + 1, " (%s/10)" % h.get("hodnoceni") if h and h.get("hodnoceni") is not None else "", n,
+            cislo(d.get("tokeny", 0))))
         if h:
             chyby += ["kolo %d: %s" % (i + 1, c) for c in h.get("chyby", [])[:3]]
             ukol = h.get("dalsi_ukol") or ""
