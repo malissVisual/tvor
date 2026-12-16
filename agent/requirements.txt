@@ -6,3 +6,4 @@ rich>=13.7
 pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
 pyobjc-framework-WebKit>=10.0; sys_platform == "darwin"
 imageio-ffmpeg>=0.5
+pyobjc-framework-Quartz

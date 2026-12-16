@@ -62,7 +62,12 @@ SPEED = max(0.2, float(os.getenv("SPIDER_SPEED", "1.0") or 1.0))  # >1 = rychlej
 SPEED_SET = "SPIDER_SPEED" in os.environ
 HEADLESS = os.getenv("SPIDER_HEADLESS") == "1"
 READ_STROKES = int(os.getenv("SPIDER_READ_STROKES", "4"))
-PAGE_CHARS = 5000            # méně textu stránky pro model = rychlejší další krok
+PAGE_CHARS = 10_000_000      # už se neořezává; konstanta zůstává pro Safari cestu
+CHUNK_CHARS = int(os.getenv("SPIDER_CHUNK_CHARS", "7000"))
+CRAWL_MAX_PAGES = int(os.getenv("SPIDER_CRAWL_MAX_PAGES", "60"))
+CRAWL_DELAY = float(os.getenv("SPIDER_CRAWL_DELAY", "1.0"))
+ROBOTS = os.getenv("SPIDER_ROBOTS", "1") != "0"
+SEARCH_LIMIT = int(os.getenv("SPIDER_SEARCH_LIMIT", "10"))
 NAV_TIMEOUT = 25000          # ms
 CLICK_NAV_WAIT = 8.0         # s – jak dlouho po kliku čekat, než se začne navigovat
 WALK_PX_S = 650.0            # výchozí rychlost chůze overlaye (spider_core.WALK_SPEED)
@@ -84,6 +89,8 @@ COMPUTER_SETTLE = float(os.getenv("SPIDER_COMPUTER_SETTLE", "0.25"))    # s po a
 TOOL_NAMES_CS = {
     "web_search": "web_search (vyhledá na webu – dotaz napíšeš chapadly do vyhledávače)",
     "open_url": "open_url (otevře stránku a vrátí její text)",
+    "read_more": "read_more (dočte další část otevřené stránky)",
+    "crawl": "crawl (proleze web do hloubky a uloží celé texty)",
     "list_apps": "list_apps (seznam nainstalovaných aplikací)",
     "open_app": "open_app (otevře aplikaci na Macu)",
     "find_files": "find_files (najde soubor/složku na Macu podle názvu a ukáže ji ve Finderu)",
@@ -102,6 +109,16 @@ TOOLS = [
         "name": "open_url",
         "description": "Otevře URL (ideálně z výsledků hledání) a vrátí čitelný text stránky.",
         "input_schema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+    },
+    {
+        "name": "read_more",
+        "description": "Přečte další část už otevřené stránky (bez nového stahování).",
+        "input_schema": {"type": "object", "properties": {"url": {"type": "string"}, "chunk": {"type": "integer"}}, "required": ["url"]},
+    },
+    {
+        "name": "crawl",
+        "description": "Proleze web do hloubky (fronta URL, robots.txt, dedup) a uloží celé texty ke čtení.",
+        "input_schema": {"type": "object", "properties": {"url": {"type": "string"}, "depth": {"type": "integer"}, "limit": {"type": "integer"}, "same_domain": {"type": "boolean"}}, "required": ["url"]},
     },
     {
         "name": "list_apps",
@@ -182,7 +199,7 @@ def tools_for(policy=None):
     by = {t["name"]: t for t in TOOLS}
     out = []
     if pol.web:
-        out += [by["web_search"], by["open_url"]]
+        out += [by["web_search"], by["open_url"], by["read_more"], by["crawl"]]
     if pol.open_apps:
         out += [by["list_apps"], by["open_app"]]
     if pol.files:
@@ -207,6 +224,9 @@ def system_for(policy=None):
                  "je → ověř fakta → finish s odpovědí a zdroji (URL). Dělej to i tehdy, když odpověď znáš z hlavy – "
                  "ověř ji a doplň čerstvými zdroji. HNED a bez nástrojů odpověz jen na pozdrav, poděkování, "
                  "krátkou konverzaci nebo otázku o sobě.")
+        s.append("Dlouhé stránky a PDF čti celé: když odpověď nástroje skončí „další část: read_more…“, "
+                 "zavolej read_more, dokud části nedojdou. Celý web projdi nástrojem crawl (hloubka 1–2, "
+                 "limit 10–40) a nálezy pak dočti přes open_url nebo read_more.")
         s.append("Když nástroj selže, zkus to ještě jednou jinak (jiný dotaz, nebo rovnou open_url na adresu, "
                  "kterou znáš). Teprve když nejde ani to, odpověz z vlastních znalostí a napiš, že web selhal.")
     else:
@@ -2090,6 +2110,44 @@ class Spider:
         self.check_quit()
         self.overlay.status(str(msg)[:200])
 
+    @property
+    def crawler(self):
+        """Crawler bez modelu – plné čtení, fronta URL, víc zdrojů hledání. Vše hlásí do doupěte."""
+        c = getattr(self, "_crawler", None)
+        if c is None:
+            import crawler as crawl
+            c = self._crawler = crawl.Crawler(on_event=self._crawl_event, delay=CRAWL_DELAY,
+                                              respect_robots=ROBOTS,
+                                              store_dir=os.path.join(HERE, "doupe", "nalezy"))
+        return c
+
+    def _crawl_event(self, kind, d):
+        """Každý krok crawleru je vidět: zdroj, dotaz, URL, co se čte, co se přeskočilo."""
+        try:
+            if kind == "search":
+                self.say(f"Hledám ({d['source']}): {d['query']}")
+            elif kind == "found":
+                self.stash(d["title"], d["url"], d.get("source", ""), kind="found")
+            elif kind == "fetch":
+                self.note(f"→ {d['url'][:110]}")
+            elif kind == "read":
+                self.stash(d["title"] or d["url"], d["url"], d["preview"], kind="read")
+                self.note(f"Přečteno {d['chars']} znaků: {d['title'][:70]}")
+            elif kind == "paywall":
+                self.note("Paywall – zkusím Safari majitele")
+            elif kind == "queue":
+                self.note(f"do fronty ({d['depth']}): {d['url'][:90]}")
+            elif kind == "skip":
+                self.note(f"přeskočeno ({d['why']}): {d['url'][:80]}")
+            elif kind == "crawled":
+                self.note(f"hotovo {d['done']}/{d['limit']}: {d['url'][:80]}")
+            if self.overlay.panel:
+                self.overlay.send("crawl", kind=kind, **{k: str(v)[:300] for k, v in d.items()})
+        except Stop:
+            raise
+        except Exception:
+            pass
+
     def stash(self, title, url, snippet="", kind=None):
         """Nález do doupěte: kartička v okně tvora (titulek, web, úryvek) a kapka, kterou tam tvor hodí.
         kind: "found" = výsledek hledání, "read" = přečtená stránka. Jen ozdoba – nikdy nesmí shodit úkol."""
@@ -2449,21 +2507,14 @@ class Spider:
         self.begin()
         self.say(f"Hledám: {query}")
         results = []
-        for k, eng in enumerate(SEARCH_ENGINES):
-            last = k == len(SEARCH_ENGINES) - 1
-            try:
-                results = self._engine_search(eng, query, last)
-            except Stop:
-                raise
-            except Exception as e:
-                console.print(f"[dim]{eng['name']} nejede ({str(e)[:80]})[/]")
-                results = []
-            if results or last:
-                break
-            nxt = SEARCH_ENGINES[k + 1]["name"]
-            why = "chce captchu" if self._js(CHALLENGE_JS, None, False) else "nic nevrátil"
-            console.print(f"[dim]{eng['name']} {why} → zkouším {nxt}[/]")
-            self.say(f"Hledám ({nxt}): {query}")
+        try:                                     # dotaz se pořád viditelně napíše chapadly
+            self._engine_search(SEARCH_ENGINES[0], query, True)
+        except Stop:
+            raise
+        except Exception:
+            pass
+        for r in self.crawler.search(query, limit=SEARCH_LIMIT):
+            results.append({"title": r["title"], "href": r["url"], "snippet": r["snippet"]})
         out = []
         self.last_results = {}
         for r in results:
@@ -2671,13 +2722,16 @@ class Spider:
             pass
         self.say(f"Čtu: {title[:80] or url[:80]}")
         self._read_visually()
-        text = self._js(TEXT_JS, None, "") or ""
-        text = " ".join(text.split())[:PAGE_CHARS]
-        self.stash(title or url, self.page.url, text, kind="read")      # přečtená stránka → nález do doupěte
-        (self._last_search or self.tree).add(f"[green]📄 {title[:70] or url}[/] [dim]{url[:70]}[/]")
-        if not text:
-            return f"TITLE: {title}\nURL: {self.page.url}\n\n(Stránka nemá žádný čitelný text.)"
-        return f"TITLE: {title}\nURL: {self.page.url}\n\n{text}"
+        doc = self.crawler.read(self.page.url or url)          # celý text, žádný strop
+        (self._last_search or self.tree).add(f"[green]📄 {doc['title'][:70] or url}[/] [dim]{doc['url'][:70]}[/]")
+        head = (f"TITLE: {doc['title']}\nURL: {doc['url']}\nCHARS: {doc['chars']}  "
+                f"CAST: {doc['chunk']}/{doc['chunks']}  (cely text: {doc['stored']})\n"
+                f"ODKAZY: {len(doc['links'])}\n\n")
+        if not doc["text"]:
+            return head + "(Stránka nemá žádný čitelný text.)"
+        tail = (f"\n\ndalsi cast: read_more(url=\"{doc['url']}\", chunk={doc['chunk'] + 1})"
+                if doc["chunk"] < doc["chunks"] else "")
+        return head + doc["text"] + tail
 
     def _click_target(self, url):
         sel = '[data-spider-target="1"]'
@@ -3268,7 +3322,7 @@ FAST_MODEL = os.getenv("SPIDER_FAST_MODEL", "claude-haiku-5-5").strip()
 SAM_KAZDYCH_H = float(os.getenv("PRODEJ_SAM_KAZDYCH_H", "3") or 0)   # 0 = sám od sebe nepracovat
 ROUTING = os.getenv("SPIDER_ROUTING", "1").strip().lower() not in ("0", "off", "ne", "false", "")
 # Kroky, které jsou jen „rutina“ (hledat, otevřít, číst, projít složku) – další krok po nich zvládne levný model.
-ROUTINE_TOOLS = {"web_search", "open_url", "find_files", "list_apps", "open_app", "kontakty", "precti_soubor"}
+ROUTINE_TOOLS = {"web_search", "open_url", "read_more", "crawl", "find_files", "list_apps", "open_app", "kontakty", "precti_soubor"}
 CHECK_EVERY = 4              # každý 4. krok rozhoduje silný model i po rutině
 _REJECTED = set()            # modely, které nastavení přemýšlení odmítly (400) – jen pro ně se posílá bez něj
 
@@ -3515,6 +3569,17 @@ def _run_task(client, spider, task, history=None, extra=None):
                         elif name == "open_url":
                             visited.append(args.get("url", ""))
                             out = spider.open(str(args.get("url", "")))
+                        elif name == "read_more":
+                            out = json.dumps(spider.crawler.read(str(args.get("url", "")),
+                                                                 int(args.get("chunk") or 1)),
+                                             ensure_ascii=False)
+                        elif name == "crawl":
+                            pages = spider.crawler.crawl(str(args.get("url", "")),
+                                                         int(args.get("depth") or 2),
+                                                         min(int(args.get("limit") or 40), CRAWL_MAX_PAGES),
+                                                         bool(args.get("same_domain", True)))
+                            visited.extend(x["url"] for x in pages)
+                            out = json.dumps(pages, ensure_ascii=False)
                         elif name == "list_apps":
                             out = spider.list_apps()
                         elif name == "open_app":

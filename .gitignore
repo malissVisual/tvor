@@ -13,3 +13,4 @@ server/weby/
 tests/live/vysledky.jsonl
 tests/live/hodnoceni.jsonl
 agent/dovednosti.json
+agent/doupe/nalezy/
