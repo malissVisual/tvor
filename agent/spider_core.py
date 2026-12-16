@@ -1473,7 +1473,8 @@ class SpiderSim:
             self._sel_act = None
         if self.hang is not None and self.gest is None:
             hx, hy = self.hang
-            gx, gy = self._clamp_screen(hx + 10 * s, hy + HANG_D * s, 30 * s)
+            # visí šikmo vpravo dole, ne přímo pod kurzorem – tam majitel míří (menu, tlačítka)
+            gx, gy = self._clamp_screen(hx + 150 * s, hy + (HANG_D + 70) * s, 30 * s)
             if math.hypot(gx - self.x, gy - self.y) > 6 * s:
                 self.goal = (gx, gy)
                 self.goal_speed = HANG_SPEED * s

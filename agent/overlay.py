@@ -888,7 +888,7 @@ class Panel:
         top = screen_h - (f.origin.y + f.size.height)
         if getattr(self.owner, "status_item", None) is not None:
             # bublina visí pod lištou: pavouk sedí vedle ní, ne přes lištu a hodiny
-            return (f.origin.x - 78.0 * s, top + 90.0 * s)
+            return (f.origin.x - 170.0 * s, top + 120.0 * s)
         return (f.origin.x + f.size.width * 0.70, top - 6.0 * s)
 
     def drop_point(self, screen_h):
@@ -974,7 +974,8 @@ class Panel:
             self.button.setTitle_("Odpovědět")
             self.update_buttons()
             try:                                 # the same question pops out of the creature itself
-                self.show_bubble(ask_id=m.get("id"), question=q, options=m.get("options"), wait=m.get("wait"))
+                if getattr(self.owner, "status_item", None) is None:     # v liště je otázka jen v panelu
+                    self.show_bubble(ask_id=m.get("id"), question=q, options=m.get("options"), wait=m.get("wait"))
             except Exception:
                 report("bubbleAsk")
             self.show(focus=self.task_field)
@@ -2346,6 +2347,9 @@ class Overlay:
                     msg = err
                     return
                 ax, steps = res
+                if not steps:                              # už je uklizeno: pavouk to dá najevo radostí, ne textem
+                    self.inq.put({"cmd": "mood", "mood": "happy"})
+                    self.inq.put({"cmd": "wave", "on": True, "dur": 1.6})
                 sys.stderr.write("[overlay] úklid: %s\n" % ", ".join("%s %s" % (st["op"], st.get("app", "")) for st in steps))
                 sys.stderr.flush()
                 for st in steps:
@@ -2401,7 +2405,8 @@ class Overlay:
                 if done["min"]:
                     parts.append("schoval %d nepoužívaných" % done["min"])
                 if done["close"]:
-                    parts.append("zavřel %d složek" % done["close"])
+                    n = done["close"]
+                    parts.append("zavřel %d %s" % (n, "složku" if n == 1 else "složky" if n < 5 else "složek"))
                 text = ("Uklizeno: " + ", ".join(parts) + "." if parts else "Plocha je uklizená.")
                 self.inq.put({"cmd": "status", "text": (text + " " + msg) if msg else text})
         threading.Thread(target=run, daemon=True).start()
@@ -2476,6 +2481,24 @@ class Overlay:
         if self.quitting:
             return
         now = time.perf_counter()
+        sim = self.sim
+        # v klidu (nic nedělá, myš stojí) stačí 20 snímků/s – šetří baterii; pohyb myši ho hned probudí
+        try:
+            mp = AK.NSEvent.mouseLocation()
+            mpt = (round(float(mp.x)), round(float(mp.y)))
+        except Exception:
+            mpt = None
+        if mpt != getattr(self, "_idle_mp", None):
+            self._idle_mp, self._idle_since = mpt, now
+        calm = (sim.task is None and not sim.queue and sim.goal is None and sim.gest is None and self.inq.empty()
+                and not (self.panel is not None and self.panel.busy) and now - getattr(self, "_idle_since", now) > 2.0
+                and not sim.ripples and not sim.tosses and sim.sel is None and not sim.thinking)
+        if calm:
+            self._calm_n = getattr(self, "_calm_n", 0) + 1
+            if self._calm_n % 3:
+                return
+        else:
+            self._calm_n = 0
         dt = min(sc.MAX_FRAME_DT, max(0.0, now - self.last))
         self.last = now
         sim = self.sim
@@ -2606,6 +2629,15 @@ class Overlay:
         else:
             sim.set_selection(None)
         sim.cursor_held = self._warp is not None
+        # majitel pracuje myší kolem pavouka → pavouk zprůhlední, ať nezakrývá, na co se kliká
+        near = user and math.hypot(mx - sim.x, my - sim.y) < 230.0 * self.s
+        alpha = 0.45 if near else 1.0
+        if alpha != getattr(self, "_alpha", 1.0):
+            self._alpha = alpha
+            try:
+                self.win.setAlphaValue_(alpha)
+            except Exception:
+                pass
         if not self._torcka_on:
             sim.set_hang(None, None)
             self._warp = None

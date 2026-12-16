@@ -1092,7 +1092,9 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     if (!m || typeof m !== 'object') return false;
     try {
       switch (m.cmd) {
-        case 'status': var st = oneLine(m.text, 300); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
+        case 'status': var st = oneLine(String(m.text == null ? '' : m.text).replace(/\*\*|__|`|^#+\s*/g, '').replace(/\s*[:：]\s*$/, ''), 300);
+          var cut = st.search(/[a-zá-ž)][.!?](\s|$)/i); if (cut > 20 && cut < st.length - 2) st = st.slice(0, cut + 2);
+          st = oneLine(st, 120); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
         case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat pavouka' : 'Schovat pavouka'; break;
         case 'user':
           var u = trim(clean(m.text, 4000));
