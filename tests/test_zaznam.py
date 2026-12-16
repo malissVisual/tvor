@@ -142,5 +142,24 @@ ok(D.visible_foreign_titles(W + [{"pid": 9, "owner": "Safari", "title": "Seznam.
 ok(D.ax_verdict(0) is True and D.ax_verdict(-25211) is False and D.ax_verdict(-25204) is None,
    "Zpřístupnění: skutečná zkouška AX rozhodne místo AXIsProcessTrusted")
 
+# úklid plochy: chráněné aplikace a Tvor zůstanou, aktivní se srovná, ostatní se jen schovají
+import uklid as U
+APPS = [{"pid": 1, "name": "Claude", "bundle": "com.anthropic.claudefordesktop", "oken": 2},
+        {"pid": 2, "name": "Terminal", "bundle": "com.apple.Terminal", "oken": 1},
+        {"pid": 3, "name": "Safari", "bundle": "com.apple.Safari", "oken": 3},
+        {"pid": 4, "name": "Finder", "bundle": "com.apple.finder", "oken": 4},
+        {"pid": 5, "name": "Náhled", "bundle": "com.apple.Preview", "oken": 1},
+        {"pid": 6, "name": "Hudba", "bundle": "com.apple.Music", "oken": 0},
+        {"pid": 7, "name": "Python", "bundle": "", "oken": 2}]
+pl = U.plan(APPS, aktivni_pid=3, vlastni_pid=7)
+ok(pl == {"schovat": [5], "finder_zavrit": True, "srovnat": 3},
+   "úklid: Safari srovná, Náhled schová, Finder zavře, Claude/Terminál/Tvor nechá být (%s)" % pl)
+pl = U.plan(APPS, aktivni_pid=1, vlastni_pid=7)
+ok(pl["srovnat"] is None and 1 not in pl["schovat"] and 3 in pl["schovat"], "aktivní Claude se neposouvá")
+g = U.mrizka(3, 0, 25, 1000, 700)
+ok(len(g) == 3 and g[2][2] > g[0][2] and all(x >= 0 and y >= 25 and x + w <= 1000.01 and y + h <= 725.01 for x, y, w, h in g),
+   "mřížka: 3 okna se vejdou, poslední přes celou šířku")
+ok(U.mrizka(1, 8, 33, 900, 600) == [(8, 33, 900, 600)], "jedno okno = celá plocha")
+
 print("\n%s (%d chyb)" % ("VŠE OK" if not fails else "CHYBY", fails))
 sys.exit(1 if fails else 0)

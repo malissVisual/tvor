@@ -1911,6 +1911,17 @@ class MenuBarController(NSObject):
     def quit_(self, sender):
         self.owner.request_quit(announce=True)
 
+    def uklid_(self, sender):
+        self.owner.uklid_plochy()
+
+    def toggleUklid_(self, sender):
+        try:
+            import uklid
+            uklid.nastav(not uklid.zapnuto())
+            self.owner.menubar_refresh()
+        except Exception:
+            report("menubar.uklid")
+
     def clicked_(self, sender):
         """Levý klik = Doupě vyskočí pod ikonou (znovu klik = schová); pravý klik / ⌃klik = malé menu."""
         try:
@@ -2008,6 +2019,9 @@ class Overlay:
                 self.make_menubar()
                 self._focus_at = []                    # Doupě se neotevírá samo – Tvor čeká v liště
                 self.panel.win.orderOut_(None)
+                import uklid
+                if uklid.zapnuto():
+                    self.uklid_plochy(delay=2.5)       # „pořádný“ Tvor: po startu srovná plochu
             except Exception:
                 report("menubar")
                 self.status_item = None
@@ -2103,6 +2117,9 @@ class Overlay:
         self._mb_stop = add("Zastavit", "stop:")
         self._mb_spider = add("Schovat pavouka", "toggleSpider:")
         menu.addItem_(NSMenuItem.separatorItem())
+        add("Uklidit plochu", "uklid:")
+        self._mb_uklid = add("Uklízet po spuštění", "toggleUklid:")
+        menu.addItem_(NSMenuItem.separatorItem())
         add("Ukončit Tvora", "quit:")
         self._mb_menu = menu
         self._mb_field = self._mb_den = None
@@ -2172,6 +2189,29 @@ class Overlay:
         self._mb_stop.setEnabled_(busy)
         self._mb_learn.setEnabled_(not busy)
         self._mb_spider.setTitle_("Schovat pavouka" if self.win.isVisible() else "Ukázat pavouka")
+        try:
+            import uklid
+            self._mb_uklid.setState_(1 if uklid.zapnuto() else 0)
+        except Exception:
+            pass
+
+    def uklid_plochy(self, delay=0.0):
+        """Úklid plochy na pozadí (AX volání nesmí zdržet animaci); výsledek jako stav v Doupěti."""
+        if self.panel is not None and self.panel.busy:
+            self.inq.put({"cmd": "status", "text": "Teď pracuju – plochu uklidím, až skončím."})
+            return
+
+        def run():
+            try:
+                if delay:
+                    time.sleep(delay)
+                import uklid
+                msg = uklid.uklid()
+            except Exception:
+                report("uklid")
+                msg = "Úklid plochy se nepovedl."
+            self.inq.put({"cmd": "status", "text": msg})
+        threading.Thread(target=run, daemon=True).start()
 
     # --- io ---------------------------------------------------------------
     def reader(self):
