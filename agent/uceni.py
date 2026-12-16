@@ -12,7 +12,7 @@ Po každém běžném úkolu (bez příkazu) trenér krátce zkontroluje i ten �
 Dozor:   během KAŽDÉHO úkolu se trenér každých ~10 s (TVOR_DOZOR_S) podívá na poslední kroky a obrazovku.  Když tvor
          dělá něco mimo zadání, dostane hned opravu a úkol nesmí dokončit, dokud ji trenér neuzná.  „dozor vypni“.
 Stopka:  Esc / Stop v panelu ukončí úkol i celé učení.  „uč se stop“ vypne kontrolu po úkolech.
-Limit:   TVOR_UCENI_TOKENY (výchozí 10 000 000 tokenů za den, počítá se VŠECHNO, co tvor za den pošle do API,
+Limit:   TVOR_UCENI_TOKENY (výchozí 20 000 000 tokenů za den, počítá se VŠECHNO, co tvor za den pošle do API,
          i běžná práce), TVOR_UCENI_KOL (nejvíc 10 kol za den).  Po dosažení limitu se učení samo zastaví.
 
 Soubory (doupe/uceni/, jen na Macu, do gitu nejdou): lekce.json, denik.jsonl, navrhy.md, limit.json, stav.json
@@ -26,7 +26,7 @@ import time
 import unicodedata
 
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doupe", "uceni")
-DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "10000000") or 0)
+DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "20000000") or 0)
 DENNI_KOLA = int(os.getenv("TVOR_UCENI_KOL", "0") or 0)          # 0 = kola nehlídat, hlídá se jen limit tokenů
 MAX_LEKCI = 30
 KONTROLA_TOKENY = 2500            # max. délka odpovědi trenéra
