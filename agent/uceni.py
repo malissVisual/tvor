@@ -1,0 +1,464 @@
+# -*- coding: utf-8 -*-
+"""
+uceni.py – Tvor se učí sám: udělá úkol, Claude (trenér) se podívá, jak ho dělal, napíše mu chyby a pravidla,
+tvor si je zapíše a příště podle nich pracuje.  Pak si trenér řekne o další cvičný úkol a kolo jede znovu.
+
+Smyčka (příkaz „uč se“ / „uč se 5“):
+    úkol → tvor ho viditelně udělá → záznam kroků (nástroje, chyby, čas, výsledek, snímek obrazovky)
+         → trenér (Claude API) → {"chyby", "lekce", "dalsi_ukol", "navrh_kodu"}
+         → lekce do lekce.json (jdou do promptu tvora), návrhy kódu do navrhy.md → další kolo
+Po každém běžném úkolu (bez příkazu) trenér krátce zkontroluje i ten – když to dovolí denní limit.
+
+Dozor:   během KAŽDÉHO úkolu se trenér každých ~10 s (TVOR_DOZOR_S) podívá na poslední kroky a obrazovku.  Když tvor
+         dělá něco mimo zadání, dostane hned opravu a úkol nesmí dokončit, dokud ji trenér neuzná.  „dozor vypni“.
+Stopka:  Esc / Stop v panelu ukončí úkol i celé učení.  „uč se stop“ vypne kontrolu po úkolech.
+Limit:   TVOR_UCENI_TOKENY (výchozí 400 000 tokenů za den, počítá se VŠECHNO, co tvor za den pošle do API,
+         i běžná práce), TVOR_UCENI_KOL (nejvíc 10 kol za den).  Po dosažení limitu se učení samo zastaví.
+
+Soubory (doupe/uceni/, jen na Macu, do gitu nejdou): lekce.json, denik.jsonl, navrhy.md, limit.json, stav.json
+"""
+import base64
+import json
+import os
+import re
+import threading
+import time
+import unicodedata
+
+BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doupe", "uceni")
+DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "400000") or 0)
+DENNI_KOLA = int(os.getenv("TVOR_UCENI_KOL", "10") or 0)
+MAX_LEKCI = 30
+KONTROLA_TOKENY = 2500            # max. délka odpovědi trenéra
+_LOCK = threading.Lock()
+
+PRANI = """Co majitel od tvora chce (měřítko pro trenéra):
+- Úkol dotáhnout do konce; nikdy nehlásit hotovo, když hotovo není.
+- Pracovat rychle a plynule, nestát na místě, zbytečně nečekat a neptat se.
+- Vyskakovací okna, cookie lišty a souhlasy zavírat sám a pokračovat.
+- Klikat přesně (na střed prvku), ne naslepo; pavouk nemá běhat náhodně.
+- Práce má být vidět na obrazovce.
+- Adresy neodhadovat, stránky 404 a text cookie lišt nepočítat jako nálezy, zdroje bez duplicit.
+- Po přerušení navázat („pokračuj“), nezapomenout rozdělaný úkol.
+- Víc stránek číst najednou (pomocní pavouci), ne po jedné."""
+
+TRENER_SYS = """Jsi trenér Tvora – AI pavouka, který na Macu majitele pracuje jako člověk (web, aplikace, myš, klávesnice).
+Dostaneš záznam, jak tvor udělal jeden úkol: kroky (nástroj, vstup, výsledek, chyba, čas), konečnou odpověď a případně
+snímek obrazovky na konci.  Najdi, kde se chování liší od přání majitele, a napiš tvorovi, jak to příště dělat líp.
+
+%s
+
+Odpověz JEN jedním JSON objektem (česky):
+{"hodnoceni": 1-10,
+ "chyby": ["konkrétní chyba v tomhle běhu (který krok, co bylo špatně)", …],
+ "lekce": ["obecné pravidlo pro příště, krátce a jako pokyn: „Když …, udělej …“", …],   // 0–3, jen nové a užitečné
+ "dalsi_ukol": "krátký cvičný úkol, který procvičí slabinu (bezpečný: jen číst a hledat, nic neodesílat/nekupovat/nemazat)",
+ "navrh_kodu": "co by šlo opravit v kódu tvora (pro vývojáře), nebo prázdné"}
+Lekce piš tak, aby platily obecně, ne jen pro tenhle úkol.  Už známé lekce neopakuj.""" % PRANI
+
+
+# --------------------------------------------------------------------------------------------- soubory
+def P(name):
+    os.makedirs(BASE, exist_ok=True)
+    return os.path.join(BASE, name)
+
+
+def _load(name, default):
+    try:
+        with open(P(name), encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return default
+
+
+def _save(name, data):
+    path = P(name)
+    tmp = path + ".tmp"
+    with open(tmp, "w", encoding="utf-8") as f:
+        json.dump(data, f, ensure_ascii=False, indent=1)
+    os.replace(tmp, path)
+
+
+def _today():
+    return time.strftime("%Y-%m-%d")
+
+
+# --------------------------------------------------------------------------------------------- denní limit
+def pricti(tokeny):
+    """Započítá tokeny dnešního dne (volá se po každé odpovědi API)."""
+    try:
+        tokeny = int(tokeny or 0)
+    except (TypeError, ValueError):
+        return
+    if tokeny <= 0:
+        return
+    with _LOCK:
+        d = _load("limit.json", {})
+        if d.get("den") != _today():
+            d = {"den": _today(), "tokeny": 0, "kola": 0}
+        d["tokeny"] = d.get("tokeny", 0) + tokeny
+        _save("limit.json", d)
+
+
+def pricti_usage(resp):
+    u = getattr(resp, "usage", None)
+    if u is None:
+        return
+    n = 0
+    for k in ("input_tokens", "output_tokens", "cache_creation_input_tokens", "cache_read_input_tokens"):
+        try:
+            n += int(getattr(u, k, 0) or 0)
+        except (TypeError, ValueError):
+            pass
+    pricti(n)
+
+
+def dnes():
+    d = _load("limit.json", {})
+    return d if d.get("den") == _today() else {"den": _today(), "tokeny": 0, "kola": 0}
+
+
+def kolo_navic():
+    with _LOCK:
+        d = dnes()
+        d["kola"] = d.get("kola", 0) + 1
+        _save("limit.json", d)
+
+
+def zbyva():
+    """→ (smí se dál učit?, důvod když ne)."""
+    d = dnes()
+    if DENNI_TOKENY and d.get("tokeny", 0) >= DENNI_TOKENY:
+        return False, "dnešní limit API je vyčerpaný (%s z %s tokenů)" % (cislo(d["tokeny"]), cislo(DENNI_TOKENY))
+    if DENNI_KOLA and d.get("kola", 0) >= DENNI_KOLA:
+        return False, "dnešní limit kol učení (%d) je vyčerpaný" % DENNI_KOLA
+    return True, ""
+
+
+def cislo(n):
+    return "{:,}".format(int(n)).replace(",", " ")
+
+
+def zapnuto():
+    return _load("stav.json", {}).get("po_ukolu", True)
+
+
+def nastav(po_ukolu):
+    st = _load("stav.json", {})
+    st["po_ukolu"] = bool(po_ukolu)
+    _save("stav.json", st)
+
+
+# --------------------------------------------------------------------------------------------- lekce
+def _norm(s):
+    s = unicodedata.normalize("NFKD", str(s or "").lower())
+    return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in s if not unicodedata.combining(c))))
+
+
+def lekce():
+    return [x for x in _load("lekce.json", []) if isinstance(x, dict) and x.get("text")]
+
+
+def pridej_lekce(texty, ukol=""):
+    """Nové lekce (bez duplicit); nejstarší málo používané vypadnou, když je jich moc.  → počet nových."""
+    with _LOCK:
+        items = lekce()
+        have = {_norm(x["text"]) for x in items}
+        nove = 0
+        for t in texty or []:
+            t = " ".join(str(t or "").split())[:300]
+            if len(t) < 10 or _norm(t) in have:
+                continue
+            items.append({"text": t, "ukol": str(ukol)[:200], "at": time.strftime("%Y-%m-%d %H:%M")})
+            have.add(_norm(t))
+            nove += 1
+        _save("lekce.json", items[-MAX_LEKCI:])
+    return nove
+
+
+def prompt_text():
+    """Blok do systémového promptu tvora: co se naučil z tréninku."""
+    items = lekce()
+    if not items:
+        return ""
+    return ("\n\nNAUČENO Z TRÉNINKU (trenér Claude ti tohle napsal po tvých předchozích úkolech – drž se toho):\n"
+            + "\n".join("- " + x["text"] for x in items[-MAX_LEKCI:]))
+
+
+# --------------------------------------------------------------------------------------------- záznam úkolu
+def zaznam(task, trace, answer="", duvod="", sekundy=0.0):
+    """Záznam jednoho běhu pro trenéra (a do deníku)."""
+    kroky = []
+    for i, t in enumerate(trace or [], 1):
+        kroky.append({"krok": i, "nastroj": t.get("name"), "vstup": _short(t.get("args"), 300),
+                      "vysledek": _short(t.get("out"), 500), "chyba": bool(t.get("err")),
+                      "s": round(float(t.get("s") or 0), 1)})
+    return {"at": time.strftime("%Y-%m-%d %H:%M"), "ukol": str(task)[:500], "kroky": kroky[-40:],
+            "odpoved": str(answer or "")[:2000], "konec": duvod or "", "s": round(float(sekundy or 0), 1)}
+
+
+def _short(v, n):
+    if v is None:
+        return ""
+    s = v if isinstance(v, str) else json.dumps(v, ensure_ascii=False)
+    s = " ".join(s.split())
+    return s if len(s) <= n else s[:n] + "…"
+
+
+def do_deniku(z, hodnoceni=None):
+    rec = dict(z)
+    if hodnoceni is not None:
+        rec["trener"] = hodnoceni
+    try:
+        with open(P("denik.jsonl"), "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+    except OSError:
+        pass
+
+
+# --------------------------------------------------------------------------------------------- trenér
+def _json(text):
+    m = re.search(r"\{.*\}", str(text or ""), re.S)
+    if not m:
+        return None
+    try:
+        d = json.loads(m.group(0))
+    except ValueError:
+        return None
+    return d if isinstance(d, dict) else None
+
+
+def kontrola(client, model, z, snimek=None):
+    """Trenér projde záznam → {"hodnoceni", "chyby", "lekce", "dalsi_ukol", "navrh_kodu"} | None."""
+    known = "\n".join("- " + x["text"] for x in lekce()) or "(zatím žádné)"
+    content = [{"type": "text", "text": "Už známé lekce:\n%s\n\nZáznam úkolu:\n%s" % (
+        known, json.dumps(z, ensure_ascii=False, indent=1))}]
+    if snimek:
+        content.append({"type": "text", "text": "Snímek obrazovky na konci úkolu:"})
+        content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                     "data": base64.b64encode(snimek).decode("ascii")}})
+    resp = client.messages.create(model=model, max_tokens=KONTROLA_TOKENY, system=TRENER_SYS,
+                                  messages=[{"role": "user", "content": content}])
+    pricti_usage(resp)
+    text = "".join(getattr(b, "text", "") for b in (getattr(resp, "content", None) or [])
+                   if getattr(b, "type", "") == "text")
+    d = _json(text)
+    if not d:
+        return None
+    out = {"hodnoceni": d.get("hodnoceni"),
+           "chyby": [str(x)[:400] for x in (d.get("chyby") or []) if str(x).strip()][:8],
+           "lekce": [str(x)[:300] for x in (d.get("lekce") or []) if str(x).strip()][:3],
+           "dalsi_ukol": " ".join(str(d.get("dalsi_ukol") or "").split())[:300],
+           "navrh_kodu": str(d.get("navrh_kodu") or "").strip()[:1500]}
+    return out
+
+
+def uloz_vysledek(z, h):
+    """Lekce do lekce.json, návrh kódu do navrhy.md, celé do deníku.  → počet nových lekcí."""
+    nove = pridej_lekce(h.get("lekce"), z.get("ukol")) if h else 0
+    if h and h.get("navrh_kodu"):
+        try:
+            with open(P("navrhy.md"), "a", encoding="utf-8") as f:
+                f.write("\n## %s – %s\n%s\n" % (z.get("at"), z.get("ukol", "")[:120], h["navrh_kodu"]))
+        except OSError:
+            pass
+    do_deniku(z, h)
+    return nove
+
+
+# --------------------------------------------------------------------------------------------- příkazy
+def _plain(task):
+    t = unicodedata.normalize("NFKD", str(task or "").lower())
+    return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in t if not unicodedata.combining(c))))
+
+
+def prikaz(task):
+    """„uč se“, „uč se 5“, „uč se: <úkol>“, „uč se stop“, „uč se zapni“, „co ses naučil“ → (druh, arg) | None."""
+    raw = " ".join(str(task or "").split())
+    t = _plain(raw)
+    if t in ("uc se stop", "uc se vypni", "prestan se ucit", "neuc se"):
+        return ("vypni", None)
+    if t in ("uc se zapni", "zapni uceni"):
+        return ("zapni", None)
+    if t in ("dozor vypni", "vypni dozor", "nehlidej me"):
+        return ("dozor", False)
+    if t in ("dozor zapni", "zapni dozor", "hlidej me"):
+        return ("dozor", True)
+    if t in ("co ses naucil", "co jsi se naucil", "lekce", "uceni zprava", "co ses naucil dnes"):
+        return ("zprava", None)
+    m = re.fullmatch(r"(?:uc se|uc se sam|trenuj|trening)(?: (\d{1,2}))?(?: kol\w*)?", t)
+    if m:
+        return ("sezeni", (int(m.group(1)) if m.group(1) else 3, None))
+    m = re.match(r"^\s*(?:uč se|uc se|trénuj|trenuj)\s*:\s*(.+)$", raw, re.I)
+    if m:
+        return ("sezeni", (1, m.group(1).strip()))
+    return None
+
+
+def zprava():
+    d = dnes()
+    items = lekce()
+    out = ["**Učení** – dnes %s z %s tokenů API, %d z %d kol. Kontrola po úkolech: %s. Průběžný dozor: %s." % (
+        cislo(d.get("tokeny", 0)), cislo(DENNI_TOKENY) if DENNI_TOKENY else "∞", d.get("kola", 0), DENNI_KOLA,
+        "zapnutá" if zapnuto() else "vypnutá",
+        ("každých %g s" % DOZOR_S) if dozor_zapnuty() and DOZOR_S > 0 else "vypnutý")]
+    if items:
+        out.append("\n**Co jsem se naučil** (posledních %d):" % min(10, len(items)))
+        out += ["- " + x["text"] for x in items[-10:]]
+    else:
+        out.append("\nZatím nemám žádné lekce – napiš „uč se“.")
+    return "\n".join(out)
+
+
+VYCHOZI_UKOLY = (
+    "najdi tři české články o tom, kolik kávy denně je zdravé, a porovnej, co v nich stojí",
+    "zjisti dnešní kurz eura v ČNB a ukaž zdroj",
+    "najdi otevírací dobu nejbližší pošty v Praze 1 a ověř ji na dvou webech",
+)
+
+
+def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
+    """Trénink: až `kol` kol.  beh(úkol) → (záznam, snímek) – úkol udělá tvor;  kontroluj(záznam, snímek) → hodnocení;
+    oznam(text) → panel / bublina;  stop() → True = Esc/konec.  Vrací markdown shrnutí pro majitele."""
+    hotovo, nove, chyby, duvod = 0, 0, [], ""
+    ukol = prvni or ""
+    for i in range(max(1, int(kol or 1))):
+        ok, why = zbyva()
+        if not ok:
+            duvod = why
+            break
+        if stop():
+            duvod = "zastaveno"
+            break
+        if not ukol:
+            ukol = VYCHOZI_UKOLY[(dnes().get("kola", 0) + i) % len(VYCHOZI_UKOLY)]
+        kolo_navic()
+        oznam("Učení – kolo %d/%d: %s" % (i + 1, kol, ukol[:80]))
+        z, snimek = beh(ukol)
+        if stop():
+            duvod = "zastaveno"
+            break
+        oznam("Učení – trenér kontroluje kolo %d" % (i + 1))
+        h = kontroluj(z, snimek)
+        n = uloz_vysledek(z, h)
+        hotovo += 1
+        nove += n
+        if h:
+            chyby += ["kolo %d: %s" % (i + 1, c) for c in h.get("chyby", [])[:3]]
+            ukol = h.get("dalsi_ukol") or ""
+        else:
+            ukol = ""
+    if not duvod:
+        duvod = "hotovo"
+    out = ["**Učení: %d kol, %d nových lekcí** (%s)." % (hotovo, nove, duvod)]
+    if chyby:
+        out.append("\nCo trenér našel:")
+        out += ["- " + c for c in chyby[:9]]
+    nov = lekce()[-nove:] if nove else []
+    if nov:
+        out.append("\nNové lekce (od teď podle nich pracuju):")
+        out += ["- " + x["text"] for x in nov]
+    d = dnes()
+    out.append("\nDnes spotřebováno %s z %s tokenů API. Zastavíš mě Esc. Lekce: „co ses naučil“." % (
+        cislo(d.get("tokeny", 0)), cislo(DENNI_TOKENY) if DENNI_TOKENY else "∞"))
+    return "\n".join(out)
+
+
+# --------------------------------------------------------------------------------------------- průběžný dozor
+DOZOR_S = float(os.getenv("TVOR_DOZOR_S", "10") or 0)          # jak často se trenér dívá (s); 0 = vypnuto
+DOZOR_MODEL = os.getenv("TVOR_DOZOR_MODEL", "").strip()          # prázdné = rychlý model tvora
+
+DOZOR_SYS = """Jsi trenér Tvora a díváš se mu přes rameno PRŮBĚŽNĚ (každých pár sekund), zatímco pracuje na úkolu.
+Dostaneš zadání, posledních pár kroků (nástroj, vstup, výsledek) a snímek obrazovky.  Rozhodni, jestli tvor teď
+dělá něco, co neodpovídá zadání nebo přáním majitele.  Hlas jen skutečné odchylky – ne drobnosti a ne věci, které
+teprve rozpracovává.
+
+%s
+
+Odpověz JEN jedním JSON objektem:
+{"ok": true}  – když je všechno v pořádku, nebo
+{"ok": false, "chyba": "co přesně dělá špatně (krátce)", "oprava": "co má udělat TEĎ, aby to bylo správně",
+ "lekce": "obecné pravidlo pro příště (krátce)"}""" % PRANI
+
+
+class Dozor:
+    """Trenér se během úkolu každých DOZOR_S sekund podívá na poslední kroky a obrazovku.  Najde-li odchylku,
+    tvor dostane opravu a NESMÍ úkol dokončit, dokud ji trenér při další kontrole neuzná za opravenou."""
+
+    def __init__(self, client, model, task, interval=None, clock=time.monotonic):
+        self.client, self.model, self.task = client, model, task
+        self.interval = DOZOR_S if interval is None else interval
+        self.clock = clock
+        self.last = clock()
+        self.seen = 0                      # kolik kroků trenér už viděl
+        self.open = None                   # neopravená chyba {"chyba", "oprava", "lekce"}
+        self.kontrol = 0
+        self.oprav = 0
+
+    def aktivni(self):
+        return bool(self.client) and self.interval > 0 and dozor_zapnuty() and zbyva_tokeny()
+
+    def kdy(self, trace):
+        """Je čas na kontrolu?  (uplynul interval a přibyly kroky, nebo je otevřená chyba a tvor něco udělal)"""
+        return self.aktivni() and len(trace) > self.seen and (
+            self.open is not None or self.clock() - self.last >= self.interval)
+
+    def zkontroluj(self, trace, snimek=None):
+        """→ None (v pořádku / nic nového) nebo text opravy pro tvora."""
+        self.last = self.clock()
+        nove = trace[max(0, self.seen - 2):]
+        self.seen = len(trace)
+        self.kontrol += 1
+        kroky = [{"nastroj": t.get("name"), "vstup": _short(t.get("args"), 250), "vysledek": _short(t.get("out"), 350),
+                  "chyba": bool(t.get("err"))} for t in nove[-8:]]
+        text = "Zadání: %s\n\nPoslední kroky:\n%s" % (self.task, json.dumps(kroky, ensure_ascii=False, indent=1))
+        if self.open:
+            text += "\n\nPřed chvílí jsi mu vytkl: %s → oprava: %s.  Opravil to?" % (self.open["chyba"], self.open["oprava"])
+        content = [{"type": "text", "text": text}]
+        if snimek:
+            content.append({"type": "image", "source": {"type": "base64", "media_type": "image/png",
+                                                         "data": base64.b64encode(snimek).decode("ascii")}})
+        try:
+            resp = self.client.messages.create(model=self.model, max_tokens=400, system=DOZOR_SYS,
+                                               messages=[{"role": "user", "content": content}])
+        except Exception:
+            return None                      # dozor nesmí shodit úkol
+        pricti_usage(resp)
+        d = _json("".join(getattr(b, "text", "") for b in (getattr(resp, "content", None) or [])
+                          if getattr(b, "type", "") == "text")) or {"ok": True}
+        if d.get("ok", True) is not False:
+            if self.open and self.open.get("lekce"):
+                pridej_lekce([self.open["lekce"]], self.task)      # opraveno → pravidlo si zapamatuje
+            self.open = None
+            return None
+        self.open = {"chyba": " ".join(str(d.get("chyba") or "").split())[:400],
+                     "oprava": " ".join(str(d.get("oprava") or "").split())[:400],
+                     "lekce": " ".join(str(d.get("lekce") or "").split())[:300]}
+        self.oprav += 1
+        return oprava_text(self.open)
+
+    def blokuje_konec(self):
+        """Neopravená chyba → text pro odmítnutí finish, jinak None."""
+        if self.open is None:
+            return None
+        return ("trenér hlásí neopravenou chybu: %s – nejdřív udělej: %s" % (self.open["chyba"], self.open["oprava"]))
+
+
+def oprava_text(o):
+    return ("⛔ TRENÉR TĚ ZASTAVIL: %s\nNEPOKRAČUJ v úkolu jinak – nejdřív tohle oprav: %s\n"
+            "Až to bude správně, trenér tě pustí dál (finish do té doby neprojde)." % (o["chyba"], o["oprava"]))
+
+
+def dozor_zapnuty():
+    return _load("stav.json", {}).get("dozor", True)
+
+
+def nastav_dozor(on):
+    st = _load("stav.json", {})
+    st["dozor"] = bool(on)
+    _save("stav.json", st)
+
+
+def zbyva_tokeny():
+    d = dnes()
+    return not DENNI_TOKENY or d.get("tokeny", 0) < DENNI_TOKENY

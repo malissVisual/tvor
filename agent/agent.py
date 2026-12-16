@@ -40,6 +40,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import computer_agent as CA  # noqa: E402
 import pomocnici  # noqa: E402
+import uceni  # noqa: E402
 import dovednosti  # noqa: E402
 import nocni  # noqa: E402
 import obchod  # noqa: E402
@@ -317,6 +318,12 @@ def system_for(policy=None):
              "zavolej víc nástrojů v jedné odpovědi (např. read_pages na všechny vybrané zdroje najednou). Nezastavuj "
              "se a neptej se, pokud to není nutné; text napiš až na konci do finish.")
     s.append("Odpověď (finish) česky, krátce a k věci – pár vět nebo odrážek, žádné dlouhé slohy.")
+    try:
+        lk = uceni.prompt_text()
+        if lk:
+            s.append(lk.strip())
+    except Exception:
+        pass
     s.append("Nikdy netvrď, že je hotovo, když to není ověřené. U úkolu, kde se něco dělalo, dej do finish status "
              "(hotovo / nedokonceno) a proof – odkaz na výsledek, soubor, nebo co je po posledním kroku vidět na "
              "obrazovce. Když use_computer vrátí NEDOKONČENO, pokračuj jinak; když to nejde, řekni přesně, co chybí.")
@@ -3677,6 +3684,15 @@ def pick_model(messages):
 
 def _with_thinking(create, kw):
     """create(**kw) s nastavením přemýšlení podle modelu; model, který ho nezná (400), dostane dotaz bez něj."""
+    resp = _with_thinking_raw(create, kw)
+    try:
+        uceni.pricti_usage(resp)                  # denní počítadlo tokenů (limit učení)
+    except Exception:
+        pass
+    return resp
+
+
+def _with_thinking_raw(create, kw):
     extra = _extra_for(kw.get("model"))
     if extra:
         try:
@@ -3781,6 +3797,20 @@ def publish_task(task, history=None):
     return any(PUBLISH_TASK_RX.search(t or "") for t in said)
 
 
+def snimek_obrazovky(long_side=1024):
+    """Zmenšený snímek obrazovky pro trenéra (jen na Macu a jen když majitel povolil pohled na obrazovku)."""
+    if not (D.IS_MAC and POLICY.can_see):
+        return None
+    try:
+        desk = D.get_desktop()
+        w, h = desk.screen_size()
+        k = min(1.0, float(long_side) / max(w, h))
+        return desk.screenshot(int(w * k), int(h * k))
+    except Exception as e:
+        dlog("[uceni] snímek:", repr(e)[:120])
+        return None
+
+
 def run_task(client, spider, task, history=None, extra=None):
     """Úkol + (SPIDER_RESULT_FILE) zápis výsledku a času – pro testy spolehlivosti."""
     t0 = time.monotonic()
@@ -3820,6 +3850,9 @@ def _run_task(client, spider, task, history=None, extra=None):
     spider._last_search = None
     if extra is None:                                # paměť rozpracovaného úkolu (navázání po přerušení)
         spider.progress = {"task": task, "read": [], "found": []}
+    spider.trace = []                                # kroky pro trenéra (učení)
+    dozor = uceni.Dozor(client, uceni.DOZOR_MODEL or FAST_MODEL or MODEL, task) if extra is None else None
+    dozor_stop = 0                                   # kolikrát trenér nepustil finish (pojistka proti zacyklení)
     spider.busy = True
     visited = []
     messages = list(history or []) + [{"role": "user", "content": task}]
@@ -3852,6 +3885,15 @@ def _run_task(client, spider, task, history=None, extra=None):
                 elif block.type == "tool_use":
                     name, args = block.name, block.input or {}
                     prodej.udalost(name, args)            # natáčení ukázky: co se kdy dělo (pro střih)
+                    if name == "finish" and dozor is not None and dozor.open and dozor_stop < 3 and step < max_steps:
+                        dozor.zkontroluj(spider.trace, snimek_obrazovky())      # opravil to? trenér se podívá
+                        block = dozor.blokuje_konec()
+                        if block:
+                            dozor_stop += 1
+                            spider.say("Trenér mě ještě nepustí ✋")
+                            tool_results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
+                                                 "content": "Ještě nekonči: " + block})
+                            continue
                     if name == "finish":
                         miss = finish_problem(args, did_work, evidence) if checks < MAX_FINISH_CHECKS else None
                         if miss and step < max_steps:      # „hotovo“ bez důkazu → ještě ne
@@ -3886,6 +3928,7 @@ def _run_task(client, spider, task, history=None, extra=None):
                             dovednosti.add(task, info["steps"], info["note"])
                     console.print(f"[bold cyan]→ {name}[/] {json.dumps(args, ensure_ascii=False)}")
                     err = False
+                    t_tool = time.monotonic()
                     try:
                         if name == "web_search":
                             res = spider.search(str(args.get("query", "")))
@@ -3963,6 +4006,11 @@ def _run_task(client, spider, task, history=None, extra=None):
                         out, err = f"Chyba: {str(e)[:400]}", True
                     if pnote and isinstance(out, str):
                         out = pnote + out
+                    try:
+                        spider.trace.append({"name": name, "args": args, "out": out if isinstance(out, str) else "",
+                                             "err": err, "s": time.monotonic() - t_tool})
+                    except Exception:
+                        pass
                     if isinstance(out, str):
                         evidence.append(out[-4000:])
                     tr = {"type": "tool_result", "tool_use_id": block.id, "content": out}
@@ -3990,6 +4038,13 @@ def _run_task(client, spider, task, history=None, extra=None):
                     text = ("Odpověď se nevešla do limitu – zkus úkol zúžit (nebo zvyš SPIDER_MAX_TOKENS)."
                             if why == "max_tokens" else "Pavouk se vrátil bez odpovědi – zkus to prosím znovu.")
                 return {"task": task, "answer": text, "sources": [], "visited": visited}
+            if dozor is not None and dozor.kdy(spider.trace):   # trenér se dívá přes rameno (každých ~10 s)
+                fix = dozor.zkontroluj(spider.trace, snimek_obrazovky())
+                if fix:
+                    spider.mood("confused")
+                    spider.say("Trenér: " + dozor.open["chyba"][:90])
+                    dlog("[dozor]", dozor.open)
+                    tool_results.append({"type": "text", "text": fix})
             hints = spider.overlay.take_hints()        # majitel mezitím něco napsal (klikl na tvora) → vzít v potaz
             if hints:
                 tool_results.append({"type": "text", "text": "MAJITEL TI BĚHEM PRÁCE NAPSAL: " + " | ".join(hints) +
@@ -4212,6 +4267,7 @@ class App:
         self.tasks_done = 0
         self.history = []                   # paměť rozhovoru (zadání + odpovědi) pro navazující zprávy
         self.unfinished = None              # přerušený úkol {"task", "progress", "why", "age"} → „pokračuj“ naváže
+        self._task_t0 = time.monotonic()
         self.running = False
         self._esc = None
         self._mood_reset = None
@@ -4344,15 +4400,21 @@ class App:
         self._idle_since = time.monotonic()
         self.spider.mood("focused")
         plain = False                              # běžný úkol (ne příkaz) → paměť rozpracovaného úkolu
+        self._task_t0 = time.monotonic()
         try:
             try:
                 night = nocni.prikaz(task)         # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
+                uc = None if night else uceni.prikaz(task)      # „uč se“, „uč se 5“, „co ses naučil“, „uč se stop“
+                if uc:
+                    night = uc
                 biz = None if night else obchod.prikaz(task)     # „obchod [N]“, „obchod zpráva“
                 sale = None if (night or biz) else (prodej.prikaz(task) or TW.prikaz(task))  # „fronta“, „natoč: …“, „vytvoř web“
                 if sale:
                     biz = sale
                 where = None if (night or biz) else SF.prikaz(task)   # „pracuj v safari“ / „pracuj ve svém okně“
-                if where:
+                if uc:
+                    self.answer = {"answer": self.uceni(uc), "sources": []}
+                elif where:
                     self.answer = {"answer": self.spider.use_browser(where), "sources": []}
                     night = where
                 elif night:
@@ -4376,6 +4438,7 @@ class App:
                 self.error = None
                 if plain:
                     self._after_task(task, self.answer)
+                    self._trener_po_ukolu(task, self.answer, "dokončeno")
                 if not night and self.answer and self.answer.get("answer"):
                     # paměť rozhovoru: jen zadání a hotová odpověď (bez nástrojů), posledních 6 výměn
                     self.history += [{"role": "user", "content": task},
@@ -4386,6 +4449,7 @@ class App:
                 console.print("[yellow]⏹  Zastaveno (Stop/Esc).[/]")
                 if plain:
                     self._remember_unfinished(task, str(e) or CA.STOP_WHY[0] or "zastaveno")
+                    self._trener_po_ukolu(task, None, "přerušeno: " + (str(e) or CA.STOP_WHY[0] or "Stop"))
             except UserQuit:
                 raise
             except BrowserClosed:
@@ -4414,6 +4478,67 @@ class App:
         self.spider.mood("happy" if self.answer else ("neutral" if self.stopped else "confused"))
         self._mood_reset = time.monotonic() + MOOD_HOLD
         self.tasks_done += 1
+
+    # ---------- učení: trenér Claude kontroluje, jak tvor pracoval ----------
+    def _snimek(self):
+        return snimek_obrazovky()
+
+    def _zaznam(self, task, answer, duvod):
+        return uceni.zaznam(task, getattr(self.spider, "trace", None) or [],
+                            (answer or {}).get("answer") if isinstance(answer, dict) else "", duvod,
+                            time.monotonic() - self._task_t0)
+
+    def _trener_po_ukolu(self, task, answer, duvod):
+        """Po běžném úkolu: trenér ho na pozadí zkontroluje (když je kontrola zapnutá a nedošel denní limit)."""
+        if self.client is None or not uceni.zapnuto() or not uceni.zbyva()[0]:
+            return
+        if not getattr(self.spider, "trace", None):
+            return                                 # jen odpověď bez práce (pozdrav) – není co hodnotit
+        z, snimek, client, ov = self._zaznam(task, answer, duvod), self._snimek(), self.client, self.overlay
+
+        def run():
+            try:
+                h = uceni.kontrola(client, MODEL, z, snimek)
+                n = uceni.uloz_vysledek(z, h)
+                if n:
+                    ov.status("Trenér mi dal %d nov%s lekc%s – příště to udělám líp. („co ses naučil“)" % (
+                        n, "ou" if n == 1 else "é", "i" if n == 1 else "e"))
+            except Exception as e:
+                dlog("[uceni] kontrola:", repr(e)[:200])
+        threading.Thread(target=run, name="trener", daemon=True).start()
+
+    def uceni(self, cmd):
+        """Příkazy učení.  „uč se N“ = N kol: úkol → tvor ho udělá → trenér → lekce → další úkol od trenéra."""
+        kind, arg = cmd
+        if kind == "vypni":
+            uceni.nastav(False)
+            return "Dobře – po úkolech se už nekontroluju. Zapneš to „uč se zapni“."
+        if kind == "zapni":
+            uceni.nastav(True)
+            return "Kontrola po úkolech je zapnutá (do denního limitu)."
+        if kind == "zprava":
+            return uceni.zprava()
+        if kind == "dozor":
+            uceni.nastav_dozor(arg)
+            return ("Dozor je zapnutý – trenér se každých %g s podívá, co dělám, a hned mě opraví." % uceni.DOZOR_S
+                    if arg else "Dozor je vypnutý. Zapneš ho „dozor zapni“.")
+        kol, prvni = arg
+
+        def beh(ukol):
+            self._task_t0 = time.monotonic()
+            r, duvod = None, "dokončeno"
+            try:
+                r = run_task(self.client, self.spider, ukol)
+            except TaskStopped:
+                raise                              # Esc = konec celého učení
+            except Stop:
+                raise
+            except Exception as e:
+                duvod = "chyba: " + str(e)[:200]
+            return self._zaznam(ukol, r, duvod), self._snimek()
+
+        return uceni.sezeni(kol, prvni, beh, lambda z, img: uceni.kontrola(self.client, MODEL, z, img),
+                            lambda t: self.spider.say(t), _stopping)
 
     def _remember_unfinished(self, msg, why):
         """Úkol se přerušil → zapamatovat si ho (i s tím, co už je přečtené) a dát ho do paměti rozhovoru."""
