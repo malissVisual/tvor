@@ -303,7 +303,9 @@ def system_for(policy=None):
     s.append("Jen když bez majitele opravdu nejde pokračovat (chybí údaj, který nikde nezjistíš), zavolej ask_user: "
              "krátká otázka + 2–4 možnosti, které sis sám zjistil. Tvor na majitele zamává; když neodpoví nebo zvolí "
              "„Najdi sám“, vyber nejlepší možnost sám a pokračuj. Cookie lišty, souhlasová a vyskakovací okna zavírej "
-             "sám a nikdy se na ně neptej. Navazující zprávy ber jako pokračování předchozího rozhovoru.")
+             "sám a nikdy se na ně neptej. Navazující zprávy ber jako pokračování předchozího rozhovoru. Odpověď není výčet "
+             "nalezených webů: z každého přečteného zdroje vezmi to podstatné a udělej z toho hotový výsledek (shrnutí, "
+             "porovnání, doporučení) s odkazy u tvrzení. Nehledej nic, co úkol nepotřebuje.")
     targets = ", ".join(getattr(pol, "default_targets", None) or [])
     where = (f"Kam příspěvky dávat, když úkol neřekne kam: {targets}." if targets else
              "Když úkol neřekne kam, dej příspěvek na účet, kde je majitel přihlášený (jeho hlavní/osobní profil, "
@@ -1866,6 +1868,42 @@ def real_url(href):
     return href
 
 
+SF_LINK_JS = r"""(function(cands){
+  // odkaz na cílovou adresu na aktuální stránce (výsledky hledání …) → posunout do středu, označit, vrátit bod na obrazovce
+  const n = u => { try { const p = new URL(u, location.href); return (p.host.replace(/^www\./, '') + p.pathname.replace(/\/$/, '') + p.search).toLowerCase(); } catch (e) { return String(u).toLowerCase(); } };
+  const want = cands.map(n);
+  const a = [...document.querySelectorAll('a[href]')].find(a => want.includes(n(a.href)) && a.getBoundingClientRect().width > 0);
+  if (!a) return '';
+  document.querySelectorAll('[data-tvor-target]').forEach(e => e.removeAttribute('data-tvor-target'));
+  a.setAttribute('data-tvor-target', '1'); a.target = '_self';
+  a.scrollIntoView({block: 'center'});
+  const r = a.getBoundingClientRect();
+  return JSON.stringify({x: screenX + (outerWidth - innerWidth) / 2 + r.left + Math.min(r.width / 2, 80),
+                         y: screenY + (outerHeight - innerHeight) + r.top + r.height / 2});
+})(%s)"""
+
+SF_KEY_JS = r"""(function(words, i){
+  // i-tý nejdůležitější odstavec k tématu: posunout k němu, zvýraznit, vrátit bod na obrazovce a jeho text
+  const W = words.map(w => w.toLowerCase()).filter(w => w.length > 2);
+  if (!window.__tvorKeys) {
+    const els = [...document.querySelectorAll('article p, main p, p, li, h2, h3, td, blockquote')]
+      .filter(e => { const t = (e.innerText || '').trim(); const r = e.getBoundingClientRect();
+        return t.length >= 50 && t.length <= 900 && r.width > 0 && !e.closest('nav, footer, header, aside, [class*=cookie i], [id*=cookie i], [class*=consent i]'); });
+    const sc = e => { const t = e.innerText.toLowerCase(); return W.reduce((s, w) => s + (t.includes(w) ? 1 : 0), 0) + (/\d/.test(t) ? 0.3 : 0); };
+    window.__tvorKeys = els.map(e => [sc(e), e]).filter(x => x[0] > 0).sort((a, b) => b[0] - a[0]).slice(0, 3)
+      .map(x => x[1]).sort((a, b) => a.compareDocumentPosition(b) & 4 ? -1 : 1);
+  }
+  const e = window.__tvorKeys[i];
+  if (!e) return '';
+  e.scrollIntoView({block: 'center', behavior: 'smooth'});
+  e.style.setProperty('background', 'rgba(120, 255, 170, .28)', 'important');
+  e.style.setProperty('outline', '2px solid rgba(60, 200, 120, .8)', 'important');
+  const r = e.getBoundingClientRect();
+  return JSON.stringify({x: screenX + (outerWidth - innerWidth) / 2 + r.left + Math.min(r.width * 0.2, 60),
+                         y: screenY + (outerHeight - innerHeight) + innerHeight / 2, text: e.innerText.trim().slice(0, 600)});
+})(%s, %d)"""
+
+
 def norm_url(u):
     try:
         p = urllib.parse.urlparse(u)
@@ -2710,13 +2748,64 @@ class Spider:
         except Exception:
             pass
 
+    def _sf_click_link(self, sf, url):
+        """Je-li na stránce odkaz na url (výsledky hledání), pavouk k němu doběhne a skutečně na něj klikne."""
+        if sf.js_ok is False:
+            return False
+        cands = [url] + ([self.last_results[norm_url(url)]] if self.last_results.get(norm_url(url)) else [])
+        try:
+            pt = json.loads(sf.js(SF_LINK_JS % json.dumps(cands)) or "null")
+        except (Stop, SF.NotAllowed):
+            raise
+        except Exception:
+            pt = None
+        if not pt:
+            return False
+        before, _ = sf.info()
+        self.say(f"Klikám: {url[:70]}")
+        self.overlay.click(float(pt["x"]), float(pt["y"]),
+                           on_tap=lambda: sf.js("(function(){var a=document.querySelector('[data-tvor-target]');"
+                                                "if(a){a.click();return 1}return 0})()"))
+        t0 = time.monotonic()
+        while time.monotonic() - t0 < 8:
+            self.check_quit()
+            now, _ = sf.info()
+            if now and now != before:
+                time.sleep(0.6)
+                return True
+            time.sleep(0.2)
+        return False
+
+    def _sf_key_passages(self, sf, n=3):
+        """Najde na stránce 1–3 odstavce k tématu (slova z dotazu / úkolu), pavouk k nim postupně skočí a „vezme si“ je.
+        → seznam textů (prázdný = bez JavaScriptu nebo nic k tématu)."""
+        if sf.js_ok is False:
+            return []
+        topic = " ".join([getattr(self, "_last_query", "") or "", getattr(self, "task_text", "") or ""])
+        words = [w for w in re.findall(r"\w+", topic.lower()) if len(w) > 3][:12]
+        out = []
+        for i in range(n):
+            self.check_quit()
+            try:
+                d = json.loads(sf.js(SF_KEY_JS % (json.dumps(words), i)) or "null")
+            except (Stop, SF.NotAllowed):
+                raise
+            except Exception:
+                d = None
+            if not d:
+                break
+            time.sleep(0.35)                                   # plynulý posun stránky
+            self.overlay.click(float(d["x"]), float(d["y"]), cmd="tap")
+            out.append(d.get("text", ""))
+        return [t for t in out if t]
+
     def _sf_search(self, sf, query):
         self.check_quit()
+        self._last_query = query
         self.say(f"Hledám: {query}")
         results = []
         for k, (name, tpl, _) in enumerate(SF.ENGINES):
             sf.open(tpl.format(q=urllib.parse.quote_plus(query)))
-            self._sf_tap(sf, 0.5, 0.07)                        # adresní řádek
             src = sf.source()
             results = [] if SF.blocked(src, "") and not SF.parse_results(src) else SF.parse_results(src)
             if results or k == len(SF.ENGINES) - 1:
@@ -2728,8 +2817,6 @@ class Spider:
             url = real_url(r["href"])
             self.last_results[norm_url(url)] = r["href"]
             out.append({"title": r["title"], "url": url, "snippet": r["snippet"][:300]})
-        for i in range(min(3, len(out))):                      # projde první výsledky chapadlem
-            self._sf_tap(sf, 0.28, 0.24 + 0.16 * i)
         for r in out[:3]:
             self.stash(r["title"], r["url"], r["snippet"], kind="found")
         self._last_search = self.tree.add(f"[cyan]🔎 {query}[/] [dim]({len(out)} výsledků, Safari)[/]")
@@ -2737,9 +2824,9 @@ class Spider:
 
     def _sf_open(self, sf, url):
         self.check_quit()
-        self.say(f"Jdu na: {url[:80]}")
-        sf.open(url)
-        self._sf_tap(sf, 0.5, 0.07)
+        if not self._sf_click_link(sf, url):                   # odkaz je na stránce → doběhne k němu a klikne
+            self.say(f"Jdu na: {url[:80]}")
+            sf.open(url)
         try:                                                   # cookie lišta a vyskakovací okna pryč (JavaScript)
             sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()" % COOKIE_JS)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % COOKIE_HIDE_JS)
@@ -2760,18 +2847,8 @@ class Spider:
             return NOT_FOUND_TEXT % (now_url or url)
         self.say(f"Čtu: {title[:80] or url[:80]}")
         text = SF.clean_text(raw, PAGE_CHARS)
-        x, y, w, h = sf.rect()
-        for _ in range(3):                                     # čte: chapadlo táhne stránku (posun, když ho Safari dovolí)
-            self.check_quit()
-            try:
-                self.overlay.scroll(560, 700, x + w * 0.5, y + h * 0.55, on_start=lambda dy, ms: sf.scroll(dy), band=(y + 90, y + h - 20))
-            except (Stop, SF.NotAllowed):
-                raise
-            except Exception:
-                break
-            if sf.js_ok is False:
-                break
-        self.stash(title or url, now_url or url, text, kind="read")
+        keys = self._sf_key_passages(sf)                       # jde rovnou k tomu podstatnému, nejezdí celou stránku
+        self.stash(title or url, now_url or url, "\n\n".join(keys) if keys else text, kind="read")
         (self._last_search or self.tree).add(f"[green]📄 {title[:70] or url}[/] [dim]{url[:70]}[/]")
         if not text:
             return f"TITLE: {title}\nURL: {now_url or url}\n\n(Stránka nemá žádný čitelný text.)"
@@ -2794,6 +2871,7 @@ class Spider:
             self.mood("confused")
             return [{"error": f"Zamítnuto: {why}"}]
         query = " ".join(str(query or "").split())[:400]
+        self._last_query = query
         ok, out = self._in_safari(self._sf_search, query)      # majitelovo Safari, když v něm tvor pracuje
         if ok:
             return out
@@ -3851,6 +3929,7 @@ def _run_task(client, spider, task, history=None, extra=None):
     if extra is None:                                # paměť rozpracovaného úkolu (navázání po přerušení)
         spider.progress = {"task": task, "read": [], "found": []}
     spider.trace = []                                # kroky pro trenéra (učení)
+    spider.task_text = str(task)[:300]               # téma: k čemu hledat podstatné odstavce na stránkách
     dozor = uceni.Dozor(client, uceni.DOZOR_MODEL or MODEL, task) if extra is None else None
     dozor_stop = 0                                   # kolikrát trenér nepustil finish (pojistka proti zacyklení)
     spider.busy = True
