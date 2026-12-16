@@ -327,6 +327,29 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation:none !important;transition:none !important}
 }
+/* ---------------------------------------------------------------- ovládací panel (místo chatu) */
+.row-me{display:none !important}
+.who .status{display:none}
+.live{flex:0 0 auto;margin:12px 14px 0;padding:12px 14px 13px;border-radius:15px;
+  background:linear-gradient(180deg,rgba(46,196,170,.10),rgba(46,196,170,.04));box-shadow:inset 0 0 0 1px rgba(46,196,170,.20)}
+.live-l{display:flex;align-items:center;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--teal-soft)}
+.live-l i{width:7px;height:7px;margin-right:7px;border-radius:50%;background:var(--teal);opacity:.7}
+.den[data-state=busy] .live-l i,.den[data-state=computer] .live-l i{background:var(--glow);opacity:1;box-shadow:0 0 8px rgba(93,255,158,.8);animation:pulse 1.25s ease-in-out infinite}
+.den[data-state=busy] .live,.den[data-state=computer] .live{box-shadow:inset 0 0 0 1px rgba(93,255,158,.30)}
+.live-t{margin-top:7px;font:500 15px/1.35 var(--round);color:#f3fbf7;min-height:20px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.actions{flex:0 0 auto;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 14px 2px}
+.act{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:14px;text-align:left;
+  background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);font:600 13.5px/1.2 var(--round);color:var(--bone);
+  transition:background .16s,transform .16s var(--ease),opacity .2s}
+.act:hover{background:var(--glass-hi);transform:translateY(-1px)}
+.act:active{transform:translateY(0) scale(.98)}
+.act .ic{flex:0 0 auto;width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+  background:rgba(46,196,170,.16);color:var(--teal-soft)}
+.act .ic svg{width:16px;height:16px}
+.act.stop .ic{background:rgba(255,143,122,.16);color:var(--coral)}
+.act:disabled{opacity:.35;cursor:default;transform:none;background:var(--glass)}
+.empty p{display:none}
+.empty::before{content:"Rychlé úkoly";display:block;margin:0 2px 8px;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
 </style>
 </head>
 <body>
@@ -362,7 +385,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       </svg>
     </div>
     <div class="who">
-      <h1>Doupě</h1>
+      <h1>Tvor</h1>
       <p class="status"><span class="dot"></span><span id="statusText">Čekám na úkol.</span></p>
     </div>
     <button id="shop" class="gear shop" type="button" aria-label="Obchod" title="Obchod – s čím mám pracovat">
@@ -384,9 +407,20 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     </button>
   </header>
 
+  <section class="live" aria-live="polite">
+    <div class="live-l"><i></i><span id="liveL">Připraven</span></div>
+    <div class="live-t" id="liveT">Čekám na úkol.</div>
+  </section>
+  <nav class="actions" aria-label="Akce">
+    <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit plochu</button>
+    <button class="act" type="button" data-act="learn"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6 8 3l6.5 3L8 9z"/><path d="M4.5 7.5v3.2c1.9 1.6 5.1 1.6 7 0V7.5"/></svg></span>Uč se</button>
+    <button class="act stop" type="button" data-act="stop"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span>Zastavit</button>
+    <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat pavouka</span></button>
+  </nav>
+
   <main id="talk" class="talk">
     <div id="empty" class="empty">
-      <p><b>Tady bydlím.</b> Napiš mi dole, co mám najít nebo udělat. Co cestou objevím, střádám tady a složím ti z toho odpověď.</p>
+      <p></p>
       <button class="try" type="button">Najdi nejlevnější 4K monitor do 8 000 Kč</button>
       <button class="try" type="button">Co je tento týden nového ve světě AI?</button>
       <button class="try" type="button">Najdi v Dokumentech nájemní smlouvu</button>
@@ -415,7 +449,8 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   function $(id) { return document.getElementById(id); }
   var den = $('den'), talk = $('talk'), feed = $('feed'), empty = $('empty'), working = $('working'),
       workingText = $('workingText'), input = $('input'), field = $('field'), sendBtn = $('send'),
-      hint = $('hint'), statusText = $('statusText'), jump = $('jump');
+      hint = $('hint'), statusText = $('statusText'), jump = $('jump'),
+      liveT = $('liveT'), liveL = $('liveL'), spiderLbl = $('spiderLbl');
   var S = { busy: false, computer: false, keyMode: false, keyCheck: false, ask: null, hoard: null, keyCard: null, biz: null, q: null,
             stick: true, keyTimer: 0, hintTimer: 0, lastStop: 0, lastTask: null };
   var MAX_ITEMS = 240, LIVE_NOTES = 4, MAX_GROW = 132;
@@ -960,10 +995,17 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     sendBtn.disabled = !stop && (locked || !trim(input.value));
     input.disabled = locked;
     input.placeholder = S.ask ? 'Odpověz tvorovi…' : locked ? 'Nejdřív vlož klíč v kartě nahoře' :
-      (S.busy || S.computer) ? 'Tvor pracuje… Esc ho zastaví' : (feed.children.length ? 'Napiš další zprávu…' : 'Co mám najít nebo udělat?');
+      (S.busy || S.computer) ? 'Tvor pracuje… Esc ho zastaví' : 'Co mám udělat?';
     var work = (S.busy || S.computer) && !S.ask && !S.keyMode;
     workingText.textContent = S.keyCheck ? 'ověřuju klíč…' : (S.computer ? 'ovládám počítač…' : 'pracuju…');
     if (working.hidden === work) { working.hidden = !work; if (S.stick) toBottom(); }
+    var acts = document.querySelectorAll('.act'), busyNow = S.busy || S.computer;
+    for (var i = 0; i < acts.length; i++) {
+      var a = acts[i].getAttribute('data-act');
+      acts[i].disabled = a === 'stop' ? !stop : (a === 'learn' || a === 'uklid') ? (busyNow || S.keyMode) : false;
+    }
+    liveL.textContent = S.ask ? 'Ptám se' : S.computer ? 'Ovládám počítač' : busyNow ? 'Právě dělám' : 'Připraven';
+    if (!busyNow && !S.ask && !trim(liveT.textContent)) liveT.textContent = 'Čekám na úkol.';
   }
   function setBusy(on) {
     S.busy = !!on;
@@ -1006,6 +1048,20 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     S.lastStop = now;
     post({ stop: true });
   }
+  function fresh() {                       // nový úkol = čistá tabule (žádná historie konverzace)
+    feed.textContent = ''; S.hoard = null;
+  }
+  function act(name) {
+    if (name === 'stop') { stop(); return; }
+    if (name === 'learn') {
+      if (S.busy || S.computer || S.keyMode) return;
+      fresh(); S.busy = true; post({ task: 'uč se' }); render(); return;
+    }
+    post({ action: name });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.act'), function (b) {
+    b.addEventListener('click', function () { act(b.getAttribute('data-act')); });
+  });
   function submit() {
     var text = trim(clean(input.value, 4000));
     if (S.keyMode || S.keyCheck) return;
@@ -1022,6 +1078,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     } else {
       if (!text) return;
       S.lastTask = text;
+      fresh();
       addMe(text);
       S.busy = true;                       // until the host says busy=false (no double sends)
       post({ task: text });
@@ -1035,7 +1092,8 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     if (!m || typeof m !== 'object') return false;
     try {
       switch (m.cmd) {
-        case 'status': var st = oneLine(m.text, 300); statusText.textContent = st; statusText.title = st; break;
+        case 'status': var st = oneLine(m.text, 300); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
+        case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat pavouka' : 'Schovat pavouka'; break;
         case 'user':
           var u = trim(clean(m.text, 4000));
           taskSign();

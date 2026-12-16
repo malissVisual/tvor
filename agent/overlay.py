@@ -1830,6 +1830,13 @@ class DenPanel(Panel):
             task = str(m.get("task") or "").strip()[:4000]
             if task:
                 self.submit_task(task)
+        elif m.get("action") == "uklid":
+            self.owner.uklid_plochy()
+        elif m.get("action") == "spider":
+            mb = getattr(self.owner, "_mb", None)
+            if mb is not None:
+                mb.toggleSpider_(None)
+            self.den_send({"cmd": "spider", "visible": bool(self.owner.win.isVisible())})
 
     def den_open(self, url):
         """A link / source chip / finding clicked in the den: open it in the owner's default browser."""

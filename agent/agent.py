@@ -2499,12 +2499,15 @@ class Spider:
         except Exception:
             pass
 
-    def say(self, msg):
+    def say(self, msg, nahlas=False):
+        """Průběh práce jde jen do panelu v liště; pavouk ho ukazuje pohybem, ne textem.  Nahlas (bublina u
+        pavouka) jen tehdy, když opravdu potřebuje něco říct člověku – a krátce."""
         self.check_quit()
         self._msg = msg
         self._last_said = msg
-        short = msg if len(msg) <= 44 else msg[:43].rstrip() + "…"
-        self.overlay.say(short, for_=2.6)            # krátká bublina, ať nezakrývá práci
+        if nahlas:
+            short = msg if len(msg) <= 40 else msg[:39].rstrip() + "…"
+            self.overlay.say(short, for_=3.0)
         self.overlay.status(msg)
         if self.page is not None:
             try:
@@ -2686,8 +2689,27 @@ class Spider:
                 self._sf_off = True
                 return None
             self.sf = SF.Safari(rect=browser_rect(self.overlay.on, self.overlay.screen if self.overlay.on else None))
+            self._wrap_wait(self.sf)
             ACTIVE_NOTE = SAFARI_NOTE
         return self.sf
+
+    def _wrap_wait(self, sf):
+        """Čekání na stránku = animace (pavouk netrpělivě ťuká, nad hlavou se točí kroužek), žádný text."""
+        orig = sf.wait
+
+        def wait(*a, **kw):
+            try:
+                self.overlay.send("think", on=True, kind="wait")
+            except Exception:
+                pass
+            try:
+                return orig(*a, **kw)
+            finally:
+                try:
+                    self.overlay.send("think", on=False)
+                except Exception:
+                    pass
+        sf.wait = wait
 
     def use_browser(self, choice):
         """Příkaz majitele „pracuj v safari“ / „pracuj ve svém okně“ (uloží se i pro příště)."""
@@ -2917,7 +2939,7 @@ class Spider:
             msg = ("Safari mi nedovolí na stránce klikat ani posouvat. Zapni: Safari → Nastavení → Pokročilé → „Zobrazit "
                    "funkce pro webové vývojáře“, pak Vývojář → „Povolit JavaScript z Apple Events“.")
             console.print("[yellow]⚠️ " + msg + "[/]")
-            self.say("Safari mi nedovolí klikat – viz panel")
+            self.say("Safari mi nedovolí klikat – viz panel", nahlas=True)
             try:
                 self.overlay.send("note", text="⚠️ " + msg)
             except Exception:
@@ -3793,8 +3815,7 @@ class VisibleDesktop:
 
     def key(self, combo, repeat=1, stop=None):
         if self._ov.on:
-            self._ov.say("⌨️ " + CA.pretty_combo(combo) + (f" ×{int(repeat)}" if int(repeat or 1) > 1 else ""),
-                         for_=2)
+            self._ov.status("⌨️ " + CA.pretty_combo(combo) + (f" ×{int(repeat)}" if int(repeat or 1) > 1 else ""))
         return self._get().key(combo, repeat=repeat, stop=stop)
 
 
@@ -4811,7 +4832,8 @@ class App:
             if pending is None:
                 ov.busy(False)
                 ov.idle()
-                ov.say("Hotovo! Co dál?" if self.answer else "Čekám na úkol…")
+                if self.answer:
+                    ov.say("Hotovo.", for_=2.5)
                 m = next_msg()
                 if m.get("gone"):
                     return "gone"
@@ -4831,7 +4853,7 @@ class App:
                 ov.send("user", text=task[:4000])
             echo = False
             ov.mode("follow")
-            ov.say("Jdu na to! 🕸️")
+            ov.mood("happy")
             self.do_task(task)
             ov.idle()
             if self.answer:

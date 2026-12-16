@@ -545,6 +545,7 @@ class SpiderSim:
         elif c == "think":
             on = m.get("on", True)
             self.thinking = bool(on) and str(on).lower() not in ("0", "false", "off", "no")
+            self.think_kind = "wait" if m.get("kind") == "wait" else "think"   # wait = čeká na načtení stránky
             self._think_t = 0.0
             self._think_wait = 0.25
         elif c in ("walk", "jump"):
@@ -1466,7 +1467,7 @@ class SpiderSim:
             if getattr(self, "_act_" + a["kind"])(a, h):
                 self._finish_act()
             return
-        if self.thinking and self.mode == "follow":
+        if self.thinking and (self.mode == "follow" or getattr(self, "think_kind", "") == "wait"):
             self._think_tick(h)
             return
         self._think_home = None
@@ -1559,6 +1560,10 @@ class SpiderSim:
             return
         self._think_wait -= h
         if self._think_wait > 0:
+            return
+        if getattr(self, "think_kind", "") == "wait":    # netrpělivě ťuká chapadlem a kouká, kdy už to bude
+            self._think_wait = self.rng.uniform(0.15, 0.45)
+            self._start_act("tap" if self.rng.random() < 0.7 else "look")
             return
         self._think_wait = self.rng.uniform(0.25, 0.8)
         r = self.rng.random()
@@ -2595,6 +2600,7 @@ class SpiderSim:
             "mode": self.mode, "curl": self.curl,
             "face": face, "zs": zs, "qmark": qmark,
             "dots": ((cx, cy - (CORE_RY + 26) * s, t) if (self.thinking and self.task is None) else None),
+            "spin": getattr(self, "think_kind", "") == "wait",
             "asleep": self.asleep, "mood": self.current_mood,
         }
         xs, ys = [], []
@@ -3030,6 +3036,15 @@ def paint_ops(geo):
         w2, h2 = z * 0.5, z * 0.55
         _glyph(ops, [[(x - w2, y - h2), (x + w2, y - h2), (x - w2, y + h2), (x + w2, y + h2)]], s, eye, a * 0.85)
     dots = geo.get("dots")
+    if dots and geo.get("spin"):              # čeká na stránku: točící se kroužek z teček (načítání)
+        x, y, tt = dots
+        for k in range(8):
+            th = tt * 5.0 + k * TAU / 8
+            a = 0.18 + 0.82 * (k / 7.0)
+            px, py = x + 12 * s * math.cos(th), y - 4 * s + 12 * s * math.sin(th)
+            ops.append(("circle", px, py, 2.4 * s, (0.0, 0.0, 0.0, 0.4 * a)))
+            ops.append(("circle", px, py, 1.8 * s, eye[:3] + (a,)))
+        dots = None
     if dots:                                  # "thinking": three dots pulsing one after another
         x, y, tt = dots
         for k in (-1, 0, 1):
