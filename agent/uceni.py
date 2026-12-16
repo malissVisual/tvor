@@ -403,15 +403,19 @@ class Dozor:
         return self.aktivni() and len(trace) > self.seen and (
             self.open is not None or self.clock() - self.last >= self.interval)
 
-    def zkontroluj(self, trace, snimek=None):
-        """→ None (v pořádku / nic nového) nebo text opravy pro tvora."""
+    def zkontroluj(self, trace, snimek=None, odpoved=None):
+        """→ None (v pořádku / nic nového) nebo text opravy pro tvora.  odpoved = co chce tvor odevzdat (finish)."""
         self.last = self.clock()
-        nove = trace[max(0, self.seen - 2):]
+        nove = trace if odpoved else trace[max(0, self.seen - 2):]
         self.seen = len(trace)
         self.kontrol += 1
         kroky = [{"nastroj": t.get("name"), "vstup": _short(t.get("args"), 250), "vysledek": _short(t.get("out"), 350),
-                  "chyba": bool(t.get("err"))} for t in nove[-8:]]
+                  "chyba": bool(t.get("err"))} for t in nove[-(20 if odpoved else 8):]]
         text = "Zadání: %s\n\nPoslední kroky:\n%s" % (self.task, json.dumps(kroky, ensure_ascii=False, indent=1))
+        if odpoved:
+            text += ("\n\nTvor teď chce úkol ODEVZDAT s touhle odpovědí – ověř, že všechno, co tvrdí (přečtené "
+                     "články, čísla, citace, adresy), opravdu prošlo jeho kroky. Vymyšlené nebo nedoložené = ok:false:\n"
+                     + _short(odpoved, 2500))
         if self.open:
             text += "\n\nPřed chvílí jsi mu vytkl: %s → oprava: %s.  Opravil to?" % (self.open["chyba"], self.open["oprava"])
         content = [{"type": "text", "text": text}]

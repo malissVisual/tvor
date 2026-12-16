@@ -115,5 +115,16 @@ ok("TRENÉR TĚ ZASTAVIL" in txt and "Ještě nekonči" not in txt and r["answer
    "dozor v úkolu: tvor dostal opravu hned po kroku (%s)" % r["answer"])
 ok(any("Trenér" in x for x in said), "tvor ukáže v bublině, co mu trenér vytkl")
 
+# odevzdání: trenér ověří odpověď proti krokům (záznam: „porovnal jsem tři články“ bez jediného otevřeného)
+answers[:] = ['{"ok": false, "chyba": "tvrdí, že přečetl 3 články, ale žádný neotevřel", "oprava": "otevři je přes read_pages", "lekce": "Nepiš přečetl, když jsi neotevřel."}', '{"ok": true}']
+seen.clear(); said.clear()
+script[:] = [[tu("web_search", {"query": "káva"}, 1)], [tu("finish", {"answer": "Porovnal jsem tři články…", "status": "odpoved"}, 2)],
+             [tu("web_search", {"query": "káva 2"}, 3)], [tu("finish", {"answer": "Tři přečtené články: …", "status": "odpoved"}, 4)]]
+U.DOZOR_S = 999
+r = A2.run_task(SeqClient(), sp, "najdi tři články o kávě a porovnej je")
+txt = json.dumps([m["content"] for m in seen if m.get("role") == "user"], ensure_ascii=False, default=str)
+ok(r["answer"].startswith("Tři přečtené") and "Ještě nekonči: trenér" in txt,
+   "vymyšlené „porovnal jsem tři články“ trenér při odevzdání nepustí (%s)" % r["answer"][:30])
+
 print("\n%s (%d chyb)" % ("VŠE OK" if not fails else "CHYBY", fails))
 sys.exit(1 if fails else 0)

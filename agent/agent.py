@@ -3885,14 +3885,16 @@ def _run_task(client, spider, task, history=None, extra=None):
                 elif block.type == "tool_use":
                     name, args = block.name, block.input or {}
                     prodej.udalost(name, args)            # natáčení ukázky: co se kdy dělo (pro střih)
-                    if name == "finish" and dozor is not None and dozor.open and dozor_stop < 3 and step < max_steps:
-                        dozor.zkontroluj(spider.trace, snimek_obrazovky())      # opravil to? trenér se podívá
-                        block = dozor.blokuje_konec()
-                        if block:
+                    if (name == "finish" and dozor is not None and dozor_stop < 3 and step < max_steps
+                            and (dozor.open or (dozor.aktivni() and spider.trace))):
+                        # před odevzdáním trenér ověří, že odpověď odpovídá tomu, co tvor opravdu udělal
+                        dozor.zkontroluj(spider.trace, snimek_obrazovky(), odpoved=str(args.get("answer", "")))
+                        veto = dozor.blokuje_konec()
+                        if veto:
                             dozor_stop += 1
                             spider.say("Trenér mě ještě nepustí ✋")
                             tool_results.append({"type": "tool_result", "tool_use_id": block.id, "is_error": True,
-                                                 "content": "Ještě nekonči: " + block})
+                                                 "content": "Ještě nekonči: " + veto})
                             continue
                     if name == "finish":
                         miss = finish_problem(args, did_work, evidence) if checks < MAX_FINISH_CHECKS else None
