@@ -202,6 +202,8 @@ def resolve_key(key, layout=None):
 
 def host_app_name():
     """Jméno aplikace, které macOS připisuje oprávnění (odkud tvor běží)."""
+    if os.environ.get("TVOR_APP"):
+        return "Tvor"
     tp = os.environ.get("TERM_PROGRAM", "")
     names = {"Apple_Terminal": "Terminál", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
              "WarpTerminal": "Warp", "ghostty": "Ghostty", "WezTerm": "WezTerm", "Hyper": "Hyper",
@@ -231,6 +233,8 @@ def permission_text(kind, host=None):
 
 def _python_hint():
     """Když macOS připisuje oprávnění přímo Pythonu tvora (ne Terminálu), musí být v seznamu i on."""
+    if os.environ.get("TVOR_APP"):
+        return ""
     try:
         exe = os.path.realpath(sys.executable)
     except Exception:

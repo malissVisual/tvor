@@ -4385,6 +4385,12 @@ def onboard_permissions(ov):
         st = {}
     need = (("screen", POLICY.can_see), ("accessibility", bool(POLICY.computer_control)))
     missing = [k for k, want in need if want and st.get(k) is False]
+    if missing and os.environ.get("TVOR_APP"):
+        # běží jako Tvor.app: systémový dotaz přidá „Tvor“ do seznamu v Nastavení – majitel jen přepne vypínač
+        try:
+            D.request_permissions(screen="screen" in missing, control="accessibility" in missing, open_settings=True)
+        except Exception:
+            pass
     if missing:
         ov.send("permissions", missing=missing,
                 text="\n\n".join(D.permission_problems(POLICY.can_see, bool(POLICY.computer_control))))
