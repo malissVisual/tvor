@@ -119,6 +119,7 @@ class _AX:
         sig(ax, "AXUIElementPerformAction", I32, V, V)
         sig(ax, "AXUIElementSetMessagingTimeout", I32, V, ctypes.c_float)
         sig(ax, "AXValueCreate", V, ctypes.c_uint32, V)
+        sig(ax, "AXValueGetValue", ctypes.c_bool, V, ctypes.c_uint32, V)
         sig(ax, "AXIsProcessTrusted", ctypes.c_bool)
         self.cf, self.ax = cf, ax
         self._s = {}
@@ -149,6 +150,30 @@ class _AX:
             mini = self.copy(w, "AXMinimized")
             if mini and self.cf.CFBooleanGetValue(mini):
                 continue
+            out.append(w)
+        return out
+
+    def ramec(self, w):
+        """(x, y, w, h) okna nebo None – panely (taby) jednoho okna mají stejný rámec."""
+        class P(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_double), ("b", ctypes.c_double)]
+        vals = []
+        for attr, typ in (("AXPosition", 1), ("AXSize", 2)):
+            v = self.copy(w, attr)
+            pt = P()
+            if not v or not self.ax.AXValueGetValue(v, typ, ctypes.byref(pt)):
+                return None
+            vals += [round(pt.a), round(pt.b)]
+        return tuple(vals)
+
+    def skutecna_okna(self, pid):
+        """Okna bez duplicit: Finder/Safari hlásí každý panel jako okno, ale je to jedno okno."""
+        out, videno = [], set()
+        for w in self.okna(pid):
+            r = self.ramec(w)
+            if r is not None and r in videno:
+                continue
+            videno.add(r)
             out.append(w)
         return out
 
@@ -209,7 +234,7 @@ def uklid():
             if ra.activationPolicy() != 0 or ra.isHidden() or ra.isTerminated():
                 continue
             pid = int(ra.processIdentifier())
-            oken = ax.okna(pid)
+            oken = ax.skutecna_okna(pid)
             apps.append({"pid": pid, "name": str(ra.localizedName() or ""),
                          "bundle": str(ra.bundleIdentifier() or ""), "oken": len(oken)})
             podle_pid[pid] = (ra, oken)
@@ -230,7 +255,7 @@ def uklid():
         fpid = next((a["pid"] for a in apps if a["bundle"].lower() == FINDER_ID), None)
         import time
         for _ in range(3):                      # po zavření se seznam oken mění: projít znovu, dokud něco zbývá
-            okna = ax.okna(fpid) if fpid else []
+            okna = ax.skutecna_okna(fpid) if fpid else []
             if not okna:
                 break
             for w in okna:
@@ -250,6 +275,8 @@ def uklid():
                 except Exception:
                     pass
             okna = okna[:1]
+        if len(okna) < 2:
+            okna = []                           # jedno okno nechat, jak si ho majitel dal (neroztahovat přes vše)
         scr = NSScreen.screens()[0]
         vf = NSScreen.mainScreen().visibleFrame()
         top = scr.frame().size.height - (vf.origin.y + vf.size.height)     # Cocoa (zdola) → AX (shora)
