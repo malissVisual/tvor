@@ -357,7 +357,10 @@ def kroky():
             if r and max(abs(a - b) for a, b in zip(r, cil)) > 6:
                 steps.append({"op": "move", "win": w, "from": r, "to": tuple(round(v) for v in cil),
                               "app": name, "idx": idx})
-    return (ax, steps), ""
+    lay = []
+    if rozlozit:
+        lay = [(name, w, idx, tuple(round(v) for v in cil)) for (name, w, idx), cil in zip(rozlozit, cile)]
+    return (ax, steps, lay), ""
 
 
 def _aktivni_pid(vlastni_pid):

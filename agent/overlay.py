@@ -2346,7 +2346,7 @@ class Overlay:
                 if res is None:
                     msg = err
                     return
-                ax, steps = res
+                ax, steps, lay = res
                 if not steps:                              # už je uklizeno: pavouk to dá najevo radostí, ne textem
                     self.inq.put({"cmd": "mood", "mood": "happy"})
                     self.inq.put({"cmd": "wave", "on": True, "dur": 1.6})
@@ -2401,6 +2401,10 @@ class Overlay:
                         uklid.presun_se(st.get("app", ""), st.get("idx", 1), tx, ty, tw, th)
                     done["move"] += 1
                     time.sleep(0.2)
+                try:
+                    self._uk_dorovnat(ax, lay, tween)
+                except Exception:
+                    report("uklid.dorovnat")
                 k = uklid.kos()
                 if k:
                     msg = self._uk_kos(ax, k, uklid)
@@ -2420,6 +2424,42 @@ class Overlay:
                 text = ("Uklizeno: " + ", ".join(parts) + "." if parts else "Plocha je uklizená.")
                 self.inq.put({"cmd": "status", "text": (text + " " + msg) if msg else text})
         threading.Thread(target=run, daemon=True).start()
+
+    def _uk_dorovnat(self, ax, lay, tween):
+        """Aplikace mají minimální šířku (Claude se pod ni nezmenší) → okno vpravo by přetékalo přes okraj.
+        Pavouk ho tedy přisune doleva, aby bylo celé vidět, a hlavní okno o tolik zúží."""
+        if len(lay) < 2:
+            return
+        right = max(t[0] + t[2] for _, _, _, t in lay)
+        need = 0.0
+        for _, w, _, t in lay[1:]:
+            r = ax.ramec(w)
+            if r and r[0] + r[2] > right + 4:
+                need = max(need, r[0] + r[2] - right)
+        if need <= 0:
+            return
+        for _, w, _, t in lay[1:]:                 # pravá okna doleva (chapadlo za titulek)
+            r = ax.ramec(w)
+            if not r:
+                continue
+            nx = right - r[2]
+            dx = nx - r[0]
+            if abs(dx) < 3:
+                continue
+            ms = max(500.0, min(1100.0, 400.0 + abs(dx) * 0.9))
+            aid, a = self._uk_cmd({"cmd": "drag", "x": r[0] + min(r[2] * 0.5, 220.0), "y": r[1] + 12.0,
+                                   "dx": dx, "dy": 0.0, "ms": ms}, "start", 10.0)
+            tween(ms, lambda e, r=r, w=w, dx=dx: ax.pozice(w, r[0] + dx * e, r[1]))
+            self._uk_wait(aid, 3.0)
+        _, mw, _, mt = lay[0]                      # hlavní okno za pravý roh zúžit
+        r = ax.ramec(mw)
+        if r:
+            dw = -need
+            ms = max(500.0, min(1100.0, 400.0 + need * 0.9))
+            aid, a = self._uk_cmd({"cmd": "drag", "x": r[0] + r[2] - 6.0, "y": r[1] + r[3] - 6.0,
+                                   "dx": dw, "dy": 0.0, "ms": ms}, "start", 10.0)
+            tween(ms, lambda e: ax.velikost(mw, r[2] + dw * e, r[3]))
+            self._uk_wait(aid, 3.0)
 
     def _uk_kos(self, ax, k, uklid):
         """Plný koš: pavouk doběhne ke Koši v Docku a zeptá se (vysypání nejde vrátit)."""
