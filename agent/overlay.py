@@ -2590,11 +2590,27 @@ class Overlay:
         self._last_mp = (mx, my)
         user = now - self._user_t < 1.5
         busy = bool(self.panel is not None and (self.panel.busy or getattr(self.panel, "computer", False)))
+        # majitel táhne myší (výběr textu, roztahování okna, označování): pavouk to chytí oběma chapadly
+        try:
+            pressed = bool(AK.NSEvent.pressedMouseButtons() & 1)
+        except Exception:
+            pressed = False
+        if pressed and not getattr(self, "_press_at", None):
+            self._press_at = (mx, my)
+        elif not pressed:
+            self._press_at = None
+        pa = getattr(self, "_press_at", None)
+        if (self._torcka_on and pa and user and not busy and sim.task is None
+                and math.hypot(mx - pa[0], my - pa[1]) > 14.0):
+            sim.set_selection(pa[0], pa[1], mx, my)
+        else:
+            sim.set_selection(None)
+        sim.cursor_held = self._warp is not None
         if not self._torcka_on:
             sim.set_hang(None, None)
             self._warp = None
             return
-        sim.set_hang(mx, my) if (user and sim.task is None) else sim.set_hang(None, None)
+        sim.set_hang(mx, my) if (user and sim.task is None and sim.sel is None) else sim.set_hang(None, None)
         leg = sim.holding_leg() if busy and not user else None
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)
