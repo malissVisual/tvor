@@ -16,6 +16,7 @@ import base64
 import ctypes
 import difflib
 import importlib.util
+import collections
 import json
 import math
 import os
@@ -2434,7 +2435,7 @@ class Spider:
         if not re.match(r"^https?://", url, re.I):
             url = "https://" + url
         host = urllib.parse.urlsplit(url).netloc
-        q, seen, done = [(url, 0)], {crawl.norm(url)}, []
+        q, seen, done = collections.deque([(url, 0)]), {crawl.norm(url)}, []
         while q and len(done) < limit:
             u, d = q.popleft()
             self.check_quit()
