@@ -243,6 +243,13 @@ def uklid():
     srovnano = 0
     if p["srovnat"] is not None:
         okna = podle_pid[p["srovnat"]][1][:9]
+        if (podle_pid[p["srovnat"]][0].bundleIdentifier() or "").lower() == FINDER_ID and len(okna) > 1:
+            for w in okna[1:]:                  # aktivní Finder: nechat jen přední složku, ostatní zavřít
+                try:
+                    zavreno += 1 if ax.zavri(w) else 0
+                except Exception:
+                    pass
+            okna = okna[:1]
         scr = NSScreen.screens()[0]
         vf = NSScreen.mainScreen().visibleFrame()
         top = scr.frame().size.height - (vf.origin.y + vf.size.height)     # Cocoa (zdola) → AX (shora)
