@@ -34,6 +34,7 @@ Kill switch: request_stop() (tlačítko Stop / Esc) – kontroluje se mezi akcem
 import base64
 import inspect
 import math
+import json
 import os
 import threading
 import time
@@ -451,6 +452,17 @@ class Executor:
 
     def _remember_cursor(self):
         self._last_cursor = self._safe(self.desktop.cursor_position)
+        self._last_cursor_t = time.time()
+
+    @staticmethod
+    def _torcka():
+        """Stav od pavouka: kdy naposledy nesl kurzor v chapadle a kdy naposledy hýbal myší majitel."""
+        try:
+            with open("/tmp/tvor-torcka.json") as f:
+                d = json.load(f)
+            return float(d.get("held", 0)), float(d.get("user", 0))
+        except (OSError, ValueError, TypeError):
+            return 0.0, 0.0
 
     def _paused(self, name, screenshot_after=True):
         """Pauza: akce se NEPROVEDE, tvor počká, až majitel dodělá své (pause_cb), a model dostane, co majitel
@@ -494,6 +506,10 @@ class Executor:
         cur = self._safe(self.desktop.cursor_position)
         if not cur or not self._moved(cur, self._last_cursor):
             return
+        held, user = self._torcka()
+        if time.time() - held < 1.5 and user <= getattr(self, "_last_cursor_t", 0.0):
+            self._last_cursor = cur                   # kurzor přenesl pavouk v chapadle, ne majitel
+            return
         if os.getenv("SPIDER_TAKEOVER") == "stop":
             self.stop_reason = "Majitel pohnul myší – tvor přestal, aby nepřekážel."
             STOP_WHY[0] = "kurzor se pohnul o %.0f bodů (%s → %s)" % (
@@ -509,7 +525,10 @@ class Executor:
             self.sleep(0.25)
             waited += 0.25
             now = self._safe(self.desktop.cursor_position) or last
-            if self._moved(now, last, 3.0):
+            held, user = self._torcka()
+            if time.time() - held < 2.0 and user:      # pavouk hlídá majitelovu myš sám (kurzor nosí on)
+                still = time.time() - user
+            elif self._moved(now, last, 3.0):
                 still, last = 0.0, now
             else:
                 still += 0.25

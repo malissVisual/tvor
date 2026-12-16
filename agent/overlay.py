@@ -261,6 +261,13 @@ class CreatureView(NSView):
                 p.setLineJoinStyle_(ROUND_JOIN)
                 rgba(c).set()
                 p.stroke()
+            elif k == "text":
+                _, x, y, size, txt, c = op
+                attrs = {NSFontAttributeName: NSFont.systemFontOfSize_weight_(size, 0.3),
+                         NSForegroundColorAttributeName: rgba(c)}
+                st = NSString.stringWithString_(txt)
+                sz = st.sizeWithAttributes_(attrs)
+                st.drawAtPoint_withAttributes_((x - sz.width / 2, y - sz.height / 2), attrs)
             elif k == "ring":
                 _, x, y, r, w, c = op
                 if r <= 0:
@@ -1846,6 +1853,46 @@ def make_panel(owner):
 
 # ================================================================ app =====
 # ============================================================ ikona v horní liště (menu bar)
+TORCKA_FILE = "/tmp/tvor-torcka.json"
+_CG = None
+
+
+def _post_mouse_move(x, y):
+    """Posune skutečný kurzor událostí „pohyb myši“ (ne warp: ten na 0,25 s zablokuje majitelovu myš)."""
+    global _CG
+    try:
+        if _CG is None:
+            import ctypes
+            import ctypes.util
+            cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics") or ctypes.util.find_library("ApplicationServices"))
+
+            class P(ctypes.Structure):
+                _fields_ = [("x", ctypes.c_double), ("y", ctypes.c_double)]
+            cg.CGEventCreateMouseEvent.restype = ctypes.c_void_p
+            cg.CGEventCreateMouseEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint32, P, ctypes.c_uint32]
+            cg.CGEventPost.argtypes = [ctypes.c_uint32, ctypes.c_void_p]
+            cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
+            cf.CFRelease.argtypes = [ctypes.c_void_p]
+            _CG = (cg, cf, P)
+        cg, cf, P = _CG
+        ev = cg.CGEventCreateMouseEvent(None, 5, P(x, y), 0)      # kCGEventMouseMoved
+        if not ev:
+            return False
+        cg.CGEventPost(0, ev)                                       # kCGHIDEventTap
+        cf.CFRelease(ev)
+        return True
+    except Exception:
+        return False
+
+
+def drzi_kurzor():
+    try:
+        import uklid
+        return bool(uklid.nacti().get("drzi_kurzor", True))
+    except Exception:
+        return True
+
+
 MENUBAR = os.getenv("TVOR_MENUBAR", "1" if os.getenv("TVOR_APP") else "0") == "1"
 
 
@@ -1916,6 +1963,17 @@ class MenuBarController(NSObject):
 
     def uklid_(self, sender):
         self.owner.uklid_plochy()
+
+    def toggleTorcka_(self, sender):
+        try:
+            import uklid
+            d = uklid.nacti()
+            d["drzi_kurzor"] = not d.get("drzi_kurzor", True)
+            with open(uklid.NASTAVENI, "w", encoding="utf-8") as f:
+                json.dump(d, f, ensure_ascii=False, indent=1)
+            self.owner.menubar_refresh()
+        except Exception:
+            report("menubar.torcka")
 
     def toggleUklid_(self, sender):
         try:
@@ -2122,6 +2180,7 @@ class Overlay:
         menu.addItem_(NSMenuItem.separatorItem())
         add("Uklidit plochu", "uklid:")
         self._mb_uklid = add("Uklízet po spuštění", "toggleUklid:")
+        self._mb_torcka = add("Pavouk drží kurzor", "toggleTorcka:")
         menu.addItem_(NSMenuItem.separatorItem())
         add("Ukončit Tvora", "quit:")
         self._mb_menu = menu
@@ -2195,6 +2254,7 @@ class Overlay:
         try:
             import uklid
             self._mb_uklid.setState_(1 if uklid.zapnuto() else 0)
+            self._mb_torcka.setState_(1 if drzi_kurzor() else 0)
         except Exception:
             pass
 
@@ -2321,6 +2381,7 @@ class Overlay:
         try:     # mouse pointer -> eyes follow it, idle creature flinches / gets curious (no acks)
             mp = AK.NSEvent.mouseLocation()          # global, bottom-left origin of the primary screen
             sim.set_cursor(float(mp.x), self.sh - float(mp.y))
+            self.torcka(float(mp.x), self.sh - float(mp.y))
         except Exception:
             report("cursor")
         acks = sim.update(dt)
@@ -2348,6 +2409,63 @@ class Overlay:
             except Exception:
                 report("moveHit")
                 self.hit = None
+
+    # --- „torčka“: tvor drží kurzor v chapadle ---------------------------------------------
+    def torcka(self, mx, my):
+        """Při práci tvor nosí skutečný kurzor ve svém chapadle (kurzor jede s ním, kliká jím).
+        Majitel sáhne na myš → tvor ji hned pustí a visí na vlákně pod kurzorem; když majitel myš
+        nechá 1,5 s být, tvor ji zase převezme.  Při psaní ji pustí (píše na holografické klávesnici).
+        Stav zapisuje do TORCKA_FILE, ať agent nebere tvorovo nošení kurzoru jako majitelův zásah."""
+        now = time.time()
+        sim = self.sim
+        if not getattr(self, "_torcka_init", False):
+            self._torcka_init = True
+            self._warp = None
+            self._warps = []
+            self._user_t = 0.0
+            self._last_mp = (mx, my)
+            self._torcka_on = drzi_kurzor()
+            self._torcka_chk = now
+            self._torcka_wr = 0.0
+            self._held_t = 0.0
+        if now - self._torcka_chk > 2.0:
+            self._torcka_chk = now
+            self._torcka_on = drzi_kurzor()
+        # majitel hýbe myší?
+        if self._warp is not None:
+            # posunutí se projeví o snímek později: porovnat s několika posledními body, kam ho tvor dal
+            if min(math.hypot(mx - wx, my - wy) for wx, wy in self._warps) > 5.0:
+                self._user_t, self._warp = now, None
+        elif math.hypot(mx - self._last_mp[0], my - self._last_mp[1]) > 0.5:
+            self._user_t = now
+        self._last_mp = (mx, my)
+        user = now - self._user_t < 1.5
+        busy = bool(self.panel is not None and (self.panel.busy or getattr(self.panel, "computer", False)))
+        if not self._torcka_on:
+            sim.set_hang(None, None)
+            self._warp = None
+            return
+        sim.set_hang(mx, my) if (user and sim.task is None) else sim.set_hang(None, None)
+        leg = sim.holding_leg() if busy and not user else None
+        if leg is not None:
+            tx, ty = float(leg.fx), float(leg.fy)
+            if self._warp is None or math.hypot(tx - mx, ty - my) > 0.7:
+                if _post_mouse_move(tx, ty):
+                    self._warp = (tx, ty)
+                    self._warps = (self._warps + [(tx, ty)])[-5:]
+                    self._held_t = now
+            else:
+                self._held_t = now
+        else:
+            self._warp = None
+            self._warps = []
+        if now - self._torcka_wr > 0.2:
+            self._torcka_wr = now
+            try:
+                with open(TORCKA_FILE, "w") as f:
+                    json.dump({"held": self._held_t, "user": self._user_t}, f)
+            except OSError:
+                pass
 
     def make_hit(self):
         """Tiny invisible, clickable window that rides on the creature's body: a click on the creature opens
