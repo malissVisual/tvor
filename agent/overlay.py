@@ -1911,6 +1911,24 @@ class MenuBarController(NSObject):
     def quit_(self, sender):
         self.owner.request_quit(announce=True)
 
+    def clicked_(self, sender):
+        """Levý klik = Doupě vyskočí pod ikonou (znovu klik = schová); pravý klik / ⌃klik = malé menu."""
+        try:
+            ev = NSApplication.sharedApplication().currentEvent()
+            right = ev is not None and (ev.type() in (3, 4) or (ev.modifierFlags() & CTRL_KEY))
+            if right:
+                self.owner.menubar_popup_menu()
+            else:
+                self.owner.menubar_toggle()
+        except Exception:
+            report("menubar.click")
+
+    def resignedKey_(self, note):
+        try:
+            self.owner.menubar_resigned()
+        except Exception:
+            report("menubar.resign")
+
     # --- NSMenuDelegate: stav těsně před otevřením ---
     def menuNeedsUpdate_(self, menu):
         try:
@@ -2049,6 +2067,8 @@ class Overlay:
 
     # --- ikona v liště ---------------------------------------------------------------------------------
     def make_menubar(self):
+        """Pavouk v horní liště nahrazuje okno Doupěte: klik → Doupě vyskočí přímo pod ikonou jako bublina
+        (chat, úkoly, výsledky); klik jinam → zase zmizí.  Na ploše se samo nic neotevírá."""
         bar = AK.NSStatusBar.systemStatusBar()
         item = bar.statusItemWithLength_(getattr(AK, "NSVariableStatusItemLength", -1.0))
         btn = item.button()
@@ -2057,8 +2077,14 @@ class Overlay:
             btn.setImage_(img)
         else:
             btn.setTitle_("🕷")
-        btn.setToolTip_("Tvor")
+        btn.setToolTip_("Tvor – klikni a napiš, co má udělat")
         self._mb = MenuBarController.alloc().initWithOwner_(self)
+        btn.setTarget_(self._mb)
+        btn.setAction_("clicked:")
+        btn.sendActionOn_((1 << 2) | (1 << 4))          # levé i pravé tlačítko (mouse up)
+        self.status_item = item
+
+        # malé menu na pravý klik
         menu = NSMenu.alloc().initWithTitle_("Tvor")
         menu.setAutoenablesItems_(False)
         menu.setDelegate_(self._mb)
@@ -2072,30 +2098,67 @@ class Overlay:
         self._mb_status = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Tvor čeká na úkol", None, "")
         self._mb_status.setEnabled_(False)
         menu.addItem_(self._mb_status)
-        # políčko na úkol přímo v menu (Enter = vypustit pavouka)
-        box = NSView.alloc().initWithFrame_(NSMakeRect(0, 0, 280, 34))
-        field = NSTextField.alloc().initWithFrame_(NSMakeRect(14, 5, 252, 24))
-        field.setPlaceholderString_("Co mám udělat? (Enter)")
-        field.setTarget_(self._mb)
-        field.setAction_("submitField:")
-        box.addSubview_(field)
-        fi = NSMenuItem.alloc().init()
-        fi.setView_(box)
-        menu.addItem_(fi)
-        self._mb_field = field
         menu.addItem_(NSMenuItem.separatorItem())
         self._mb_learn = add("Uč se", "learn:")
-        self._mb_stop = add("Zastavit", "stop:", ".")
-        menu.addItem_(NSMenuItem.separatorItem())
-        self._mb_den = add("Ukázat Doupě", "toggleDen:", "d")
+        self._mb_stop = add("Zastavit", "stop:")
         self._mb_spider = add("Schovat pavouka", "toggleSpider:")
         menu.addItem_(NSMenuItem.separatorItem())
-        add("Ukončit Tvora", "quit:", "q")
-        item.setMenu_(menu)
-        self.status_item, self._mb_menu = item, menu
+        add("Ukončit Tvora", "quit:")
+        self._mb_menu = menu
+        self._mb_field = self._mb_den = None
 
-    def menubar_menu(self):
-        return self._mb_menu
+        # okno Doupěte → bublina pod ikonou: bez titulku, kulaté rohy, stín, schová se klikem jinam
+        w = self.panel.win
+        w.setStyleMask_(NSWindowStyleMaskBorderless | STYLE_RESIZABLE)
+        w.setHasShadow_(True)
+        w.setOpaque_(False)
+        w.setBackgroundColor_(NSColor.clearColor())
+        w.setMovable_(False)
+        w.setLevel_(NSFloatingWindowLevel)
+        cv = w.contentView()
+        cv.setWantsLayer_(True)
+        cv.layer().setCornerRadius_(14.0)
+        cv.layer().setMasksToBounds_(True)
+        self._mb_pinned_until = 0.0
+        AK.NSNotificationCenter.defaultCenter().addObserver_selector_name_object_(
+            self._mb, "resignedKey:", getattr(AK, "NSWindowDidResignKeyNotification", "NSWindowDidResignKeyNotification"), w)
+
+    def menubar_place(self):
+        """Doupě přesně pod ikonu v liště."""
+        w = self.panel.win
+        f = self.status_item.button().window().frame()
+        W, H = 420.0, min(640.0, self.sh - 80.0)
+        x = f.origin.x + f.size.width / 2.0 - W / 2.0
+        scr = NSScreen.mainScreen().visibleFrame()
+        x = max(scr.origin.x + 8.0, min(x, scr.origin.x + scr.size.width - W - 8.0))
+        y = f.origin.y - H - 6.0
+        w.setFrame_display_(NSMakeRect(x, y, W, H), True)
+
+    def menubar_show(self, focus=True):
+        self.menubar_place()
+        if focus:
+            self.panel.show()
+        else:
+            self.panel.win.orderFrontRegardless()
+            self._mb_pinned_until = time.time() + 1.0     # výsledek: nezmizet hned, i když není aktivní
+
+    def menubar_toggle(self):
+        w = self.panel.win
+        if w.isVisible() and w.isKeyWindow():
+            w.orderOut_(None)
+        else:
+            self.menubar_show(True)
+
+    def menubar_resigned(self):
+        """Klik mimo bublinu = schovat (jako u systémových ikon v liště); otázka tvora ani potvrzení ne."""
+        p = self.panel
+        if time.time() < self._mb_pinned_until or getattr(p, "asking", None) is not None:
+            return
+        p.win.orderOut_(None)
+
+    def menubar_popup_menu(self):
+        self.menubar_refresh()
+        self.status_item.popUpStatusItemMenu_(self._mb_menu)
 
     def menubar_refresh(self):
         p = self.panel
@@ -2108,8 +2171,6 @@ class Overlay:
         self._mb_status.setTitle_(("Pracuju… " if busy else "Čekám na úkol. ") + (status[:60] if busy else ""))
         self._mb_stop.setEnabled_(busy)
         self._mb_learn.setEnabled_(not busy)
-        self._mb_field.setEnabled_(not busy)
-        self._mb_den.setTitle_("Schovat Doupě" if p is not None and p.win.isVisible() else "Ukázat Doupě")
         self._mb_spider.setTitle_("Schovat pavouka" if self.win.isVisible() else "Ukázat pavouka")
 
     # --- io ---------------------------------------------------------------
@@ -2178,7 +2239,7 @@ class Overlay:
                     try:
                         if (self.status_item is not None and m.get("cmd") in ("answer", "ask", "need_key", "permissions")
                                 and not self.panel.win.isVisible()):
-                            self.panel.win.orderFrontRegardless()    # výsledek / otázka: Doupě se ukáže samo
+                            self.menubar_show(focus=False)            # výsledek / otázka: bublina pod ikonou
                         self.panel.handle(m)
                     except Exception:
                         report("panel.%s" % m.get("cmd"))
