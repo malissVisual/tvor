@@ -4443,7 +4443,7 @@ def onboard_permissions(ov):
         # snímek časem zablokuje → když systém sám říká „nepovoleno“, ať se Tvor do seznamu přidá
         try:
             f = getattr(D._Mac.get().cg, "CGPreflightScreenCaptureAccess", None)
-            if f and not f():
+            if f and not f() and not D.screen_works():      # preflight občas lže – rozhodne skutečný snímek
                 missing = missing + ["screen"]
         except Exception:
             pass

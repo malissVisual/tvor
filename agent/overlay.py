@@ -2325,7 +2325,7 @@ class Overlay:
             return e * e * (3 - 2 * e)
 
         def tween(ms, fn):
-            n = int(max(8, min(60, ms / 16.0)))
+            n = int(max(8, min(40, ms / 25.0)))       # okno se nestihne překreslit častěji – méně, ale pravidelných kroků
             t0 = time.time()
             for k in range(1, n + 1):
                 fn(ease(k / float(n)))
@@ -2346,6 +2346,8 @@ class Overlay:
                     msg = err
                     return
                 ax, steps = res
+                sys.stderr.write("[overlay] úklid: %s\n" % ", ".join("%s %s" % (st["op"], st.get("app", "")) for st in steps))
+                sys.stderr.flush()
                 for st in steps:
                     if self.want_quit:
                         return

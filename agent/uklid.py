@@ -268,6 +268,13 @@ def kos():
     try:
         return len([f for f in os.listdir(os.path.expanduser("~/.Trash")) if f != ".DS_Store"])
     except OSError:
+        pass
+    import subprocess                       # bez Plného přístupu k disku: zeptat se Finderu
+    try:
+        r = subprocess.run(["osascript", "-e", 'tell application "Finder" to count items of trash'],
+                           capture_output=True, text=True, timeout=15)
+        return int(r.stdout.strip()) if r.returncode == 0 and r.stdout.strip().isdigit() else None
+    except Exception:
         return None
 
 
@@ -306,7 +313,7 @@ def kroky():
             if pid == aktivni:
                 hlavni = (name, okna)
             elif chranena(name, bundle):
-                dalsi.append((name, okna[0]))
+                dalsi += [(name, w) for w in okna[:2]]      # i druhé okno Claude: vpravo pod sebe, ne přes sebe
             elif bundle.lower() == FINDER_ID:
                 zavrit += [(name, w) for w in okna]
             else:
