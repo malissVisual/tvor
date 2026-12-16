@@ -4709,6 +4709,7 @@ class App:
             return ("Dozor je zapnutý – trenér se každých %g s podívá, co dělám, a hned mě opraví." % uceni.DOZOR_S
                     if arg else "Dozor je vypnutý. Zapneš ho „dozor zapni“.")
         kol, prvni = arg
+        CA.STOP_STICKY.clear()                     # Stop/Esc během učení = konec celého učení, ne jen kola
 
         def beh(ukol):
             self._task_t0 = time.monotonic()
@@ -4724,7 +4725,7 @@ class App:
             return self._zaznam(ukol, r, duvod), self._snimek()
 
         return uceni.sezeni(kol, prvni, beh, lambda z, img: uceni.kontrola(self.client, MODEL, z, img),
-                            lambda t: self.spider.say(t), _stopping)
+                            lambda t: self.spider.say(t), lambda: _stopping() or CA.STOP_STICKY.is_set())
 
     def _remember_unfinished(self, msg, why):
         """Úkol se přerušil → zapamatovat si ho (i s tím, co už je přečtené) a dát ho do paměti rozhovoru."""

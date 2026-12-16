@@ -69,10 +69,14 @@ STOP = threading.Event()
 STOP_WHY = [""]          # proč se naposledy zastavilo (pro log a testy)
 
 
+STOP_STICKY = threading.Event()   # Stop/Esc, který nemaže začátek dalšího úkolu (konec celé série, např. učení)
+
+
 def request_stop(why=""):
     """Stop / Esc – tvor přestane hned po (nebo uprostřed) právě prováděné akce."""
     STOP_WHY[0] = why or STOP_WHY[0] or "Stop"
     STOP.set()
+    STOP_STICKY.set()
 
 
 def clear_stop():
