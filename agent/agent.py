@@ -2885,6 +2885,16 @@ class Spider:
             pass
         now_url, title = sf.info()
         raw = sf.text()
+        if sf.js_ok is False and not getattr(self, "_js_warned", False):
+            self._js_warned = True                         # bez JavaScriptu nejde v Safari klikat ani posouvat – říct to hned
+            msg = ("Safari mi nedovolí na stránce klikat ani posouvat. Zapni: Safari → Nastavení → Pokročilé → „Zobrazit "
+                   "funkce pro webové vývojáře“, pak Vývojář → „Povolit JavaScript z Apple Events“.")
+            console.print("[yellow]⚠️ " + msg + "[/]")
+            self.say("Safari mi nedovolí klikat – viz panel")
+            try:
+                self.overlay.send("note", text="⚠️ " + msg)
+            except Exception:
+                pass
         if sf.js_ok is not True:                               # Safari nedovolí JavaScript → přes přístupnost:
             if self._sf_consent(sf, title, raw):               # tlačítko souhlasu (i „Rozumím a přijímám“ …)
                 raw = sf.text()
