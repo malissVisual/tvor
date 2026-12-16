@@ -139,6 +139,11 @@ class _AX:
         if not app:
             return []
         self.ax.AXUIElementSetMessagingTimeout(app, ctypes.c_float(1.0))
+        try:                                    # Electron (Claude, Slack…) zpřístupní okna až na požádání
+            t = ctypes.c_void_p.in_dll(self.cf, "kCFBooleanTrue")
+            self.ax.AXUIElementSetAttributeValue(app, self.s("AXManualAccessibility"), t)
+        except Exception:
+            pass
         arr = self.copy(app, "AXWindows")
         if not arr:
             return []
@@ -249,6 +254,17 @@ class _AX:
         return bool(b) and self.ax.AXUIElementPerformAction(b, self.s("AXPress")) == 0
 
 
+def presun_se(app, index, x, y, w, h):
+    """Záloha, když okno nejde posunout přes AX: System Events (macOS se jednou zeptá na povolení)."""
+    import subprocess
+    sc = ('tell application "System Events" to tell process "%s" to set {position, size} of window %d to '
+          '{{%d, %d}, {%d, %d}}' % (app.replace('"', ''), index, x, y, w, h))
+    try:
+        return subprocess.run(["osascript", "-e", sc], capture_output=True, timeout=10).returncode == 0
+    except Exception:
+        return False
+
+
 def rozlozeni(n, x, y, w, h, mezera=MEZERA):
     """Profi rozložení: hlavní okno velké vlevo (64 %), další vpravo pod sebou. n = počet oken (1–3)."""
     if n <= 0:
@@ -313,7 +329,7 @@ def kroky():
             if pid == aktivni:
                 hlavni = (name, okna)
             elif chranena(name, bundle):
-                dalsi += [(name, w) for w in okna[:2]]      # i druhé okno Claude: vpravo pod sebe, ne přes sebe
+                dalsi += [(name, w, i + 1) for i, w in enumerate(okna[:2])]   # i druhé okno Claude: vpravo pod sebe
             elif bundle.lower() == FINDER_ID:
                 zavrit += [(name, w) for w in okna]
             else:
@@ -329,17 +345,18 @@ def kroky():
         bt = ax.tlacitko(w, "AXMinimizeButton")
         if bt:
             steps.append({"op": "min", "win": w, "btn": bt, "app": name})
-    rozlozit = ([hlavni[1][0]] if hlavni else []) + [w for _, w in dalsi[:2]]
+    rozlozit = ([(hlavni[0], hlavni[1][0], 1)] if hlavni else []) + dalsi[:2]
     if rozlozit:
         scr = NSScreen.screens()[0]
         vf = NSScreen.mainScreen().visibleFrame()
         top = scr.frame().size.height - (vf.origin.y + vf.size.height)
         cile = rozlozeni(len(rozlozit), vf.origin.x + MEZERA, top + MEZERA,
                          vf.size.width - 2 * MEZERA, vf.size.height - 2 * MEZERA)
-        for w, cil in zip(rozlozit, cile):
+        for (name, w, idx), cil in zip(rozlozit, cile):
             r = ax.ramec(w)
             if r and max(abs(a - b) for a, b in zip(r, cil)) > 6:
-                steps.append({"op": "move", "win": w, "from": r, "to": tuple(round(v) for v in cil)})
+                steps.append({"op": "move", "win": w, "from": r, "to": tuple(round(v) for v in cil),
+                              "app": name, "idx": idx})
     return (ax, steps), ""
 
 

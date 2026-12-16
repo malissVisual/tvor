@@ -2350,6 +2350,13 @@ class Overlay:
                 if not steps:                              # už je uklizeno: pavouk to dá najevo radostí, ne textem
                     self.inq.put({"cmd": "mood", "mood": "happy"})
                     self.inq.put({"cmd": "wave", "on": True, "dur": 1.6})
+                moves = [st for st in steps if st["op"] == "move"]
+                if moves:                                  # nejdřív hologram s plánem: kam co půjde
+                    self.inq.put({"cmd": "plan", "dur": 2.6,
+                                  "rects": [list(st["to"]) + [st.get("app", "")] for st in moves],
+                                  "old": [list(st["from"]) for st in moves],
+                                  "hide": len([st for st in steps if st["op"] != "move"])})
+                    time.sleep(2.4)
                 sys.stderr.write("[overlay] úklid: %s\n" % ", ".join("%s %s" % (st["op"], st.get("app", "")) for st in steps))
                 sys.stderr.flush()
                 for st in steps:
@@ -2389,6 +2396,9 @@ class Overlay:
                         tween(ms, lambda e: ax.velikost(w, fw + dw * e, fh + dh * e))
                         self._uk_wait(aid, 3.0)
                         ax.pozice(w, tx, ty)
+                    r = ax.ramec(w)                                 # AX neposlechlo (Electron…)? → System Events
+                    if r is None or max(abs(a - b) for a, b in zip(r, st["to"])) > 12:
+                        uklid.presun_se(st.get("app", ""), st.get("idx", 1), tx, ty, tw, th)
                     done["move"] += 1
                     time.sleep(0.2)
                 k = uklid.kos()

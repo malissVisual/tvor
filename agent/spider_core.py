@@ -355,7 +355,8 @@ class SpiderSim:
         self.sel = None                    # (x0, y0, x1, y1) – majitel táhne myší výběr: tvor ho drží a natahuje
         self._sel_act = None
         self._sel_a = 0.0
-        self.cursor_held = False           # overlay: tvor právě nese skutečný kurzor (chapadlo = ruka)
+        self.cursor_held = False
+        self.plan = None                   # hologram s plánem úklidu (náhled rozložení oken)           # overlay: tvor právě nese skutečný kurzor (chapadlo = ruka)
         self.kbd = None                    # holografická klávesnice při psaní
         self.kbd_a = 0.0
         self.bubble = None                  # [text, t_start, t_end]
@@ -574,6 +575,14 @@ class SpiderSim:
                            "ymin": _num(ymin) if band else None, "ymax": _num(ymax) if band else None,
                            "x": None if x is None or y is None else _num(x),
                            "y": None if x is None or y is None else _num(y), "speed": m.get("speed")})
+        elif c == "plan":
+            try:
+                self.plan = {"rects": [tuple(r) for r in (m.get("rects") or [])][:6],
+                             "old": [tuple(r) for r in (m.get("old") or [])][:6],
+                             "hide": int(_num(m.get("hide", 0))), "t0": self.t,
+                             "dur": clamp(_num(m.get("dur", 2.5)), 0.5, 8.0)}
+            except (TypeError, ValueError):
+                self.plan = None
         elif c == "drag":
             self._enqueue({"kind": "drag", "id": aid, "x": _num(m["x"]), "y": _num(m["y"]),
                            "dx": _num(m.get("dx", 0)), "dy": _num(m.get("dy", 0)),
@@ -2641,7 +2650,22 @@ class SpiderSim:
             if hl is not None:
                 claws.append(hl)
         claws = [(l.fx, l.fy, math.atan2(l.fy - self.hip_world(l)[1], l.fx - self.hip_world(l)[0])) for l in claws]
+        plan = None
+        if self.plan is not None:
+            pt = self.t - self.plan["t0"]
+            if pt > self.plan["dur"]:
+                self.plan = None
+            else:
+                a = min(1.0, pt / 0.25, (self.plan["dur"] - pt) / 0.3)
+                W = 300 * s
+                H = W * self.h / max(1.0, self.w)
+                px = clamp(cx - W / 2, 10, self.w - W - 10)
+                py = cy - 110 * s - H if cy - 110 * s - H > 10 else cy + 110 * s
+                plan = {"a": smooth(clamp(a, 0.0, 1.0)), "frame": (px, py, W, H), "k": W / max(1.0, self.w),
+                        "rects": self.plan["rects"], "old": self.plan["old"], "hide": self.plan["hide"],
+                        "p": clamp((pt - 0.5) / max(0.1, self.plan["dur"] - 1.0), 0.0, 1.0), "src": (cx, cy)}
         geo = {
+            "plan": plan,
             "sel": sel, "claws": claws,
             "kbd": kbd, "silk": silk,
             "size": s, "t": t,
@@ -2720,6 +2744,10 @@ class SpiderSim:
             fx, fy, fw, fh = kbd["frame"]
             xs += [fx - 30 * s, fx + fw + 30 * s]
             ys += [fy - 30 * s, fy + fh + 30 * s]
+        if plan:
+            fx, fy, fw, fh = plan["frame"]
+            xs += [fx - 20, fx + fw + 20]
+            ys += [fy - 30, fy + fh + 20]
         if sel:
             xs += [min(sel[0], sel[2]) - 20 * s, max(sel[0], sel[2]) + 20 * s]
             ys += [min(sel[1], sel[3]) - 20 * s, max(sel[1], sel[3]) + 20 * s]
@@ -2924,6 +2952,41 @@ def paint_ops(geo):
     ll = math.hypot(lx, ly)
     lx, ly = lx / ll, ly / ll
     ops = []
+    # ---- hologram s plánem úklidu: miniatura plochy, kam co půjde --------------------
+    pl = geo.get("plan")
+    if pl:
+        a, k, pr = pl["a"], pl["k"], pl["p"]
+        H = (0.35, 0.85, 1.0)
+        fx, fy, fw, fh = pl["frame"]
+        flick = 0.93 + 0.07 * math.sin(t * 21.0)
+        fr = [(fx, fy), (fx + fw, fy), (fx + fw, fy + fh), (fx, fy + fh)]
+        sx, sy = pl["src"]
+        ops.append(("poly", [(sx - 6 * s, sy), (sx + 6 * s, sy), fr[3], fr[2]] if sy > fy + fh else
+                    [(sx - 6 * s, sy), (sx + 6 * s, sy), fr[1], fr[0]], H + (0.06 * a,)))     # paprsek z pavouka
+        ops.append(("poly", fr, (0.02, 0.06, 0.08, 0.72 * a)))
+        ops.append(("line", fr + [fr[0]], 1.5 * s, H + (0.8 * a * flick,)))
+        ops.append(("text", fx + 34 * s, fy - 9 * s, 10.0 * s, "PLÁN", H + (0.9 * a,)))
+        if pl["hide"]:
+            ops.append(("text", fx + fw - 58 * s, fy - 9 * s, 10.0 * s, "schovám %d" % pl["hide"], H + (0.8 * a,)))
+        for (ox, oy, ow, oh) in pl["old"]:                    # kde okna jsou teď (slabě)
+            box = [(fx + ox * k, fy + oy * k), (fx + (ox + ow) * k, fy + oy * k),
+                   (fx + (ox + ow) * k, fy + (oy + oh) * k), (fx + ox * k, fy + (oy + oh) * k)]
+            ops.append(("line", box + [box[0]], 0.8 * s, H + (0.30 * a * (1 - pr),)))
+        for i, r in enumerate(pl["rects"]):                   # kam půjdou (postupně se „vykreslí“)
+            x, y, w, h = r[:4]
+            lab = str(r[4]) if len(r) > 4 else ""
+            q = clamp(pr * len(pl["rects"]) - i, 0.0, 1.0)
+            if i < len(pl["old"]):
+                ox, oy, ow, oh = pl["old"][i]
+                x, y = ox + (x - ox) * q, oy + (y - oy) * q
+                w, h = ow + (w - ow) * q, oh + (h - oh) * q
+            box = [(fx + x * k + 1.5, fy + y * k + 1.5), (fx + (x + w) * k - 1.5, fy + y * k + 1.5),
+                   (fx + (x + w) * k - 1.5, fy + (y + h) * k - 1.5), (fx + x * k + 1.5, fy + (y + h) * k - 1.5)]
+            ops.append(("poly", box, H + ((0.14 + 0.16 * q) * a,)))
+            ops.append(("line", box + [box[0]], 1.2 * s, H + ((0.5 + 0.4 * q) * a,)))
+            if lab:
+                ops.append(("text", fx + (x + w / 2) * k, fy + (y + h / 2) * k, 9.0 * s, lab[:14],
+                            (0.85, 0.97, 1.0, 0.9 * a)))
     # ---- výběr, který tvor drží a natahuje: průsvitná blána mezi chapadly ---------------
     sl = geo.get("sel")
     if sl:

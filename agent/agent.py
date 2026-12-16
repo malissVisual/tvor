@@ -2897,6 +2897,16 @@ class Spider:
         self._last_query = query
         self.say(f"Hledám: {query}")
         results = []
+        if self.overlay.on:                    # dotaz viditelně „napíše“ na holografické klávesnici do adresního řádku
+            try:
+                x, y, w, h = sf.rect()
+                self.overlay.send("type", id="uk-kbd", x=round(x + w * 0.32, 1), y=round(y + 22, 1),
+                                  w=round(w * 0.36, 1), text=query[:60])
+                time.sleep(min(3.2, 1.0 + len(query[:60]) / 12.0))
+            except (Stop, SF.NotAllowed):
+                raise
+            except Exception:
+                pass
         for k, (name, tpl, _) in enumerate(SF.ENGINES):
             ok = sf.open(tpl.format(q=urllib.parse.quote_plus(query)))
             if ok is False and getattr(sf, "_fresh", False):
