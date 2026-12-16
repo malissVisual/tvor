@@ -198,9 +198,17 @@ class Safari:
 
     def open(self, url, timeout=8.0, on_tick=None):
         """Otevře adresu v tvorově okně (když okno není nebo ho majitel zavřel, udělá nové) a počká na načtení."""
+        self._fresh = False
         if self.win is None:
             self._new(url)
         else:
+            if self.js_ok is not False:        # starou stránku označit: čte se až NOVÁ (dřív se četly výsledky
+                try:                           # minulého hledání, protože stará stránka byla „complete“)
+                    self._fresh = self.js("window.__tvorStary=1;'1'") == "1"
+                except NotAllowed:
+                    raise
+                except Exception:
+                    self._fresh = False
             try:
                 self.run(S_OPEN, self.win, url)
             except NotAllowed:
@@ -208,7 +216,7 @@ class Safari:
             except SafariError:               # okno je pryč → nové
                 self.win = None
                 self._new(url)
-        self.wait(timeout, on_tick)
+        return self.wait(timeout, on_tick)
 
     def wait(self, timeout=8.0, on_tick=None):
         """Počká, až je stránka použitelná – stačí hotové DOM s textem, na reklamy a měření se nečeká (ČNB a spol.
@@ -219,10 +227,15 @@ class Safari:
         if self.js_ok is not False:            # stav DOM, když Safari dovolí JavaScript – žádné hádání podle pauz
             tick = 0.0
             while time.monotonic() < end:
-                st = self.js("document.readyState + '|' + ((document.body && document.body.innerText) || '').length")
+                st = self.js("document.readyState + '|' + ((document.body && document.body.innerText) || '').length"
+                             " + '|' + (window.__tvorStary ? 1 : 0)")
                 if st is None:
                     break
-                state, _, n = st.strip().partition("|")
+                state, _, rest = st.strip().partition("|")
+                n, _, old = rest.partition("|")
+                if old == "1" and getattr(self, "_fresh", False):
+                    self.sleep(0.15)               # pořád stará stránka – nová se ještě nezačala načítat
+                    continue
                 if on_tick and time.monotonic() - tick > 0.5:
                     tick = time.monotonic()
                     try:

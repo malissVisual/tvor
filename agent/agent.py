@@ -735,7 +735,13 @@ COOKIE_JS = r"""(consentFrame) => {
   if (!document.documentElement) return null;
   const vis = e => { const r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false;
     const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
-  const known = ['#onetrust-accept-btn-handler', '#accept-recommended-btn-handler',
+  // souhlasová okna v shadow DOM (Seznam CMP <szn-cmp-dialog-container>, Usercentrics …): hledat i uvnitř
+  const roots = [document]; const seen = new Set();
+  for (let i = 0; i < roots.length && roots.length < 60; i++) {
+    for (const el of roots[i].querySelectorAll('*')) { if (el.shadowRoot && !seen.has(el.shadowRoot)) { seen.add(el.shadowRoot); roots.push(el.shadowRoot); } }
+  }
+  const qa = sel => { const out = []; for (const r of roots) { try { out.push(...r.querySelectorAll(sel)); } catch (err) {} } return out; };
+  const known = ['button[data-testid="cw-button-agree-with-ads"]', '#onetrust-accept-btn-handler', '#accept-recommended-btn-handler',
     '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll', '#CybotCookiebotDialogBodyButtonAccept',
     '[data-testid="uc-accept-all-button"]', '.fc-cta-consent', '#didomi-notice-agree-button', '#bnp_btn_accept',
     'button#L2AGLb', '.cmpboxbtnyes', '#cmpwelcomebtnyes', '.qc-cmp2-summary-buttons button[mode="primary"]',
@@ -744,12 +750,15 @@ COOKIE_JS = r"""(consentFrame) => {
     '.iubenda-cs-accept-btn', '[data-cli_action="accept_all"]', '[data-cookiebanner="accept_button"]',
     '#bnp_btn_reject', '#onetrust-reject-all-handler', '#CybotCookiebotDialogBodyButtonDecline',
     '[data-testid="uc-deny-all-button"]', '.fc-cta-do-not-consent', '#didomi-notice-disagree-button'];
-  for (const s of known) { let e = null; try { e = document.querySelector(s); } catch (err) {}
+  for (const s of known) { const e = qa(s).find(vis) || null;
     if (e && vis(e)) { e.click(); return s; } }
   const txt = e => (e.innerText || e.value || e.getAttribute('aria-label') || '').trim().toLowerCase().replace(/\s+/g, ' ');
-  const btns = [...document.querySelectorAll('button, [role=button], input[type=button], input[type=submit], a.button, a.btn, a[class*=accept i], a[class*=agree i]')]
-    .slice(0, 600).filter(vis);
-  const inConsent = e => consentFrame || !!e.closest('[id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i], ' +
+  const btns = qa('button, [role=button], input[type=button], input[type=submit], a.button, a.btn, a[class*=accept i], a[class*=agree i]')
+    .slice(0, 800).filter(vis);
+  const hostRe = /cmp|consent|cookie|gdpr|privacy|didomi|usercentrics|onetrust/i;
+  const inShadowConsent = e => { const h = e.getRootNode && e.getRootNode().host;
+    return !!h && hostRe.test(h.tagName + ' ' + (h.id || '') + ' ' + (typeof h.className === 'string' ? h.className : '')); };
+  const inConsent = e => consentFrame || inShadowConsent(e) || !!e.closest('[id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i], ' +
     '[id*=gdpr i], [class*=gdpr i], [id*=cmp i], [class*=cmp i], [id*=privacy i], [class*=privacy i], ' +
     '[aria-modal=true], [role=dialog], [role=alertdialog]');
   const accept = ['přijmout vše', 'přijmout všechny', 'přijmout všechna', 'povolit vše', 'povolit všechny', 'souhlasím se vším',
@@ -777,6 +786,7 @@ COOKIE_HIDE_JS = r"""() => {
   const all = [...document.querySelectorAll('body *')].slice(0, 6000);
   for (const e of all) {
     if (e.id && e.id.startsWith('__') || e.closest('[data-spider-hidden]') || (e.className && /__sp_|__spider/.test(String(e.className)))) continue;
+    if (e.shadowRoot && /cmp|consent|cookie|gdpr|privacy/i.test(e.tagName + ' ' + (e.id || ''))) { hide(e); continue; }
     const cs = getComputedStyle(e);
     if (cs.display === 'none' || cs.visibility === 'hidden') continue;
     const fixed = cs.position === 'fixed' || cs.position === 'sticky';
@@ -1885,13 +1895,14 @@ SF_COOKIE_FIND_JS = (COOKIE_JS
     .replace("if (!document.documentElement) return null;",
              "if (!document.documentElement) return null;\n"
              "  const __mark = e => { document.querySelectorAll('[data-tvor-target]').forEach(x => x.removeAttribute('data-tvor-target'));\n"
-             "    e.setAttribute('data-tvor-target', '1'); const r = e.getBoundingClientRect();\n"
+             "    e.setAttribute('data-tvor-target', '1'); window.__tvorTarget = e; const r = e.getBoundingClientRect();\n"
              "    return JSON.stringify({x: screenX + (outerWidth - innerWidth) / 2 + r.left + r.width / 2,\n"
              "                           y: screenY + (outerHeight - innerHeight) + r.top + r.height / 2,\n"
              "                           t: (e.innerText || e.value || '').trim().slice(0, 40)}); };", 1)
     .replace("if (e && vis(e)) { e.click(); return s; }", "if (e && vis(e)) return __mark(e);", 1)
     .replace("if (b) { const t = txt(b); b.click(); return t; }", "if (b) return __mark(b);", 1))
-SF_CLICK_MARKED_JS = "(function(){var a=document.querySelector('[data-tvor-target]');if(a){a.click();return 1}return 0})()"
+SF_CLICK_MARKED_JS = ("(function(){var a=window.__tvorTarget||document.querySelector('[data-tvor-target]');"
+                      "if(a){a.click();window.__tvorTarget=null;return 1}return 0})()")
 
 SF_LINK_JS = r"""(function(cands){
   // odkaz na cílovou adresu na aktuální stránce (výsledky hledání …) → posunout do středu, označit, vrátit bod na obrazovce
@@ -2859,9 +2870,12 @@ class Spider:
         self.say(f"Hledám: {query}")
         results = []
         for k, (name, tpl, _) in enumerate(SF.ENGINES):
-            sf.open(tpl.format(q=urllib.parse.quote_plus(query)))
-            src = sf.source()
-            results = [] if SF.blocked(src, "") and not SF.parse_results(src) else SF.parse_results(src)
+            ok = sf.open(tpl.format(q=urllib.parse.quote_plus(query)))
+            if ok is False and getattr(sf, "_fresh", False):
+                results = []                         # nová stránka se nenačetla – nečíst výsledky minulého úkolu
+            else:
+                src = sf.source()
+                results = [] if SF.blocked(src, "") and not SF.parse_results(src) else SF.parse_results(src)
             if results or k == len(SF.ENGINES) - 1:
                 break
             self.say(f"Hledám ({SF.ENGINES[k + 1][0]}): {query}")
