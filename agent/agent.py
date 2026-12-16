@@ -758,7 +758,13 @@ COOKIE_JS = r"""(consentFrame) => {
   const hostRe = /cmp|consent|cookie|gdpr|privacy|didomi|usercentrics|onetrust/i;
   const inShadowConsent = e => { const h = e.getRootNode && e.getRootNode().host;
     return !!h && hostRe.test(h.tagName + ' ' + (h.id || '') + ' ' + (typeof h.className === 'string' ? h.className : '')); };
-  const inConsent = e => consentFrame || inShadowConsent(e) || !!e.closest('[id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i], ' +
+  const consentText = /cookie|soubor[yůu] cookie|osobn[íi]ch [úu]daj|zpracov[áa]n[íi] [úu]daj|gdpr|souhlas s|personalizac|reklamn[íi]ch partner/i;
+  const inTextConsent = e => { let p = e.parentElement;
+    for (let k = 0; p && k < 8; k++, p = p.parentElement) {
+      const t = (p.innerText || ''); if (t.length > 3500) return false;
+      if (consentText.test(t)) return true; }
+    return false; };
+  const inConsent = e => consentFrame || inShadowConsent(e) || inTextConsent(e) || !!e.closest('[id*=cookie i], [class*=cookie i], [id*=consent i], [class*=consent i], ' +
     '[id*=gdpr i], [class*=gdpr i], [id*=cmp i], [class*=cmp i], [id*=privacy i], [class*=privacy i], ' +
     '[aria-modal=true], [role=dialog], [role=alertdialog]');
   const accept = ['přijmout vše', 'přijmout všechny', 'přijmout všechna', 'povolit vše', 'povolit všechny', 'souhlasím se vším',

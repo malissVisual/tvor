@@ -160,6 +160,9 @@ g = U.mrizka(3, 0, 25, 1000, 700)
 ok(len(g) == 3 and g[2][2] > g[0][2] and all(x >= 0 and y >= 25 and x + w <= 1000.01 and y + h <= 725.01 for x, y, w, h in g),
    "mřížka: 3 okna se vejdou, poslední přes celou šířku")
 ok(U.mrizka(1, 8, 33, 900, 600) == [(8, 33, 900, 600)], "jedno okno = celá plocha")
+r = U.rozlozeni(2, 0, 30, 1400, 800)
+ok(r[0][2] > 2 * r[1][2] * 0.85 and r[0][3] == 800 and abs(r[1][0] + r[1][2] - 1400) < 1,
+   "profi rozložení: hlavní okno velké vlevo, druhé vpravo (%s)" % (r,))
 
 print("\n%s (%d chyb)" % ("VŠE OK" if not fails else "CHYBY", fails))
 sys.exit(1 if fails else 0)

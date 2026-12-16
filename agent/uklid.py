@@ -15,7 +15,7 @@ NASTAVENI = os.path.join(HERE, "nastaveni.json")
 
 # aplikace, kde se právě pracuje / které nesmí zmizet
 CHRANENE = {"claude", "terminal", "terminál", "iterm2", "iterm", "warp", "tvor", "python", "python3",
-            "activity monitor", "monitor aktivity", "system settings", "nastavení systému",
+            "activity monitor", "monitor aktivity",
             "zoom.us", "facetime", "loginwindow"}
 CHRANENE_ID = ("com.anthropic.", "com.apple.terminal", "com.googlecode.iterm2", "cz.tvor.", "org.python.")
 FINDER_ID = "com.apple.finder"
@@ -191,9 +191,149 @@ class _AX:
         self.ax.AXUIElementSetAttributeValue(w, self.s("AXPosition"), pv)   # po zvětšení znovu na místo
         return ok
 
+    def tlacitko(self, w, attr):
+        """Střed tlačítka okna (AXCloseButton / AXMinimizeButton) – kam pavouk ťukne."""
+        b = self.copy(w, attr)
+        if not b:
+            return None
+        r = self.ramec(b)
+        return (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) if r else None
+
+    def stiskni(self, w, attr):
+        b = self.copy(w, attr)
+        return bool(b) and self.ax.AXUIElementPerformAction(b, self.s("AXPress")) == 0
+
+    def _val(self, typ, a, b):
+        class P(ctypes.Structure):
+            _fields_ = [("a", ctypes.c_double), ("b", ctypes.c_double)]
+        self._keep = P(a, b)
+        return self.ax.AXValueCreate(typ, ctypes.byref(self._keep))
+
+    def pozice(self, w, x, y):
+        return self.ax.AXUIElementSetAttributeValue(w, self.s("AXPosition"), self._val(1, x, y)) == 0
+
+    def velikost(self, w, sirka, vyska):
+        return self.ax.AXUIElementSetAttributeValue(w, self.s("AXSize"), self._val(2, sirka, vyska)) == 0
+
+    def kos_ikona(self):
+        """Střed ikony Koše v Docku (kam pavouk doběhne)."""
+        try:
+            from AppKit import NSWorkspace
+            dock = next((a for a in NSWorkspace.sharedWorkspace().runningApplications()
+                         if str(a.bundleIdentifier() or "") == "com.apple.dock"), None)
+            if dock is None:
+                return None
+            app = self.ax.AXUIElementCreateApplication(int(dock.processIdentifier()))
+            kids = self.copy(app, "AXChildren")
+            for i in range(self.cf.CFArrayGetCount(kids) if kids else 0):
+                lst = self.cf.CFArrayGetValueAtIndex(kids, i)
+                items = self.copy(lst, "AXChildren")
+                for j in range(self.cf.CFArrayGetCount(items) if items else 0):
+                    it = self.cf.CFArrayGetValueAtIndex(items, j)
+                    sub = self.copy(it, "AXSubrole")
+                    if sub and self._str(sub) == "AXTrashDockItem":
+                        r = self.ramec(it)
+                        return (r[0] + r[2] / 2.0, r[1] + r[3] / 2.0) if r else None
+        except Exception:
+            return None
+        return None
+
+    def _str(self, cfs):
+        buf = ctypes.create_string_buffer(256)
+        self.cf.CFStringGetCString.restype = ctypes.c_bool
+        self.cf.CFStringGetCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_long, ctypes.c_uint32]
+        return buf.value.decode() if self.cf.CFStringGetCString(cfs, buf, 256, 0x08000100) else ""
+
     def zavri(self, w):
         b = self.copy(w, "AXCloseButton")
         return bool(b) and self.ax.AXUIElementPerformAction(b, self.s("AXPress")) == 0
+
+
+def rozlozeni(n, x, y, w, h, mezera=MEZERA):
+    """Profi rozložení: hlavní okno velké vlevo (64 %), další vpravo pod sebou. n = počet oken (1–3)."""
+    if n <= 0:
+        return []
+    if n == 1:
+        return [(x, y, w, h)]
+    hw = round((w - mezera) * 0.64)
+    rw = w - mezera - hw
+    if n == 2:
+        return [(x, y, hw, h), (x + hw + mezera, y, rw, h)]
+    rh = (h - mezera) / 2.0
+    return [(x, y, hw, h), (x + hw + mezera, y, rw, rh), (x + hw + mezera, y + rh + mezera, rw, rh)]
+
+
+def kos():
+    """Počet položek v Koši, None = nejde zjistit (bez Plného přístupu k disku)."""
+    try:
+        return len([f for f in os.listdir(os.path.expanduser("~/.Trash")) if f != ".DS_Store"])
+    except OSError:
+        return None
+
+
+def vysypat_kos():
+    import subprocess
+    try:
+        r = subprocess.run(["osascript", "-e", 'tell application "Finder" to empty trash'],
+                           capture_output=True, text=True, timeout=60)
+        return r.returncode == 0
+    except Exception:
+        return False
+
+
+def kroky():
+    """Plán viditelného úklidu: [{"op": "move"|"min"|"close", ...}] – vykoná ho pavouk (overlay.py)."""
+    from AppKit import NSScreen, NSWorkspace
+    ax = _AX()
+    if not ax.ax.AXIsProcessTrusted():
+        return None, "Na úklid plochy potřebuju Zpřístupnění."
+    vlastni = os.getpid()
+    aktivni = _aktivni_pid(vlastni)
+    hlavni, dalsi, minim, zavrit = None, [], [], []
+    for ra in NSWorkspace.sharedWorkspace().runningApplications():
+        try:
+            if ra.activationPolicy() != 0 or ra.isHidden() or ra.isTerminated():
+                continue
+            pid = int(ra.processIdentifier())
+            if pid == vlastni:
+                continue
+            name, bundle = str(ra.localizedName() or ""), str(ra.bundleIdentifier() or "")
+            if bundle.lower().startswith("cz.tvor.") or name.lower() in ("tvor", "python", "python3"):
+                continue
+            okna = ax.skutecna_okna(pid)
+            if not okna:
+                continue
+            if pid == aktivni:
+                hlavni = (name, okna)
+            elif chranena(name, bundle):
+                dalsi.append((name, okna[0]))
+            elif bundle.lower() == FINDER_ID:
+                zavrit += [(name, w) for w in okna]
+            else:
+                minim += [(name, w) for w in okna]
+        except Exception:
+            continue
+    steps = []
+    for name, w in zavrit[:12]:
+        bt = ax.tlacitko(w, "AXCloseButton")
+        if bt:
+            steps.append({"op": "close", "win": w, "btn": bt, "app": name})
+    for name, w in minim[:14]:
+        bt = ax.tlacitko(w, "AXMinimizeButton")
+        if bt:
+            steps.append({"op": "min", "win": w, "btn": bt, "app": name})
+    rozlozit = ([hlavni[1][0]] if hlavni else []) + [w for _, w in dalsi[:2]]
+    if rozlozit:
+        scr = NSScreen.screens()[0]
+        vf = NSScreen.mainScreen().visibleFrame()
+        top = scr.frame().size.height - (vf.origin.y + vf.size.height)
+        cile = rozlozeni(len(rozlozit), vf.origin.x + MEZERA, top + MEZERA,
+                         vf.size.width - 2 * MEZERA, vf.size.height - 2 * MEZERA)
+        for w, cil in zip(rozlozit, cile):
+            r = ax.ramec(w)
+            if r and max(abs(a - b) for a, b in zip(r, cil)) > 6:
+                steps.append({"op": "move", "win": w, "from": r, "to": tuple(round(v) for v in cil)})
+    return (ax, steps), ""
 
 
 def _aktivni_pid(vlastni_pid):

@@ -1304,6 +1304,11 @@ class Panel:
     def answer_confirm(self, ok):
         cid = self.confirm_id
         self.close_confirm()
+        if cid == "uk-kos":                      # otázka z úklidu plochy – odpověď si nechá overlay
+            q = getattr(self.owner, "_uk_ans", None)
+            if q is not None:
+                q.put(bool(ok))
+            return
         if cid is not None:
             self.owner.emit({"confirm_reply": cid, "ok": bool(ok)})
 
@@ -2265,23 +2270,159 @@ class Overlay:
         except Exception:
             pass
 
+    def ack_out(self, a):
+        """Potvrzení od pavouka: úklidové kroky (id uk-…) si nechá overlay, ostatní jdou agentovi."""
+        aid = str(a.get("ack", "")) if isinstance(a, dict) else ""
+        if aid.startswith("uk-"):
+            q = getattr(self, "_uk_q", {}).get(aid)
+            if q is not None:
+                q.put(a)
+            return
+        self.emit(a)
+
+    def _uk_cmd(self, m, until, timeout):
+        """Pošle pavoukovi pohyb a počká na jeho potvrzení (until = 'tap' / 'start' / 'done')."""
+        self._uk_n = getattr(self, "_uk_n", 0) + 1
+        aid = "uk-%d" % self._uk_n
+        if not hasattr(self, "_uk_q"):
+            self._uk_q = {}
+        q = self._uk_q[aid] = queue.Queue()
+        self.inq.put(dict(m, id=aid))
+        end = time.time() + timeout
+        got = None
+        while time.time() < end:
+            try:
+                a = q.get(timeout=max(0.01, end - time.time()))
+            except queue.Empty:
+                break
+            if a.get("event") in (until, "done", "error", "cancel"):
+                got = a
+                break
+        return aid, got
+
+    def _uk_wait(self, aid, timeout):
+        q = getattr(self, "_uk_q", {}).get(aid)
+        end = time.time() + timeout
+        while q is not None and time.time() < end:
+            try:
+                if q.get(timeout=max(0.01, end - time.time())).get("event") in ("done", "error", "cancel"):
+                    break
+            except queue.Empty:
+                break
+        self._uk_q.pop(aid, None)
+
     def uklid_plochy(self, delay=0.0):
-        """Úklid plochy na pozadí (AX volání nesmí zdržet animaci); výsledek jako stav v Doupěti."""
+        """Viditelný úklid: pavouk ťukne na žluté tlačítko oken, které nepotřebuješ (minimalizuje je), zavře složky
+        Finderu, chytí hlavní okno za titulek a odnese ho na místo, pak ho za roh roztáhne.  Plný koš:
+        zeptá se.  Napřed pohyb pavouka, teprve pak změna – nic se neteleportuje."""
         if self.panel is not None and self.panel.busy:
             self.inq.put({"cmd": "status", "text": "Teď pracuju – plochu uklidím, až skončím."})
             return
+        if getattr(self, "_uk_run", False):
+            return
+
+        def ease(e):
+            return e * e * (3 - 2 * e)
+
+        def tween(ms, fn):
+            n = int(max(8, min(60, ms / 16.0)))
+            t0 = time.time()
+            for k in range(1, n + 1):
+                fn(ease(k / float(n)))
+                rest = t0 + ms / 1000.0 * k / n - time.time()
+                if rest > 0:
+                    time.sleep(rest)
 
         def run():
+            self._uk_run = True
+            done = {"min": 0, "close": 0, "move": 0}
+            msg = None
             try:
                 if delay:
                     time.sleep(delay)
                 import uklid
-                msg = uklid.uklid()
+                res, err = uklid.kroky()
+                if res is None:
+                    msg = err
+                    return
+                ax, steps = res
+                for st in steps:
+                    if self.want_quit:
+                        return
+                    op, w = st["op"], st["win"]
+                    if op in ("min", "close"):
+                        x, y = st["btn"]
+                        aid, _ = self._uk_cmd({"cmd": "tap", "x": x, "y": y}, "tap", 8.0)     # pavouk doběhne a ťukne
+                        if ax.stiskni(w, "AXMinimizeButton" if op == "min" else "AXCloseButton"):
+                            done[op] += 1
+                        self._uk_wait(aid, 3.0)
+                        time.sleep(0.25)
+                        continue
+                    fx, fy, fw, fh = st["from"]
+                    tx, ty, tw, th = st["to"]
+                    dx, dy = tx - fx, ty - fy
+                    if math.hypot(dx, dy) > 3:                     # chytí za titulek a odnese
+                        ms = max(650.0, min(1500.0, 500.0 + math.hypot(dx, dy) * 0.8))
+                        aid, a = self._uk_cmd({"cmd": "drag", "x": fx + min(fw * 0.5, 220.0), "y": fy + 12.0,
+                                               "dx": dx, "dy": dy, "ms": ms}, "start", 10.0)
+                        try:
+                            ms = float((a or {}).get("ms", ms))
+                        except (TypeError, ValueError):
+                            pass
+                        tween(ms, lambda e: ax.pozice(w, fx + dx * e, fy + dy * e))
+                        self._uk_wait(aid, 3.0)
+                    dw, dh = tw - fw, th - fh
+                    if abs(dw) > 3 or abs(dh) > 3:                 # a za pravý dolní roh roztáhne
+                        ms = max(550.0, min(1300.0, 450.0 + math.hypot(dw, dh) * 0.7))
+                        aid, a = self._uk_cmd({"cmd": "drag", "x": tx + fw - 6.0, "y": ty + fh - 6.0,
+                                               "dx": dw, "dy": dh, "ms": ms}, "start", 10.0)
+                        try:
+                            ms = float((a or {}).get("ms", ms))
+                        except (TypeError, ValueError):
+                            pass
+                        tween(ms, lambda e: ax.velikost(w, fw + dw * e, fh + dh * e))
+                        self._uk_wait(aid, 3.0)
+                        ax.pozice(w, tx, ty)
+                    done["move"] += 1
+                    time.sleep(0.2)
+                k = uklid.kos()
+                if k:
+                    msg = self._uk_kos(ax, k, uklid)
             except Exception:
                 report("uklid")
                 msg = "Úklid plochy se nepovedl."
-            self.inq.put({"cmd": "status", "text": msg})
+            finally:
+                self._uk_run = False
+                parts = []
+                if done["move"]:
+                    parts.append("srovnal okna")
+                if done["min"]:
+                    parts.append("schoval %d nepoužívaných" % done["min"])
+                if done["close"]:
+                    parts.append("zavřel %d složek" % done["close"])
+                text = ("Uklizeno: " + ", ".join(parts) + "." if parts else "Plocha je uklizená.")
+                self.inq.put({"cmd": "status", "text": (text + " " + msg) if msg else text})
         threading.Thread(target=run, daemon=True).start()
+
+    def _uk_kos(self, ax, k, uklid):
+        """Plný koš: pavouk doběhne ke Koši v Docku a zeptá se (vysypání nejde vrátit)."""
+        pt = ax.kos_ikona()
+        if pt:
+            aid, _ = self._uk_cmd({"cmd": "walk", "x": pt[0], "y": pt[1] - 90.0}, "done", 8.0)
+            self._uk_q.pop(aid, None)
+        self._uk_ans = queue.Queue()
+        self.inq.put({"cmd": "confirm", "id": "uk-kos", "question": "Koš je plný (%d). Vysypat?" % k})
+        try:
+            ok = self._uk_ans.get(timeout=90.0)
+        except queue.Empty:
+            self.inq.put({"cmd": "confirm_close", "id": "uk-kos"})
+            return "Koš jsem nechal."
+        if not ok:
+            return "Koš jsem nechal."
+        if pt:
+            aid, _ = self._uk_cmd({"cmd": "tap", "x": pt[0], "y": pt[1]}, "tap", 8.0)
+            self._uk_wait(aid, 2.0)
+        return "Koš je prázdný." if uklid.vysypat_kos() else "Koš se nepodařilo vysypat."
 
     # --- io ---------------------------------------------------------------
     def reader(self):
@@ -2366,7 +2507,7 @@ class Overlay:
                     continue
                 m = dict(m, x=pt[0], y=pt[1])
             for a in sim.handle(m):
-                self.emit(a)
+                self.ack_out(a)
         if self.runner:
             for c in self.runner.poll(dt):
                 for a in sim.handle(c):
@@ -2393,7 +2534,7 @@ class Overlay:
             report("cursor")
         acks = sim.update(dt)
         for a in acks:
-            self.emit(a)
+            self.ack_out(a)
         if self.runner:
             self.runner.feed(acks)
         if sim.quit or self.want_quit:
