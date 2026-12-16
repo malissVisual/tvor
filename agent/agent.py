@@ -350,6 +350,44 @@ def _stopping():
     return STOP.is_set() or CA.STOP.is_set()
 
 
+def safari_visible(sf=None):
+    """Je okno Safari na obrazovce a z velké části nezakryté?  Safari vpředu = ano.  Jinak podle seznamu oken
+    (Quartz): okno Safari musí být na téhle ploše a okna nad ním ho smí zakrývat nejvýš ze 40 %."""
+    try:
+        from AppKit import NSWorkspace
+        fa = NSWorkspace.sharedWorkspace().frontmostApplication()
+        if fa is not None and str(fa.bundleIdentifier() or "") == "com.apple.Safari":
+            return True
+    except Exception:
+        return True
+    try:
+        import Quartz
+        wins = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0) or []
+    except Exception:
+        return True                                    # nejde zjistit → jako dřív
+    own = os.getpid()
+    above, me = [], None
+    for w in wins:                                     # od předního okna dozadu
+        if int(w.get("kCGWindowLayer", 1)) != 0:
+            continue
+        b = w.get("kCGWindowBounds") or {}
+        r = (float(b.get("X", 0)), float(b.get("Y", 0)), float(b.get("Width", 0)), float(b.get("Height", 0)))
+        if r[2] < 120 or r[3] < 80:
+            continue
+        if str(w.get("kCGWindowOwnerName", "")) == "Safari":
+            me = r
+            break
+        if int(w.get("kCGWindowOwnerPID", 0)) != own and str(w.get("kCGWindowOwnerName", "")).lower() not in ("tvor", "python", "python3"):
+            above.append(r)
+    if me is None:
+        return False
+    try:
+        return covered_fraction(me, above) <= 0.40
+    except Exception:
+        return True
+
+
 class Stop(Exception):
     """Základ pro výjimky, které se nesmí „spolknout“ v nástrojích."""
 
@@ -2813,6 +2851,19 @@ class Spider:
         except Exception:
             pass
 
+    def _sf_shown(self, sf):
+        """Vidí majitel okno Safari?  Když se přepnul jinam (Claude přes celou obrazovku…), pavouk nad cizí
+        aplikací nescrolluje ani neklepe – práce v Safari jde dál potichu (JavaScriptem)."""
+        now = time.monotonic()
+        c = getattr(self, "_shown_c", None)
+        if c and now - c[0] < 1.0:
+            return c[1]
+        v = safari_visible(sf)
+        self._shown_c = (now, v)
+        if not v and self.overlay.on:
+            self.overlay.send("think", on=True, kind="wait")      # čeká stranou, neukazuje nic přes cizí okno
+        return v
+
     def _sf_cookie(self, sf):
         """Cookie / souhlasové okno: pavouk doběhne přesně na tlačítko (Přijmout vše …) a klikne. True = zavřeno."""
         if sf.js_ok is False:
@@ -2827,7 +2878,10 @@ class Spider:
         if not isinstance(pt, dict):
             return False
         self.say("Cookies pryč: %s" % (pt.get("t") or "zavřít"))
-        self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(SF_CLICK_MARKED_JS))
+        if self._sf_shown(sf):
+            self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(SF_CLICK_MARKED_JS))
+        else:
+            sf.js(SF_CLICK_MARKED_JS)
         return True
 
     def _sf_click_link(self, sf, url):
@@ -2845,9 +2899,12 @@ class Spider:
             return False
         before, _ = sf.info()
         self.say(f"Klikám: {url[:70]}")
-        self.overlay.click(float(pt["x"]), float(pt["y"]),
-                           on_tap=lambda: sf.js("(function(){var a=document.querySelector('[data-tvor-target]');"
-                                                "if(a){a.click();return 1}return 0})()"))
+        js_click = ("(function(){var a=document.querySelector('[data-tvor-target]');"
+                    "if(a){a.click();return 1}return 0})()")
+        if self._sf_shown(sf):
+            self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(js_click))
+        else:
+            sf.js(js_click)
         t0 = time.monotonic()
         while time.monotonic() - t0 < 4:
             self.check_quit()
@@ -2878,6 +2935,11 @@ class Spider:
             if not d:
                 break
             dy = int(d.get("dy") or 0)
+            if not self._sf_shown(sf):                         # majitel kouká jinam: jen potichu posunout
+                if abs(dy) > 40:
+                    sf.scroll(dy)
+                out.append(d.get("text", ""))
+                continue
             if abs(dy) > 40:                                   # chapadlo se zapře a stránku k odstavci dotáhne
                 try:
                     x, y, w, h = sf.rect()
@@ -2897,7 +2959,7 @@ class Spider:
         self._last_query = query
         self.say(f"Hledám: {query}")
         results = []
-        if self.overlay.on:                    # dotaz viditelně „napíše“ na holografické klávesnici do adresního řádku
+        if self.overlay.on and self._sf_shown(sf):   # dotaz viditelně „napíše“ na holografické klávesnici
             try:
                 x, y, w, h = sf.rect()
                 self.overlay.send("type", id="uk-kbd", x=round(x + w * 0.32, 1), y=round(y + 22, 1),
@@ -2934,7 +2996,8 @@ class Spider:
             self.say(f"Jdu na: {url[:80]}")
             try:                                               # chapadlo do adresního řádku (tam se adresa píše)
                 x, y, w, h = sf.rect()
-                self.overlay.click(x + w * 0.5, y + 22, cmd="tap")
+                if self._sf_shown(sf):
+                    self.overlay.click(x + w * 0.5, y + 22, cmd="tap")
             except (Stop, SF.NotAllowed):
                 raise
             except Exception:
