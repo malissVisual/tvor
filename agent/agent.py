@@ -259,6 +259,9 @@ def system_for(policy=None):
         s.append("web_search sám 3 výsledky viditelně přečte a jejich texty ti vrátí v poli „read“ – pracuj s nimi. "
                  "Další stránky dočítej přes open_url nebo read_results. Crawl spouštěj s visible=true.")
         s.append("V odpovědi čísluj body 1., 2., 3. … a do sources dej jedno URL na položku, každé na nový řádek.")
+        s.append("Kartičky nálezů v doupěti vznikají SAMY: každá stránka, kterou otevřeš (open_url) nebo přečteš, se tam "
+                 "uloží – žádný další nástroj na to nepotřebuješ. Majitel chce stránky vidět otevřené: hlavní zdroj "
+                 "otevři přes open_url, ne jen z textu web_search.")
         s.append("Dlouhé stránky a PDF čti celé: když odpověď nástroje skončí „další část: read_more…“, "
                  "zavolej read_more, dokud části nedojdou. Celý web projdi nástrojem crawl (hloubka 1–2, "
                  "limit 10–40) a nálezy pak dočti přes open_url nebo read_more.")
@@ -806,6 +809,7 @@ COOKIE_JS = r"""(consentFrame) => {
     '[id*=gdpr i], [class*=gdpr i], [id*=cmp i], [class*=cmp i], [id*=privacy i], [class*=privacy i], ' +
     '[aria-modal=true], [role=dialog], [role=alertdialog]');
   const accept = ['přijmout vše', 'přijmout všechny', 'přijmout všechna', 'povolit vše', 'povolit všechny', 'souhlasím se vším',
+    'souhlasím se všemi', 'přijmout cookies', 'akceptovat vše', 'akceptovat', 'akceptuji', 'přijímám', 'ok, rozumím',
     'přijmout a zavřít', 'souhlasím a pokračovat', 'souhlasím', 'souhlas', 'souhlasit', 'přijmout', 'povolit', 'rozumím', 'beru na vědomí',
     'accept all', 'allow all', 'accept & continue', 'accept and continue', 'agree and continue', 'i agree', 'agree',
     'accept', 'allow', 'got it', 'i understand', 'alle akzeptieren', 'akzeptieren', 'zustimmen', 'ok', 'pokračovat', 'continue'];
@@ -2952,7 +2956,26 @@ class Spider:
                 time.sleep(0.25)
             self.overlay.click(float(d["x"]), float(d["y"]), cmd="tap")
             out.append(d.get("text", ""))
+        if out:
+            self._sf_park(sf)
         return [t for t in out if t]
+
+    def _sf_park(self, sf):
+        """Přečteno: pavouk uhne z textu na okraj okna (ne přes obsah, ne přes Dock), ať je stránka vidět."""
+        try:
+            x, y, w, h = sf.rect()
+            sw = (self.overlay.screen or screen_size())[0]
+            if x > 150:
+                px = x - 70
+            elif x + w + 150 < sw:
+                px = x + w + 70
+            else:
+                px = x + w - 40
+            self.overlay.walk(px, y + h * 0.30)
+        except (Stop, SF.NotAllowed):
+            raise
+        except Exception:
+            pass
 
     def _sf_search(self, sf, query):
         self.check_quit()
@@ -4738,7 +4761,8 @@ class App:
                 self.error = None
                 if plain:
                     self._after_task(task, self.answer)
-                    self._trener_po_ukolu(task, self.answer, "dokončeno")
+                    self._trener_po_ukolu(task, self.answer, "nedokončeno" if str((self.answer or {}).get("answer", ""))
+                                          .lstrip().startswith("⚠️") else "dokončeno")
                 if not night and self.answer and self.answer.get("answer"):
                     # paměť rozhovoru: jen zadání a hotová odpověď (bez nástrojů), posledních 6 výměn
                     self.history += [{"role": "user", "content": task},
@@ -4830,6 +4854,8 @@ class App:
             r, duvod = None, "dokončeno"
             try:
                 r = run_task(self.client, self.spider, ukol)
+                if r and str(r.get("answer", "")).lstrip().startswith("⚠️"):
+                    duvod = "nedokončeno (tvor sám hlásí, že úkol není hotový)"
             except TaskStopped:
                 raise                              # Esc = konec celého učení
             except Stop:
