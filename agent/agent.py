@@ -70,6 +70,11 @@ ROBOTS = os.getenv("SPIDER_ROBOTS", "1") != "0"
 SEARCH_LIMIT = int(os.getenv("SPIDER_SEARCH_LIMIT", "10"))
 VISIBLE = os.getenv("SPIDER_VISIBLE", "1") != "0"   # 1 = každé čtení je vidět v okně
 SEARCH_READ = int(os.getenv("SPIDER_SEARCH_READ", "3"))   # kolik výsledků hned viditelně přečíst
+HELPERS = os.getenv("SPIDER_HELPERS", "1") != "0"          # 1 = malí pavouci jako pomocníci
+HELPER_MAX = int(os.getenv("SPIDER_HELPER_MAX", "3"))      # nejvíc pomocníků naráz
+HELPER_MIN = int(os.getenv("SPIDER_HELPER_MIN", "4"))      # od kolika adres se pomocníci rozjedou
+HELPER_SIZE = os.getenv("SPIDER_HELPER_SIZE", "0.5")       # jak jsou malí
+LAUNCH = None                                              # nastaví main(): otevře okno prohlížeče
 NAV_TIMEOUT = 25000          # ms
 CLICK_NAV_WAIT = 8.0         # s – jak dlouho po kliku čekat, než se začne navigovat
 WALK_PX_S = 650.0            # výchozí rychlost chůze overlaye (spider_core.WALK_SPEED)
@@ -232,6 +237,8 @@ def system_for(policy=None):
                  "je → ověř fakta → finish s odpovědí a zdroji (URL). Dělej to i tehdy, když odpověď znáš z hlavy – "
                  "ověř ji a doplň čerstvými zdroji. HNED a bez nástrojů odpověz jen na pozdrav, poděkování, "
                  "krátkou konverzaci nebo otázku o sobě.")
+        s.append("Když je stránek víc, rozdělí je matka mezi malé pomocné pavouky – každý čte ve svém okně "
+                 "a okna jsou srovnaná na ploše, aby všechno bylo vidět.")
         s.append("web_search sám 3 výsledky viditelně přečte a jejich texty ti vrátí v poli „read“ – pracuj s nimi. "
                  "Další stránky dočítej přes open_url nebo read_results. Crawl spouštěj s visible=true.")
         s.append("V odpovědi čísluj body 1., 2., 3. … a do sources dej jedno URL na položku, každé na nový řádek.")
@@ -2159,23 +2166,92 @@ class Spider:
         except Exception:
             pass
 
+    def _helper_cells(self, n):
+        """Mřížka míst na obrazovce: doupě zůstává vlevo, okna se vejdou bez překryvu."""
+        sw, sh = screen_size(self.overlay)
+        left = DEN_RESERVED + 8
+        cols = 2 if n > 2 else 1
+        rows = max(1, -(-n // cols))
+        w = max(400, (sw - left - 16) // cols - 8)
+        h = max(280, (sh - 136) // rows - 8)
+        return [(left + (i % cols) * (w + 8), 38 + (i // cols) * (h + 8), w, h) for i in range(n)]
+
+    def _make_helper(self, cell):
+        """Malý pavouk s vlastním overlayem i vlastním oknem, postavený do své buňky."""
+        ov = Overlay()
+        host = BrowserHost(lambda: LAUNCH())
+        sp = Spider(host, ov)
+        try:
+            sp.overlay.size = 1.0
+            sp.begin()
+            sp._set_bounds(left=cell[0], top=cell[1], width=cell[2], height=cell[3])
+        except Exception as e:
+            console.print(f"[dim]pomocník se nepostavil: {str(e)[:80]}[/]")
+        return sp
+
+    def _close_helper(self, sp):
+        try:
+            sp.host.close()
+        except Exception:
+            pass
+        try:
+            if sp.overlay.proc is not None:
+                sp.overlay.proc.terminate()
+        except Exception:
+            pass
+
+    def _helpers_read(self, urls):
+        """Adresy rozdělí mezi sebe a malé pomocníky; každý čte ve svém okně. Vrací texty ve stejném pořadí."""
+        urls = list(urls)
+        if not (HELPERS and LAUNCH and len(urls) >= HELPER_MIN):
+            return [self.open(u) for u in urls]
+        n = min(HELPER_MAX, max(1, len(urls) - 1))
+        cells = self._helper_cells(n + 1)
+        try:
+            self._set_bounds(left=cells[0][0], top=cells[0][1], width=cells[0][2], height=cells[0][3])
+        except Exception:
+            pass
+        texts = [""] * len(urls)
+        share = -(-len(urls) // (n + 1))
+        groups = [(i, list(enumerate(urls))[i * share:(i + 1) * share]) for i in range(n + 1)]
+
+        def work(idx, cell, group):
+            sp = None
+            try:
+                if idx:
+                    self.note(f"pomocník {idx} nastupuje")
+                    sp = self._make_helper(cell)
+                for j, u in group:
+                    self.check_quit()
+                    self.note(f"[{idx or 'já'}] čtu {u[:80]}")
+                    try:
+                        texts[j] = (sp or self).open(u)
+                    except Stop:
+                        return
+                    except Exception as e:
+                        texts[j] = f"CHYBA: {str(e)[:120]}"
+            finally:
+                if sp is not None:
+                    self._close_helper(sp)
+
+        threads = []
+        for idx, cell, group in groups[1:]:
+            t = threading.Thread(target=work, args=(idx, cell, group), daemon=True)
+            t.start()
+            threads.append(t)
+        work(0, cells[0], groups[0][2])
+        for t in threads:
+            t.join()
+        self.note(f"pomocníci hotovi ({n})")
+        return texts
+
     def read_results(self, count=3):
         """Přečte první výsledky hledání viditelně a po jednom: dojde k odkazu, klikne, prolistuje, přečte."""
         items = list(self.last_results.values())[:max(1, int(count or 1))]
         if not items:
             return "Nemám uložené výsledky – nejdřív web_search."
-        out = []
-        for i, raw in enumerate(items, 1):
-            self.check_quit()
-            self.say(f"Čtu {i}/{len(items)}")
-            try:
-                out.append(self.open(raw))
-            except Stop:
-                raise
-            except Exception as e:
-                out.append(f"CHYBA u {raw}: {str(e)[:120]}")
-            time.sleep(0.7)
-        return "\n\n=====\n\n".join(out)
+        self.say(f"Čtu {len(items)} stránek")
+        return "\n\n=====\n\n".join(self._helpers_read(items))
 
     def crawl_visible(self, start, depth=2, limit=10, same_domain=True):
         """Crawl, u kterého je každá stránka vidět: tvor jde k odkazu, klikne, prolistuje, přečte."""
@@ -4302,6 +4378,8 @@ def main():
         with sync_playwright() as pw:
             routes = {}
             host = BrowserHost(lambda: launch(pw, routes, overlay_on=overlay.on, screen=screen_size(overlay)))
+            global LAUNCH
+            LAUNCH = lambda: launch(pw, routes, overlay_on=True, screen=screen_size(overlay))
             spider = Spider(host, overlay)
             key = os.getenv("ANTHROPIC_API_KEY", "").strip()
             try:
