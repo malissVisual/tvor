@@ -340,9 +340,39 @@ def blocked(src, text):
     return any(k in t for k in ("anomaly", "captcha", "unusual traffic", "are you a robot", "nejste robot"))
 
 
+CONSENT_LINE_RX = re.compile(
+    r"cookie|souhlas\w* se zpracov|zpracov[áa]n[íi]m? (osobn[íi]ch )?[úu]daj|osobn[íi]ch [úu]daj|nastaven[íi] soukrom|"
+    r"ochran\w* soukrom|personalizovan|partne[rř]\w* pro (soci[áa]ln|reklam|anal)|ident[iy]fik[áa]tor\w*|"
+    r"consent|gdpr|privacy|tracking|pou[žz][íi]v[áa]me cookies|zam[íi]tnout v[šs]e|odm[íi]tnout v[šs]e|"
+    r"p[řr]ijmout v[šs]e|podrobn[ée] nastaven[íi]|pouze nezbytn|jen nezbytn|rozum[íi]m a (p[řr]ij[íi]m|souhlas)", re.I)
+BUTTON_LINE_RX = re.compile(r"^(souhlas[íi]m|odm[íi]tnout|nastaven[íi]|podrobnosti|rozum[íi]m|zav[řr][íi]t|"
+                            r"p[řr]ijmout|ne,? d[ěe]kuji|v[íi]ce informac[íi]|accept|reject|×|✕)$", re.I)
+NOT_FOUND_RX = re.compile(r"\b404\b|str[áa]nk\w* (nebyla )?nenalezen|str[áa]nk\w* nebyla nalezena|str[áa]nka neexistuje|"
+                          r"tahle str[áa]nka u n[áa]s nen[íi]|tato str[áa]nka neexistuje|page not found|not found|"
+                          r"nenalezeno", re.I)
+
+
+def strip_consent(lines):
+    """Řádky cookie / souhlasových oken a jejich tlačítek pryč – nejsou to obsah stránky (záznam 16. 12.: nálezy
+    začínaly „Tato webová stránka používá cookies…“ a „Nastavení soukromí…“)."""
+    out = []
+    for ln in lines:
+        if ln and (BUTTON_LINE_RX.match(ln.strip(" .!")) or (len(ln) < 1500 and CONSENT_LINE_RX.search(ln))):
+            continue
+        out.append(ln)
+    return out
+
+
+def not_found(title, text):
+    """Stránka „nenalezeno“ (404) – podle titulku nebo začátku textu."""
+    head = " ".join(str(text or "").split())[:600]
+    return bool(NOT_FOUND_RX.search(str(title or ""))) or bool(
+        re.search(r"(chyba|error)\s*404|^404\b|str[áa]nk\w* (nebyla )?nenalezen|tahle str[áa]nka u n[áa]s nen[íi]|page not found", head, re.I))
+
+
 def clean_text(text, limit):
-    """Text stránky pro model: bez prázdných řádků navíc, zkrácený."""
-    lines = [" ".join(ln.split()) for ln in str(text or "").splitlines()]
+    """Text stránky pro model: bez prázdných řádků navíc, bez cookie lišt, zkrácený."""
+    lines = strip_consent([" ".join(ln.split()) for ln in str(text or "").splitlines()])
     out, blank = [], False
     for ln in lines:
         if ln:

@@ -39,6 +39,7 @@ from rich.tree import Tree
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import computer_agent as CA  # noqa: E402
+import pomocnici  # noqa: E402
 import dovednosti  # noqa: E402
 import nocni  # noqa: E402
 import obchod  # noqa: E402
@@ -84,6 +85,7 @@ COMPUTER_SETTLE = float(os.getenv("SPIDER_COMPUTER_SETTLE", "0.25"))    # s po a
 TOOL_NAMES_CS = {
     "web_search": "web_search (vyhledá na webu – dotaz napíšeš chapadly do vyhledávače)",
     "open_url": "open_url (otevře stránku a vrátí její text)",
+    "read_pages": "read_pages (pomocní pavouci přečtou víc stránek najednou – rychlé)",
     "list_apps": "list_apps (seznam nainstalovaných aplikací)",
     "open_app": "open_app (otevře aplikaci na Macu)",
     "find_files": "find_files (najde soubor/složku na Macu podle názvu a ukáže ji ve Finderu)",
@@ -102,6 +104,14 @@ TOOLS = [
         "name": "open_url",
         "description": "Otevře URL (ideálně z výsledků hledání) a vrátí čitelný text stránky.",
         "input_schema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+    },
+    {
+        "name": "read_pages",
+        "description": ("Pomocní pavouci přečtou NAJEDNOU (souběžně) až 8 stránek a vrátí text každé z nich – bez "
+                        "cookie lišt a menu. Použij, když potřebuješ víc zdrojů (porovnat články, ověřit z víc míst): "
+                        "je to mnohem rychlejší než open_url po jedné. URL ber z výsledků web_search."),
+        "input_schema": {"type": "object", "properties": {
+            "urls": {"type": "array", "items": {"type": "string"}, "maxItems": 8}}, "required": ["urls"]},
     },
     {
         "name": "list_apps",
@@ -182,7 +192,7 @@ def tools_for(policy=None):
     by = {t["name"]: t for t in TOOLS}
     out = []
     if pol.web:
-        out += [by["web_search"], by["open_url"]]
+        out += [by["web_search"], by["read_pages"], by["open_url"]]
     if pol.open_apps:
         out += [by["list_apps"], by["open_app"]]
     if pol.files:
@@ -203,8 +213,13 @@ def system_for(policy=None):
          "Nástroje: " + ", ".join(TOOL_NAMES_CS[n] for n in names) + ".",
          "Majitel tě chce VIDĚT pracovat na obrazovce – nestůj a jen nevypisuj text."]
     if pol.web:
-        s.append("U každé otázky a úkolu proto opravdu pracuj: web_search → open_url na 2–4 nejlepší zdroje → přečti "
-                 "je → ověř fakta → finish s odpovědí a zdroji (URL). Dělej to i tehdy, když odpověď znáš z hlavy – "
+        s.append("U každé otázky a úkolu proto opravdu pracuj: web_search → přečti nejlepší zdroje → ověř fakta → "
+                 "finish s odpovědí a zdroji (URL). Víc stránek najednou čti přes read_pages (pomocní pavouci, "
+                 "souběžně – rychlé); open_url použij na jednu stránku, kterou je potřeba ukázat nebo na ní něco "
+                 "udělat. Adresy NIKDY neodhaduj – otevírej jen URL z výsledků web_search nebo odkazy z přečtených "
+                 "stránek. Stránka 404 / „nenalezeno“ / s cookie textem místo obsahu není zdroj. Když úkol chce "
+                 "N zdrojů, dodej N různých skutečných článků (různé weby, žádné duplicity). Dělej to i tehdy, "
+                 "když odpověď znáš z hlavy – "
                  "ověř ji a doplň čerstvými zdroji. HNED a bez nástrojů odpověz jen na pozdrav, poděkování, "
                  "krátkou konverzaci nebo otázku o sobě.")
         s.append("Když nástroj selže, zkus to ještě jednou jinak (jiný dotaz, nebo rovnou open_url na adresu, "
@@ -261,7 +276,7 @@ def system_for(policy=None):
         s.append("Příspěvek připrav až ke zveřejnění; zveřejnění samo potvrdí majitel (okno Ano/Ne se ukáže samo). "
                  + where)
     s.append("Pracuj PLYNULE a mlč: mezi kroky nepiš žádný text ani komentáře – rovnou volej nástroje. Kde to jde, "
-             "zavolej víc nástrojů v jedné odpovědi (např. open_url na 2–3 nejlepší zdroje najednou). Nezastavuj "
+             "zavolej víc nástrojů v jedné odpovědi (např. read_pages na všechny vybrané zdroje najednou). Nezastavuj "
              "se a neptej se, pokud to není nutné; text napiš až na konci do finish.")
     s.append("Odpověď (finish) česky, krátce a k věci – pár vět nebo odrážek, žádné dlouhé slohy.")
     s.append("Nikdy netvrď, že je hotovo, když to není ověřené. U úkolu, kde se něco dělalo, dej do finish status "
@@ -303,7 +318,78 @@ class TaskStopped(Stop):
     """Stop / Esc: končí ÚKOL, ne aplikaci (na rozdíl od UserQuit)."""
 
 
-STOPPED_TEXT = "Zastaveno ⏹ – úkol jsem na tvůj pokyn přerušil."
+STOPPED_TEXT = "Zastaveno ⏹ – úkol jsem přerušil."
+NOT_FOUND_TEXT = ("⚠️ Stránka %s neexistuje (404 / nenalezeno). Adresy neodhaduj – otevírej jen URL, které vrátilo "
+                  "web_search (nebo odkazy z přečtené stránky). Tenhle zdroj nepočítej.")
+RESUME_HINT = "Rozdělanou práci si pamatuju – napiš „pokračuj“ a navážu."
+
+# ---------------------------------------------------------------------------------------------------------------
+#  Rozpracovaný úkol: když se úkol přeruší (Esc, Stop, chyba, limit kroků), tvor si pamatuje, co dělal a co už
+#  má, a „pokračuj“ / „dokonči to“ / „použij na to pomocníky“ na něj naváže.  (Záznam 16. 12.: po zastavení
+#  tvor na „pokračuj“ odpověděl „nemám žádný rozpracovaný úkol“ a ptal se, jaký byl ten první.)
+CONTINUE_RX = re.compile(r"\b(pokra[čc]uj\w*|dokon[čc]\w*|dod[ěe]l\w*|nedokon[čc]il\w*|nedod[ěe]lal\w*|nava[žz]\w*|"
+                         r"je[ďd] d[áa]l|d[áa]l|znovu|zkus to|ten prvn[íi]|prvn[íi] [úu]kol|p[ůu]vodn[íi]|"
+                         r"rozd[ěe]lan\w*|rozpracovan\w*|to sam[ée])\b", re.I)
+
+
+def note_progress(spider, title, url, kind):
+    """Nález / přečtená stránka do paměti rozpracovaného úkolu (bez duplicit, bez stránek „nenalezeno“)."""
+    pr = getattr(spider, "progress", None)
+    if not isinstance(pr, dict) or not url:
+        return
+    key = "read" if kind == "read" else "found"
+    lst = pr.setdefault(key, [])
+    if any(norm_url(u) == norm_url(url) for _, u in lst) or len(lst) >= 30:
+        return
+    lst.append((" ".join(str(title or "").split())[:120], str(url)[:500]))
+
+
+def progress_text(pr, limit=12):
+    """Co už tvor u přerušeného úkolu má – pro paměť rozhovoru a pro navázání."""
+    if not isinstance(pr, dict):
+        return ""
+    out = []
+    read = pr.get("read") or []
+    if read:
+        out.append("Přečtené stránky:\n" + "\n".join("- %s (%s)" % (t or u, u) for t, u in read[:limit]))
+    seen = {norm_url(u) for _, u in read}
+    found = [(t, u) for t, u in (pr.get("found") or []) if norm_url(u) not in seen]
+    if found:
+        out.append("Nalezené, ještě nepřečtené:\n" + "\n".join("- %s (%s)" % (t or u, u) for t, u in found[:limit]))
+    return "\n".join(out)
+
+
+def _merge_progress(a, b):
+    out = {"task": (a or {}).get("task") or (b or {}).get("task") or "", "read": [], "found": []}
+    for src in (a, b):
+        for key in ("read", "found"):
+            for t, u in (src or {}).get(key) or []:
+                if not any(norm_url(u) == norm_url(x) for _, x in out[key]):
+                    out[key].append((t, u))
+    return out
+
+
+def is_continue(msg):
+    """Krátká zpráva typu „pokračuj“, „dokonči to“, „nedokončil jsi ten první“."""
+    m = " ".join(str(msg or "").split())
+    return bool(m) and len(m) <= 120 and bool(CONTINUE_RX.search(m))
+
+
+def navaz(msg, unfinished):
+    """Zpráva majitele + rozpracovaný úkol → text úkolu pro model.  „pokračuj“ = pokračuj v něm; jiná zpráva
+    dostane rozpracovaný úkol jako kontext (třeba „použij pomocníky, ať je to rychlejší“ se týká jeho)."""
+    if not unfinished:
+        return msg
+    orig = unfinished["task"]
+    done = progress_text(unfinished.get("progress"))
+    why = unfinished.get("why") or "přerušeno"
+    ctx = ("Předchozí úkol „%s“ NENÍ dokončený (%s).%s" % (orig, why, ("\nCo už k němu mám:\n" + done) if done else ""))
+    if is_continue(msg):
+        return ("POKRAČUJ v přerušeném úkolu: „%s“.\n%s\nNavaž na to – co je hotové, nedělej znovu, a dotáhni "
+                "úkol do konce.%s" % (orig, ctx, ("\nMajitel k tomu napsal: „%s“" % msg) if msg.strip().lower()
+                                      not in ("pokračuj", "pokracuj") else ""))
+    return ("%s\n\n[Kontext pro tebe: %s Když se nová zpráva týká tohohle úkolu (jak ho dělat, čím pokračovat), "
+            "pokračuj v něm a dotáhni ho; když je to nový úkol, udělej nový.]" % (msg, ctx))
 
 
 def _clamp(v, lo, hi):
@@ -672,6 +758,35 @@ COOKIE_HIDE_JS = r"""() => {
     }
   }
   return n;
+}"""
+
+POPUP_JS = r"""() => {
+  // Vyskakovací okno, které zakrývá stránku (newsletter, sleva, dárkový poukaz, kolo štěstí, „Sváteční provoz“):
+  // zavřít ho tlačítkem ×/Zavřít/Ne, děkuji/Rozumím uvnitř.  Jen okna přes velkou část obrazovky.  → popisek | null
+  if (!document.body) return null;
+  const W = innerWidth, H = innerHeight;
+  const vis = e => { const r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false;
+    const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
+  const words = ['ne, děkuji', 'ne děkuji', 'nemám zájem', 'zavřít', 'close', '×', '✕', '✖', 'x', 'rozumím',
+    'beru na vědomí', 'později', 'teď ne', 'no thanks', 'dismiss', 'zavřít okno'];
+  const lab = e => (e.getAttribute('aria-label') || e.innerText || e.value || e.title || '').trim().toLowerCase().replace(/\s+/g, ' ');
+  const boxes = [...document.querySelectorAll('[role=dialog], [aria-modal=true], dialog[open], body *')].slice(0, 5000).filter(e => {
+    const cs = getComputedStyle(e);
+    if (cs.display === 'none' || cs.visibility === 'hidden') return false;
+    if (!(cs.position === 'fixed' || e.getAttribute('aria-modal') === 'true' || /dialog/.test(e.getAttribute('role') || '') || e.tagName === 'DIALOG')) return false;
+    const r = e.getBoundingClientRect();
+    return r.width * r.height > W * H * 0.15 && r.width > 200 && r.height > 150;
+  });
+  for (const box of boxes) {
+    const btns = [...box.querySelectorAll('button, [role=button], a, span, div, svg')].filter(vis).slice(0, 400);
+    for (const w of words) {
+      const b = btns.find(b => { const t = lab(b); return t === w || (t.length < 30 && w.length > 3 && t.startsWith(w + ' ')); });
+      if (b) { (b.closest('button, a, [role=button]') || b).click(); return lab(b); }
+    }
+    const x = btns.find(b => /(^|[-_ ])(close|zavrit|dismiss)([-_ ]|$)/i.test(String(b.className && b.className.baseVal !== undefined ? b.className.baseVal : b.className) + ' ' + (b.id || '')));
+    if (x) { (x.closest('button, a, [role=button]') || x).click(); return 'close'; }
+  }
+  return null;
 }"""
 
 FIND_LINK_JS = r"""([cands, real]) => {
@@ -1761,6 +1876,7 @@ class Spider:
         self.search_log = []            # (vyhledávač, "form" | "url") – jak se hledalo
         self.esc_ok = False             # běží globální Esc (App) → jinak jen tlačítko Stop
         self._mood = None
+        self.progress = None            # rozpracovaný úkol: {"task", "read": [(titulek, url)], "found": […]}
 
     def mood(self, mood):
         """Nálada tvora (overlay: happy | confused | focused | neutral) – posílá se jen změna."""
@@ -2093,6 +2209,7 @@ class Spider:
     def stash(self, title, url, snippet="", kind=None):
         """Nález do doupěte: kartička v okně tvora (titulek, web, úryvek) a kapka, kterou tam tvor hodí.
         kind: "found" = výsledek hledání, "read" = přečtená stránka. Jen ozdoba – nikdy nesmí shodit úkol."""
+        note_progress(self, title, url, kind)
         ov = self.overlay
         try:
             if not ov.panel:
@@ -2334,13 +2451,38 @@ class Spider:
 
     CONSENT_RX = re.compile(r"cookie|souhlas|partner|osobn[íi]ch? [úu]daj|soukrom|consent|privacy|gdpr", re.I)
 
-    def _sf_consent(self, sf, title):
+    POPUP_RX = re.compile(r"newsletter|odeb[íi]r|slev\w*|d[áa]rk\w*|poukaz|v[ýy]hr\w*|sv[áa]te[čc]n[íi] provoz|"
+                          r"e-?mail|ne,? d[ěe]kuji|rozum[íi]m|zav[řr][íi]t", re.I)
+
+    def _sf_popup(self, sf, title, text=None):
+        """Vyskakovací okno v tvorově okně Safari bez JavaScriptu: zavřít přes přístupnost (×, Ne, děkuji…)."""
+        if not D.IS_MAC or HEADLESS or os.getenv("SPIDER_NO_CONSENT_AX") == "1" or not title:
+            return None
+        try:
+            if not self.POPUP_RX.search((text if text is not None else sf.text())[:20000]):
+                return None
+            pid = int(subprocess.run(["pgrep", "-xn", "Safari"], capture_output=True, text=True,
+                                     timeout=3).stdout.split()[0])
+            if self._cg_desk is None:
+                self._cg_desk = D.get_desktop()
+            hit = self._cg_desk.press_popup_close(pid, title)
+            if hit:
+                dlog("safari: vyskakovací okno zavřeno:", hit)
+                time.sleep(0.4)
+            return hit
+        except (Stop, SF.NotAllowed):
+            raise
+        except Exception as e:
+            dlog("safari: vyskakovací okno nejde zavřít:", e)
+            return None
+
+    def _sf_consent(self, sf, title, text=None):
         """Cookie / souhlasové okno v Safari bez „JavaScriptu z Apple Events“: najde tlačítko (přijmout vše, jinak
         odmítnout) ve stromu přístupnosti a stiskne ho. Potřebuje jen Zpřístupnění; když chybí, nic se neděje."""
         if not D.IS_MAC or HEADLESS or os.getenv("SPIDER_NO_CONSENT_AX") == "1":
             return None
         try:
-            if not self.CONSENT_RX.search(sf.text()[:20000]):
+            if not self.CONSENT_RX.search((text if text is not None else sf.text())[:20000]):
                 return None
             pid = int(subprocess.run(["pgrep", "-xn", "Safari"], capture_output=True, text=True,
                                      timeout=3).stdout.split()[0])
@@ -2397,18 +2539,26 @@ class Spider:
         self.say(f"Jdu na: {url[:80]}")
         sf.open(url)
         self._sf_tap(sf, 0.5, 0.07)
-        try:                                                   # cookie lišta pryč (jen když Safari dovolí JavaScript)
+        try:                                                   # cookie lišta a vyskakovací okna pryč (JavaScript)
             sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()" % COOKIE_JS)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % COOKIE_HIDE_JS)
+            sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % POPUP_JS)
         except (Stop, SF.NotAllowed):
             raise
         except Exception:
             pass
         now_url, title = sf.info()
-        if sf.js_ok is not True:                               # bez JavaScriptu: tlačítko souhlasu přes přístupnost
-            self._sf_consent(sf, title)
+        raw = sf.text()
+        if sf.js_ok is not True:                               # Safari nedovolí JavaScript → přes přístupnost:
+            if self._sf_consent(sf, title, raw):               # tlačítko souhlasu (i „Rozumím a přijímám“ …)
+                raw = sf.text()
+            if self._sf_popup(sf, title, raw):                 # a vyskakovací okno (×, Ne, děkuji, Rozumím)
+                raw = sf.text()
+        if SF.not_found(title, raw):                           # vymyšlená / mrtvá adresa: žádný „nález“
+            self.say("Tahle stránka neexistuje (404)")
+            return NOT_FOUND_TEXT % (now_url or url)
         self.say(f"Čtu: {title[:80] or url[:80]}")
-        text = SF.clean_text(sf.text(), PAGE_CHARS)
+        text = SF.clean_text(raw, PAGE_CHARS)
         x, y, w, h = sf.rect()
         for _ in range(3):                                     # čte: chapadlo táhne stránku (posun, když ho Safari dovolí)
             self.check_quit()
@@ -2669,15 +2819,50 @@ class Spider:
             title = self.page.title()
         except Exception:
             pass
+        self._js(POPUP_JS, None, None)                 # newsletter / sleva / oznámení přes stránku pryč
+        raw = self._js(TEXT_JS, None, "") or ""
+        if SF.not_found(title, raw):                   # vymyšlená / mrtvá adresa: žádný „nález“
+            self.say("Tahle stránka neexistuje (404)")
+            return NOT_FOUND_TEXT % self.page.url
         self.say(f"Čtu: {title[:80] or url[:80]}")
         self._read_visually()
-        text = self._js(TEXT_JS, None, "") or ""
+        text = self._js(TEXT_JS, None, "") or raw
+        text = " ".join(SF.strip_consent(text.splitlines()))
         text = " ".join(text.split())[:PAGE_CHARS]
         self.stash(title or url, self.page.url, text, kind="read")      # přečtená stránka → nález do doupěte
         (self._last_search or self.tree).add(f"[green]📄 {title[:70] or url}[/] [dim]{url[:70]}[/]")
         if not text:
             return f"TITLE: {title}\nURL: {self.page.url}\n\n(Stránka nemá žádný čitelný text.)"
         return f"TITLE: {title}\nURL: {self.page.url}\n\n{text}"
+
+    # ---------- nástroj: pomocní pavouci (víc stránek najednou) ----------
+    def read_pages(self, urls):
+        d, why = POLICY.check({"kind": "web"})
+        if d == permissions.DENY:
+            self.mood("confused")
+            return f"Zamítnuto: {why}"
+        urls = [u for u in urls if str(u).strip()][:pomocnici.MAX_PAGES]
+        if not urls:
+            return "Chyba: read_pages potřebuje seznam URL."
+        n = len(urls)
+        self.say("Pouštím %d %s – čtou souběžně" % (n, "pomocného pavouka" if n == 1 else "pomocné pavouky"
+                                                     if n < 5 else "pomocných pavouků"))
+        done = [0]
+
+        def one(r):
+            done[0] += 1
+            try:
+                self.note("Pomocní pavouci: %d/%d hotovo" % (done[0], n))
+            except Stop:
+                pass
+            if not r["error"]:
+                self.stash(r["title"] or r["final_url"], r["final_url"], r["text"], kind="read")
+                (self._last_search or self.tree).add(f"[green]📄 {r['title'][:70] or r['final_url']}[/] "
+                                                     f"[dim]{r['final_url'][:70]}[/]")
+
+        res = pomocnici.read_many(urls, limit=PAGE_CHARS, on_done=one, stop=_stopping)
+        self.check_quit()
+        return pomocnici.report(res)
 
     def _click_target(self, url):
         sel = '[data-spider-target="1"]'
@@ -3268,7 +3453,7 @@ FAST_MODEL = os.getenv("SPIDER_FAST_MODEL", "claude-haiku-5-5").strip()
 SAM_KAZDYCH_H = float(os.getenv("PRODEJ_SAM_KAZDYCH_H", "3") or 0)   # 0 = sám od sebe nepracovat
 ROUTING = os.getenv("SPIDER_ROUTING", "1").strip().lower() not in ("0", "off", "ne", "false", "")
 # Kroky, které jsou jen „rutina“ (hledat, otevřít, číst, projít složku) – další krok po nich zvládne levný model.
-ROUTINE_TOOLS = {"web_search", "open_url", "find_files", "list_apps", "open_app", "kontakty", "precti_soubor"}
+ROUTINE_TOOLS = {"web_search", "open_url", "read_pages", "find_files", "list_apps", "open_app", "kontakty", "precti_soubor"}
 CHECK_EVERY = 4              # každý 4. krok rozhoduje silný model i po rutině
 _REJECTED = set()            # modely, které nastavení přemýšlení odmítly (400) – jen pro ně se posílá bez něj
 
@@ -3443,6 +3628,8 @@ def _run_task(client, spider, task, history=None, extra=None):
     POLICY.publish_task = extra is None and publish_task(task, history)   # obchodník: vše jen s potvrzením
     spider.tree = Tree(f"[bold magenta]🕷️ {task}[/]")
     spider._last_search = None
+    if extra is None:                                # paměť rozpracovaného úkolu (navázání po přerušení)
+        spider.progress = {"task": task, "read": [], "found": []}
     spider.busy = True
     visited = []
     messages = list(history or []) + [{"role": "user", "content": task}]
@@ -3515,6 +3702,10 @@ def _run_task(client, spider, task, history=None, extra=None):
                         elif name == "open_url":
                             visited.append(args.get("url", ""))
                             out = spider.open(str(args.get("url", "")))
+                        elif name == "read_pages":
+                            urls = args.get("urls") if isinstance(args.get("urls"), list) else []
+                            visited.extend(str(u) for u in urls)
+                            out = spider.read_pages([str(u) for u in urls])
                         elif name == "list_apps":
                             out = spider.list_apps()
                         elif name == "open_app":
@@ -3795,6 +3986,7 @@ class App:
         self.stopped = False
         self.tasks_done = 0
         self.history = []                   # paměť rozhovoru (zadání + odpovědi) pro navazující zprávy
+        self.unfinished = None              # přerušený úkol {"task", "progress", "why", "age"} → „pokračuj“ naváže
         self.running = False
         self._esc = None
         self._mood_reset = None
@@ -3926,6 +4118,7 @@ class App:
         self._mood_reset = None
         self._idle_since = time.monotonic()
         self.spider.mood("focused")
+        plain = False                              # běžný úkol (ne příkaz) → paměť rozpracovaného úkolu
         try:
             try:
                 night = nocni.prikaz(task)         # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
@@ -3952,16 +4145,22 @@ class App:
                     self.answer = obchod.proved(biz, self.client, self.spider, run_task)
                     night = biz                    # ani tohle nepatří do paměti běžného rozhovoru
                 else:
-                    self.answer = run_task(self.client, self.spider, task, history=self.history)
+                    plain = True
+                    self.answer = run_task(self.client, self.spider, navaz(task, self.unfinished),
+                                           history=self.history)
                 self.error = None
+                if plain:
+                    self._after_task(task, self.answer)
                 if not night and self.answer and self.answer.get("answer"):
                     # paměť rozhovoru: jen zadání a hotová odpověď (bez nástrojů), posledních 6 výměn
                     self.history += [{"role": "user", "content": task},
                                      {"role": "assistant", "content": str(self.answer["answer"])[:4000]}]
                     self.history = self.history[-12:]
-            except TaskStopped:                    # před UserQuit: Stop končí úkol, ne aplikaci
+            except TaskStopped as e:               # před UserQuit: Stop končí úkol, ne aplikaci
                 self.answer, self.error, self.stopped = None, STOPPED_TEXT, True
                 console.print("[yellow]⏹  Zastaveno (Stop/Esc).[/]")
+                if plain:
+                    self._remember_unfinished(task, str(e) or CA.STOP_WHY[0] or "zastaveno")
             except UserQuit:
                 raise
             except BrowserClosed:
@@ -3969,12 +4168,16 @@ class App:
                     raise
                 self.answer, self.error = None, "Prohlížeč byl zavřen – úkol jsem přerušil."
                 self.host.close()
+                if plain:
+                    self._remember_unfinished(task, "zavřený prohlížeč")
             except Exception as e:
                 kind, msg = describe_error(e)
                 if kind == "auth":
                     self.client = None
                 self.answer, self.error = None, msg
                 console.print(f"[red]{msg}[/]")
+                if plain:
+                    self._remember_unfinished(task, "chyba: " + msg[:120])
         finally:
             self.running = False
             PAUSER.task_on = False
@@ -3986,6 +4189,32 @@ class App:
         self.spider.mood("happy" if self.answer else ("neutral" if self.stopped else "confused"))
         self._mood_reset = time.monotonic() + MOOD_HOLD
         self.tasks_done += 1
+
+    def _remember_unfinished(self, msg, why):
+        """Úkol se přerušil → zapamatovat si ho (i s tím, co už je přečtené) a dát ho do paměti rozhovoru."""
+        prev = self.unfinished
+        pr = getattr(self.spider, "progress", None)
+        orig = msg
+        if prev:                                   # přerušené navázání = pořád ten původní úkol (+ nový pokyn)
+            orig = prev["task"] if is_continue(msg) else "%s – %s" % (prev["task"], msg)
+            pr = _merge_progress(prev.get("progress"), pr)
+        self.unfinished = {"task": orig, "progress": pr if isinstance(pr, dict) else None, "why": why, "age": 0}
+        done = progress_text(self.unfinished["progress"], limit=8)
+        self.history += [{"role": "user", "content": msg},
+                         {"role": "assistant", "content": ("⏹ Úkol „%s“ jsem NEDOKONČIL (%s). %s" % (
+                             orig, why, ("Zatím mám:\n" + done) if done else "Zatím nemám nic použitelného."))[:4000]}]
+        self.history = self.history[-12:]
+        dlog("rozpracovaný úkol:", orig, "|", why)
+
+    def _after_task(self, msg, answer):
+        """Dokončený úkol: „pokračuj“ rozpracovaný úkol uzavře; jinak se na něj zapomene po dvou dokončených úkolech."""
+        u = self.unfinished
+        if not u or not answer:
+            return
+        if is_continue(msg) or u.get("age", 0) >= 1:
+            self.unfinished = None
+        else:
+            u["age"] = u.get("age", 0) + 1
 
     # ---------- panel overlaye ----------
     def serve_panel(self, initial_task=None, max_tasks=None):
@@ -4058,7 +4287,7 @@ class App:
                 ov.answer(self.answer["answer"], self.answer.get("sources"))
             elif self.stopped:
                 ov.status("Zastaveno ⏹")
-                ov.answer(STOPPED_TEXT, [])
+                ov.answer(STOPPED_TEXT + (" " + RESUME_HINT if self.unfinished else ""), [])
             elif self.client is None:
                 key_error = self.error
             else:

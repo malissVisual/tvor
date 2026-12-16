@@ -147,7 +147,7 @@ def _zmekci(duvod):
 # ---------------------------------------------------------------- druhy akcí
 KIND_ALIASES = {
     "left_click": "click", "left_click_drag": "drag", "mouse_move": "move",
-    "left_mouse_down": "mouse_down", "left_mouse_up": "mouse_up", "open_url": "web", "web_search": "web",
+    "left_mouse_down": "mouse_down", "left_mouse_up": "mouse_up", "open_url": "web", "web_search": "web", "read_pages": "web",
 }
 OBSERVE = frozenset({"screenshot", "zoom", "cursor_position", "wait"})
 CLICKS = frozenset({"click", "double_click", "right_click", "middle_click", "triple_click", "mouse_down", "mouse_up"})

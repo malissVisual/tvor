@@ -286,7 +286,8 @@ class Executor:
     def __init__(self, policy, desktop=None, visual_cb=None, confirm_cb=None, stop_event=None, *,
                  settle=0.25, settle_max=2.0, max_long_side=D.MAX_LONG_SIDE, max_pixels=None, own_pids=(), open_app_cb=None,
                  resolve_app_cb=None, list_apps_cb=None, log_cb=None, point_before_confirm=True,
-                 takeover_px=60.0, app_settle=1.5, sleep=time.sleep, pause_cb=None):
+                 takeover_px=60.0, takeover_rest=1.5, takeover_max=30.0, app_settle=1.5, sleep=time.sleep,
+                 pause_cb=None):
         self.policy = policy
         self._desktop = desktop
         self.visual_cb = visual_cb
@@ -304,6 +305,9 @@ class Executor:
         self.log_cb = log_cb
         self.point_before_confirm = point_before_confirm
         self.takeover_px = takeover_px
+        self.takeover_rest = takeover_rest  # jak dlouho musí myš stát, než tvor po majitelovi pokračuje (s)
+        self.takeover_max = takeover_max    # déle nečeká – pokračuje (Esc/Stop úkol zastaví kdykoli)
+        self.owner_moved = 0
         self.sleep = sleep
         self.geometry = None
         self.log = []
@@ -475,20 +479,42 @@ class Executor:
         return out
 
     def _check_takeover(self):
-        """Majitel sáhl na myš (kurzor je jinde, než ho tvor nechal) → tvor přestane."""
+        """Majitel sáhl na myš (kurzor je jinde, než ho tvor nechal) → tvor NEKONČÍ, jen počká, až majitel myš
+        pustí (kurzor chvíli stojí), a pokračuje.  Dřív to úkol zabilo a tvor pak hlásil „přerušeno na tvůj
+        pokyn“, i když majitel jen sáhl na myš (záznam 16. 12.).  Zastavit úkol jde dál Esc / Stop.
+        SPIDER_TAKEOVER=stop vrátí staré chování (konec úkolu)."""
         if PAUSE.is_set():
             return                                    # pauza: myš je teď majitelova, úkol ale běží dál
         if not self.takeover_px or self._last_cursor is None:
             return
         cur = self._safe(self.desktop.cursor_position)
-        if not cur:
+        if not cur or not self._moved(cur, self._last_cursor):
             return
-        if math.hypot(cur[0] - self._last_cursor[0], cur[1] - self._last_cursor[1]) > self.takeover_px:
+        if os.getenv("SPIDER_TAKEOVER") == "stop":
             self.stop_reason = "Majitel pohnul myší – tvor přestal, aby nepřekážel."
             STOP_WHY[0] = "kurzor se pohnul o %.0f bodů (%s → %s)" % (
                 math.hypot(cur[0] - self._last_cursor[0], cur[1] - self._last_cursor[1]), self._last_cursor, cur)
             self.stop_event.set()
             raise StopRequested(self.stop_reason)
+        self._note({"action": "owner_mouse", "from": self._last_cursor, "to": cur})
+        waited, still, last = 0.0, 0.0, cur
+        while still < self.takeover_rest and waited < self.takeover_max:
+            self._check_stop()
+            if PAUSE.is_set():                        # majitel mezitím dal pauzu mezerníkem → řeší ji _paused
+                break
+            self.sleep(0.25)
+            waited += 0.25
+            now = self._safe(self.desktop.cursor_position) or last
+            if self._moved(now, last, 3.0):
+                still, last = 0.0, now
+            else:
+                still += 0.25
+        self.owner_moved += 1
+        self._remember_cursor()
+        self._check_stop()
+
+    def _moved(self, a, b, px=None):
+        return math.hypot(a[0] - b[0], a[1] - b[1]) > (self.takeover_px if px is None else px)
 
     def _coord(self, v, what="coordinate"):
         g = self.geometry

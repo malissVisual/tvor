@@ -490,6 +490,45 @@ def open_privacy_pane(kind):
 
 
 # ============================================================ plocha
+# ---------------- popisky tlačítek souhlasových a vyskakovacích oken (čisté funkce – testovatelné)
+CONSENT_ACCEPT = ("přijmout vše", "přijmout všechny", "přijmout všechna", "povolit vše", "povolit všechny",
+                  "souhlasím se vším", "přijmout a zavřít", "souhlasím a pokračovat", "rozumím a přijímám",
+                  "rozumím a souhlasím", "souhlasím", "přijmout", "souhlas a zavřít", "rozumím", "accept all",
+                  "allow all", "accept and continue", "i agree", "agree", "accept", "ok, rozumím")
+CONSENT_REJECT = ("odmítnout vše", "odmítnout", "nesouhlasím", "pouze nezbytné", "jen nezbytné", "reject all",
+                  "reject", "decline all", "decline")
+POPUP_CLOSE = ("ne, děkuji", "ne děkuji", "nemám zájem", "zavřít", "zavřít okno", "close", "×", "✕", "✖",
+               "rozumím", "beru na vědomí", "později", "teď ne", "no thanks", "dismiss")
+
+
+def _label(t):
+    return " ".join(str(t or "").split()).lower().strip(" .!")
+
+
+def _rank(t, words):
+    t = _label(t)
+    if not t:
+        return None
+    for i, w in enumerate(words):
+        if t == w or (len(t) < 34 and len(w) > 3 and t.startswith(w + " ")):
+            return i
+    return None
+
+
+def consent_rank(t):
+    """Popisek tlačítka → pořadí (menší = lepší) pro souhlasové okno, nebo None.  Přijmout má přednost."""
+    r = _rank(t, CONSENT_ACCEPT)
+    if r is not None:
+        return r
+    r = _rank(t, CONSENT_REJECT)
+    return None if r is None else 100 + r
+
+
+def popup_rank(t):
+    """Popisek → pořadí pro zavření vyskakovacího okna (newsletter, sleva, dárky, oznámení), nebo None."""
+    return _rank(t, POPUP_CLOSE)
+
+
 class MacDesktop:
     """Skutečná plocha macOS. Všechny souřadnice v bodech (top-left hlavního displeje)."""
 
@@ -798,32 +837,50 @@ class MacDesktop:
             self.m.release(*keep)
             self.m.release(win, app)
 
-    # ---------------- cookie / souhlasová okna bez JavaScriptu (Safari bez „JavaScript z Apple Events“)
-    CONSENT_ACCEPT = ("přijmout vše", "přijmout všechny", "přijmout všechna", "povolit vše", "povolit všechny",
-                      "souhlasím se vším", "přijmout a zavřít", "souhlasím a pokračovat", "souhlasím", "přijmout",
-                      "souhlas a zavřít", "rozumím", "accept all", "allow all", "accept and continue", "i agree",
-                      "agree", "accept", "ok, rozumím")
-    CONSENT_REJECT = ("odmítnout vše", "odmítnout", "nesouhlasím", "reject all", "reject", "decline all", "decline")
+    # ---------------- cookie / souhlasová a vyskakovací okna bez JavaScriptu (Safari bez „JavaScript z Apple Events“)
+    CONSENT_ACCEPT = CONSENT_ACCEPT
+    CONSENT_REJECT = CONSENT_REJECT
 
     def press_consent_button(self, pid, window_title=None, max_nodes=6000, deadline_s=4.0):
         """Najde ve stromu přístupnosti okna aplikace (pid) tlačítko souhlasového okna (přijmout vše, jinak
         odmítnout) a stiskne ho (AXPress) – bez myši a bez JavaScriptu.  → popisek tlačítka, nebo None."""
+        return self.press_button(pid, consent_rank, window_title, max_nodes, deadline_s)
+
+    def press_popup_close(self, pid, window_title, max_nodes=6000, deadline_s=2.0):
+        """Vyskakovací okno (newsletter, sleva, „Ne, děkuji“, ×, „Rozumím“): zavře ho tlačítkem ve stromu
+        přístupnosti.  Jen v okně s titulkem window_title (tvorovo okno) – majitelova okna nechá být."""
+        if not window_title:
+            return None
+        return self.press_button(pid, popup_rank, window_title, max_nodes, deadline_s, strict_title=True)
+
+    def press_button(self, pid, rank_fn, window_title=None, max_nodes=6000, deadline_s=4.0, strict_title=False):
+        """Projde strom přístupnosti a stiskne tlačítko / odkaz s nejlepším pořadím rank_fn(popisek) (None =
+        nehodí se).  Popisek = AXTitle, AXDescription, AXValue, jinak text uvnitř (webová tlačítka v Safari).
+        Okno s titulkem window_title má přednost; strict_title = jiná okna vůbec."""
         import time as _t
         app = self._app_element(pid)
         if not app:
             return None
         end = _t.monotonic() + deadline_s
-        found = {}                                     # slovo → (pořadí, prvek) – prvky drží pole, ze kterých jsou
+        best = [None, None, None]                      # pořadí, prvek, popisek
         keep = []                                      # pole dětí uvolníme až na konci
         seen = [0]
-        words = [(w, i) for i, w in enumerate(self.CONSENT_ACCEPT)] + \
-                [(w, 100 + i) for i, w in enumerate(self.CONSENT_REJECT)]
 
-        def label(el):
-            for attr in ("AXTitle", "AXDescription"):
+        def inner_text(el, depth=0):
+            if depth > 3:
+                return ""
+            for attr in ("AXValue", "AXTitle", "AXDescription"):
                 t = self._ax_str(el, attr)
                 if t and t.strip():
-                    return " ".join(t.split()).lower()
+                    return t
+            kids = self._ax_copy(el, "AXChildren")
+            if not kids:
+                return ""
+            keep.append(kids)
+            for i in range(min(self.m.cf.CFArrayGetCount(kids), 4)):
+                t = inner_text(self.m.cf.CFArrayGetValueAtIndex(kids, i), depth + 1)
+                if t:
+                    return t
             return ""
 
         def walk(el, depth):
@@ -831,10 +888,10 @@ class MacDesktop:
                 return
             seen[0] += 1
             if self._ax_str(el, "AXRole") in ("AXButton", "AXLink"):
-                t = label(el)
-                for w, rank in words:
-                    if t == w and (w not in found or rank < found[w][0]):
-                        found[w] = (rank, el)
+                t = inner_text(el)
+                r = rank_fn(t)
+                if r is not None and (best[0] is None or r < best[0]):
+                    best[:] = [r, el, " ".join(t.split()).lower()]
                 return
             kids = self._ax_copy(el, "AXChildren")
             if not kids:
@@ -847,19 +904,19 @@ class MacDesktop:
         try:
             if wins:
                 n = self.m.cf.CFArrayGetCount(wins)
+                title = lambda i: (self._ax_str(self.m.cf.CFArrayGetValueAtIndex(wins, i), "AXTitle") or "").strip()
                 order = list(range(n))
                 if window_title:                       # tvorovo okno napřed (podle titulku stránky)
-                    order.sort(key=lambda i: 0 if (self._ax_str(self.m.cf.CFArrayGetValueAtIndex(wins, i), "AXTitle")
-                                                   or "").strip() == window_title.strip() else 1)
+                    mine = [i for i in order if title(i) == window_title.strip()]
+                    order = mine if strict_title else mine + [i for i in order if i not in mine]
                 for i in order[:3]:
                     walk(self.m.cf.CFArrayGetValueAtIndex(wins, i), 0)
-                    if found:
+                    if best[1] is not None:
                         break
-            if not found:
+            if best[1] is None:
                 return None
-            w, (rank, el) = min(found.items(), key=lambda kv: kv[1][0])
-            ok = self.m.ax.AXUIElementPerformAction(el, self.m.cfstr("AXPress")) == 0
-            return w if ok else None
+            ok = self.m.ax.AXUIElementPerformAction(best[1], self.m.cfstr("AXPress")) == 0
+            return best[2] if ok else None
         finally:
             self.m.release(*keep)
             self.m.release(wins, app)
