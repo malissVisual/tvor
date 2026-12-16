@@ -1868,6 +1868,18 @@ def real_url(href):
     return href
 
 
+SF_COOKIE_FIND_JS = (COOKIE_JS
+    .replace("if (!document.documentElement) return null;",
+             "if (!document.documentElement) return null;\n"
+             "  const __mark = e => { document.querySelectorAll('[data-tvor-target]').forEach(x => x.removeAttribute('data-tvor-target'));\n"
+             "    e.setAttribute('data-tvor-target', '1'); const r = e.getBoundingClientRect();\n"
+             "    return JSON.stringify({x: screenX + (outerWidth - innerWidth) / 2 + r.left + r.width / 2,\n"
+             "                           y: screenY + (outerHeight - innerHeight) + r.top + r.height / 2,\n"
+             "                           t: (e.innerText || e.value || '').trim().slice(0, 40)}); };", 1)
+    .replace("if (e && vis(e)) { e.click(); return s; }", "if (e && vis(e)) return __mark(e);", 1)
+    .replace("if (b) { const t = txt(b); b.click(); return t; }", "if (b) return __mark(b);", 1))
+SF_CLICK_MARKED_JS = "(function(){var a=document.querySelector('[data-tvor-target]');if(a){a.click();return 1}return 0})()"
+
 SF_LINK_JS = r"""(function(cands){
   // odkaz na cílovou adresu na aktuální stránce (výsledky hledání …) → posunout do středu, označit, vrátit bod na obrazovce
   const n = u => { try { const p = new URL(u, location.href); return (p.host.replace(/^www\./, '') + p.pathname.replace(/\/$/, '') + p.search).toLowerCase(); } catch (e) { return String(u).toLowerCase(); } };
@@ -1895,11 +1907,12 @@ SF_KEY_JS = r"""(function(words, i){
   }
   const e = window.__tvorKeys[i];
   if (!e) return '';
-  e.scrollIntoView({block: 'center', behavior: 'smooth'});
   e.style.setProperty('background', 'rgba(120, 255, 170, .28)', 'important');
   e.style.setProperty('outline', '2px solid rgba(60, 200, 120, .8)', 'important');
   const r = e.getBoundingClientRect();
-  return JSON.stringify({x: screenX + (outerWidth - innerWidth) / 2 + r.left + Math.min(r.width * 0.2, 60),
+  // dy = o kolik musí chapadlo stránku posunout, aby byl odstavec uprostřed (posun udělá tvor, ne skok)
+  return JSON.stringify({dy: Math.round(r.top + r.height / 2 - innerHeight / 2),
+                         x: screenX + (outerWidth - innerWidth) / 2 + r.left + Math.min(r.width * 0.2, 60),
                          y: screenY + (outerHeight - innerHeight) + innerHeight / 2, text: e.innerText.trim().slice(0, 600)});
 })(%s, %d)"""
 
@@ -2748,6 +2761,23 @@ class Spider:
         except Exception:
             pass
 
+    def _sf_cookie(self, sf):
+        """Cookie / souhlasové okno: pavouk doběhne přesně na tlačítko (Přijmout vše …) a klikne. True = zavřeno."""
+        if sf.js_ok is False:
+            return False
+        try:
+            pt = json.loads(sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()"
+                                  % SF_COOKIE_FIND_JS) or "null")
+        except (Stop, SF.NotAllowed):
+            raise
+        except Exception:
+            pt = None
+        if not isinstance(pt, dict):
+            return False
+        self.say("Cookies pryč: %s" % (pt.get("t") or "zavřít"))
+        self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(SF_CLICK_MARKED_JS))
+        return True
+
     def _sf_click_link(self, sf, url):
         """Je-li na stránce odkaz na url (výsledky hledání), pavouk k němu doběhne a skutečně na něj klikne."""
         if sf.js_ok is False:
@@ -2771,8 +2801,7 @@ class Spider:
             self.check_quit()
             now, _ = sf.info()
             if now and now != before:
-                sf.wait(8, on_tick=lambda: sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()"
-                                                 % COOKIE_JS))
+                sf.wait(8, on_tick=lambda: self._sf_cookie(sf))
                 return True
             time.sleep(0.2)
         self.say("Odkaz nereaguje – jdu rovnou na adresu")
@@ -2796,7 +2825,17 @@ class Spider:
                 d = None
             if not d:
                 break
-            time.sleep(0.35)                                   # plynulý posun stránky
+            dy = int(d.get("dy") or 0)
+            if abs(dy) > 40:                                   # chapadlo se zapře a stránku k odstavci dotáhne
+                try:
+                    x, y, w, h = sf.rect()
+                    self.overlay.scroll(dy, int(min(1400, 300 + abs(dy) * 0.6)), x + w * 0.5, y + h * 0.6,
+                                        on_start=lambda d_, ms: sf.scroll(d_), band=(y + 90, y + h - 20))
+                except (Stop, SF.NotAllowed):
+                    raise
+                except Exception:
+                    sf.scroll(dy)
+                time.sleep(0.25)
             self.overlay.click(float(d["x"]), float(d["y"]), cmd="tap")
             out.append(d.get("text", ""))
         return [t for t in out if t]
@@ -2828,10 +2867,16 @@ class Spider:
         self.check_quit()
         if not self._sf_click_link(sf, url):                   # odkaz je na stránce → doběhne k němu a klikne
             self.say(f"Jdu na: {url[:80]}")
-            sf.open(url, on_tick=lambda: sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()"
-                                               % COOKIE_JS))  # cookie okno pryč hned, jak naskočí
+            try:                                               # chapadlo do adresního řádku (tam se adresa píše)
+                x, y, w, h = sf.rect()
+                self.overlay.click(x + w * 0.5, y + 22, cmd="tap")
+            except (Stop, SF.NotAllowed):
+                raise
+            except Exception:
+                pass
+            sf.open(url, on_tick=lambda: self._sf_cookie(sf))   # cookie okno pryč hned, jak naskočí
         try:                                                   # cookie lišta a vyskakovací okna pryč (JavaScript)
-            sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()" % COOKIE_JS)
+            self._sf_cookie(sf)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % COOKIE_HIDE_JS)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % POPUP_JS)
         except (Stop, SF.NotAllowed):
