@@ -888,7 +888,7 @@ class Panel:
         top = screen_h - (f.origin.y + f.size.height)
         if getattr(self.owner, "status_item", None) is not None:
             # bublina visí pod lištou: pavouk sedí vedle ní, ne přes lištu a hodiny
-            return (f.origin.x - 34.0 * s, top + 70.0 * s)
+            return (f.origin.x - 78.0 * s, top + 90.0 * s)
         return (f.origin.x + f.size.width * 0.70, top - 6.0 * s)
 
     def drop_point(self, screen_h):
@@ -2490,8 +2490,7 @@ class Overlay:
             if isinstance(m, dict) and m.get("cmd") in PANEL_CMDS:
                 if self.panel:
                     try:
-                        if (self.status_item is not None and m.get("cmd") in ("answer", "ask", "need_key", "permissions")
-                                and not (m.get("cmd") == "permissions" and not m.get("missing"))
+                        if (self.status_item is not None and m.get("cmd") in ("answer", "ask", "need_key")
                                 and not self.panel.win.isVisible()):
                             self.menubar_show(focus=False)            # výsledek / otázka: bublina pod ikonou
                         self.panel.handle(m)
