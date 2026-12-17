@@ -35,7 +35,7 @@ from concurrent.futures import ThreadPoolExecutor
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doupe", "videa")
 MAX_KROKU = 12
 MAX_SNIMKU = int(os.getenv("NAVOD_SNIMKU", "8") or 0)
-MAX_PREPIS = 60000                       # znaků přepisu do analýzy (delší video se rovnoměrně zkrátí)
+MAX_PREPIS = 120000                      # znaků přepisu do analýzy (~1,5 h videa; delší se rovnoměrně zkrátí)
 CEKANI_PLAN = float(os.getenv("NAVOD_CEKANI", "1800") or 1800)    # jak dlouho čekat na volbu u plánu (s)
 JAZYKY = ("cs", "sk", "en")
 STOP_NAMES = ("TaskStopped", "UserQuit", "BrowserClosed")
@@ -285,8 +285,9 @@ PREPIS_JS = r"""(function(){
   }
   var out = [];
   segs.forEach(function (s) {
-    var t = s.querySelector('.segment-timestamp, [class*="timestamp"]');
-    var x = s.querySelector('.segment-text, [class*="segment-text"], yt-formatted-string');
+    var t = s.querySelector('.segment-timestamp, [class*="imestamp"]:not([class*="A11y"])');
+    var x = s.querySelector('.segment-text, [class*="segment-text"], [role="text"], .ytAttributedStringHost, ' +
+      'yt-formatted-string');
     out.push((t ? t.innerText.trim() : '') + '\t' + (x ? x.innerText : s.innerText).replace(/\s+/g, ' ').trim());
   });
   return JSON.stringify(out);
@@ -317,6 +318,9 @@ def _prepis_stranka(spider, sleep=time.sleep):
             segs = []
             for row in json.loads(out):
                 ts, _, text = str(row).partition("\t")
+                m = re.match(r"\s*(\d+:\d{2}(?::\d{2})?)\s+(.*)", text) if not ts.strip() else None
+                if m:                                       # starší/jiné rozložení: čas je na začátku textu
+                    ts, text = m.group(1), m.group(2)
                 if text.strip():
                     segs.append((float(_sekundy(ts) or (segs[-1][0] if segs else 0)), text.strip()))
             return segs
@@ -347,6 +351,12 @@ def _ydl_info(url):
     import yt_dlp
     opts = {"quiet": True, "no_warnings": True, "skip_download": True, "noplaylist": True, "socket_timeout": 20,
             "logger": _Ticho()}
+    try:                                 # YouTube chce na adresy streamů JavaScript – deno se instaluje s tvorem (pip)
+        import deno
+        opts["js_runtimes"] = {"deno": {"path": deno.find_deno_bin()}}
+    except Exception:
+        if shutil.which("node"):
+            opts["js_runtimes"] = {"node": {}}
     with yt_dlp.YoutubeDL(opts) as y:
         return y.extract_info(url, download=False)
 

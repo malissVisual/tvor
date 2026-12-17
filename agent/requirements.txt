@@ -7,5 +7,6 @@ pyobjc-framework-Cocoa>=10.0; sys_platform == "darwin"
 pyobjc-framework-WebKit>=10.0; sys_platform == "darwin"
 imageio-ffmpeg>=0.5
 pyobjc-framework-Quartz
-yt-dlp>=2025.10
+yt-dlp[default]>=2025.11
+deno>=2.0
 youtube-transcript-api>=1.2

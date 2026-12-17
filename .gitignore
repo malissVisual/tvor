@@ -19,3 +19,4 @@ agent/doupe/uceni/
 agent/doupe/videa/
 agent/.autostart
 agent/nastaveni.json
+tests/live/navod_plan.json
