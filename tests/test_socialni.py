@@ -738,5 +738,28 @@ ok("Zemědělec" in SO.polozka(x["id"]).get("proc", ""), "u položky je napsané
 y = SO.pripravit("komentar", "facebook", "https://www.facebook.com/zemedelec.cz/posts/pfbid0X", "Krásná práce.")
 ok(not [q for q in SO.karta()["k_odeslani"] if q["id"] == y["id"]][0].get("proc"), "s pořádným odkazem žádné upozornění")
 
+
+# ------------------------------------------------------------------------------- vymyšlené zážitky a adresy
+fresh()
+ex = SO.Extra(cekej=lambda s: None)
+ex.adresa = lambda: ""
+P1 = "https://www.facebook.com/statekradihost/posts/pfbid0Abc"
+r = ex.smim(P1, "Tohle počasí z koní dělá jednolitou hnědou partu, to znám. Aspoň že vypadají spokojeně.")
+ok(r.startswith("NE") and "to znam" in r, "„to znám“ = vymyšlená zkušenost → NE")
+for t in ("U nás doma je to stejné.", "Naše kobyly to mají taky tak.", "Z vlastní zkušenosti doporučuju seno.",
+          "Taky to známe, bláto všude."):
+    ok(ex.smim(P1, t).startswith("NE"), "vymyšlený zážitek: " + t)
+for t in ("Gratulujeme k úspěšnému roku, ať se daří i dál!", "Krásné záběry, koně ve sněhu mají své kouzlo.",
+          "Tohle počasí z koní dělá jednolitou hnědou partu. Aspoň že vypadají spokojeně."):
+    ok(ex.smim(P1, t).startswith("ANO"), "normální komentář projde: " + t)
+r = ex.handle("sit_komentar", {"odkaz": "https://www.facebook.com/statekradihost", "text": "Krásná mlha nad výběhem."},
+              FakeSpider())
+ok(r.startswith("NE") and "přímo na příspěvek" in r, "odhadnutá adresa stránky na komentář nestačí")
+ex = SO.Extra(cekej=lambda s: None)
+ex.adresa = lambda: "https://www.facebook.com/StatekRadihost.cz"
+ex.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/statekradihost", "nazev": "Statek Radihošť"}, FakeSpider())
+ok(ex.sledovane[-1]["url"] == "https://www.facebook.com/StatekRadihost.cz",
+   "sledování se zapíše pod adresou z adresního řádku, ne odhadnutou")
+
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)
