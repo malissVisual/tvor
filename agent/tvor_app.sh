@@ -10,9 +10,33 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 APP="${TVOR_APP_PATH:-$HOME/Applications/Tvor.app}"
 mkdir -p "$(dirname "$APP")"
 
-SCRIPT="do shell script \"cd \" & quoted form of \"$DIR\" & \" && TVOR_APP=1 nohup /bin/bash start.sh >> spider-app.log 2>&1 &\""
+# Applet zůstává otevřený (stay-open), dokud Tvor běží: macOS tak oprávnění dál přičítá „Tvorovi“.
+#   spuštění / dvojklik / klik v Docku → start.sh (běží-li už Tvor, druhá kopie jen řekne „otevři Doupě“)
+#   Tvor skončí → applet se sám ukončí (kontrola co 10 s)
+SCRIPT="property spusteno : 0
+on tvor()
+	do shell script \"cd \" & quoted form of \"$DIR\" & \" && TVOR_APP=1 nohup /bin/bash start.sh </dev/null >> spider-app.log 2>&1 &\"
+	set spusteno to (current date)
+end tvor
+on run
+	tvor()
+end run
+on reopen
+	tvor()
+end reopen
+on idle
+	if ((current date) - spusteno) > 90 then
+		try
+			do shell script \"/usr/bin/pgrep -qf 'python agent.py'\"
+		on error
+			quit
+		end try
+	end if
+	return 10
+end idle"
 TMP="$(mktemp -d)/Tvor.app"
-osacompile -o "$TMP" -e "$SCRIPT" >/dev/null
+printf '%s\n' "$SCRIPT" > "$(dirname "$TMP")/tvor.applescript"
+osacompile -s -o "$TMP" "$(dirname "$TMP")/tvor.applescript" >/dev/null
 /usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string cz.tvor.agent" "$TMP/Contents/Info.plist" 2>/dev/null \
   || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier cz.tvor.agent" "$TMP/Contents/Info.plist"
 /usr/libexec/PlistBuddy -c "Set :CFBundleName Tvor" "$TMP/Contents/Info.plist" 2>/dev/null || true

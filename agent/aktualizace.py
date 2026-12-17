@@ -196,7 +196,10 @@ def restart_prikaz():
     cekej = "while kill -0 %d 2>/dev/null; do sleep 0.5; done; sleep 1; touch /tmp/tvor-bez-uklidu; " % pid
     if os.getenv("TVOR_BUNDLE"):                              # aplikace z DMG (zavadec.py)
         return cekej + "/usr/bin/open %s" % _q(os.environ["TVOR_BUNDLE"])
-    return cekej + "cd %s && TVOR_APP=1 nohup /bin/bash start.sh >> spider-app.log 2>&1 &" % _q(HERE)
+    if os.getenv("TVOR_APP") and os.path.isdir(os.path.expanduser("~/Applications/Tvor.app")):
+        # spuštěno přes Tvor.app → znovu přes ni, ať oprávnění macOS dál patří Tvorovi
+        return cekej + "/usr/bin/open %s" % _q(os.path.expanduser("~/Applications/Tvor.app"))
+    return cekej + "cd %s && TVOR_APP=1 nohup /bin/bash start.sh </dev/null >> spider-app.log 2>&1 &" % _q(HERE)
 
 
 def _q(s):
