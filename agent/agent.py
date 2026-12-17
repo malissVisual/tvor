@@ -3688,7 +3688,8 @@ class Spider:
                          settle=COMPUTER_SETTLE, pause_cb=lambda: PAUSER.hold(ov, say=self.say))
         PAUSER.desk = ex._desktop
         PAUSER.own_pids |= set(own)
-        skills = dovednosti.prompt_text(task)
+        # v režimu SÍTĚ žádné naučené postupy z jiných webů (přimíchal se tam kurzovní lístek z cnb.cz)
+        skills = "" if getattr(self, "socialni", None) is not None else dovednosti.prompt_text(task)
         if skills:
             dlog("dovednosti pro úkol:", skills[:300])
         ov.send("computer", on=True)                 # panel: Stop + „Esc nebo Stop ho zastaví“
@@ -3708,7 +3709,7 @@ class Spider:
                                                     and CA.api_mode_for(FAST_MODEL) == CA.api_mode_for(COMPUTER_MODEL)
                                                     else None),
                                         system_extra=VISIBLE_WORK_CS + skills + (obchod.PC_RULES if biz is not None else "") + (
-                                            socialni.PC_RULES if soc is not None else "") + (
+                                            getattr(soc, "pc_rules", socialni.PC_RULES) if soc is not None else "") + (
                                             "\n\nWeb má majitel otevřený v Safari (tvoje okno v Safari je to, které jsi otevřel "
                                             "naposled). Pracuj v Safari – žádný jiný prohlížeč neotvírej." if self.sf is not None else ""))
         except D.DesktopError as e:
@@ -4779,7 +4780,12 @@ class App:
                 if getattr(self, "_soc_den", den) != den:     # nový den: štos u pavouka začíná od nuly
                     socialni.ukaz(self.spider)
                 self._soc_den = den
-                if socialni.na_rade():
+                if socialni.muze_zverejnit():          # příspěvek, který majitel schválil: zveřejnit, až pustí myš
+                    klid = socialni.klid_s()
+                    if klid is None or klid >= 20.0:
+                        self._soc_tick = now + 100.0
+                        self.overlay.inbox.put({"task": "sítě zveřejni"})
+                elif socialni.na_rade():
                     klid = socialni.klid_s()
                     if klid is None or klid >= socialni.KLID_S:
                         self._soc_tick = now + 100.0       # než se kolo rozjede, nic dalšího nezařazovat

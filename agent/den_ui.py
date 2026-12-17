@@ -16,7 +16,7 @@ host -> page   window.den.handle(msg)
     {cmd:"busy",on}  {cmd:"computer",on}   working / controlling the Mac (send button becomes Stop)
     {cmd:"need_key"[,error]}               API-key card
     {cmd:"queue",items,summary[,note]}     drafts waiting for the owner (approve / edit / drop)
-    {cmd:"social",on,running,dnes,limit,dalsi,ucet,nalezu,komentaru,note,items}
+    {cmd:"social",on,running,dnes,limit,sled,odp,ceka,cinnosti,site,dalsi,ucet,nalezu,komentaru,note,items}
                                            the SÍTĚ card: the social-network loop and what it found and wrote
     {cmd:"focus"}                          put the caret into the input
     {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
@@ -514,6 +514,16 @@ section.live .mark{border-radius:7px}
 .site-a{margin:3px 0 0;font:400 10.5px/1.4 var(--mono)}
 .site-a .lnk{margin-right:12px;color:var(--bone);cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px}
 .site-e{margin:4px 0 2px;font:400 11px/1.45 var(--mono);color:var(--dim)}
+.site-c{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 7px}
+.site-cl{width:30px;font:500 9.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.site-tg{padding:4px 9px 5px;border-radius:999px;background:transparent;color:var(--mist);font:500 10.5px/1.25 var(--mono);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);cursor:pointer;transition:background .15s,color .15s}
+.site-tg:hover{color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}
+.site-tg[aria-pressed=true]{background:#fff;color:#000;box-shadow:none}
+.site-tg[aria-pressed=true]::before{content:'✓ '}
+.site-c+.site-go{margin-top:9px}
+.site-i.v .site-k{color:#000;background:#fff;padding:0 4px;border-radius:3px}
+.site-w{margin:3px 0 0;font:400 10.5px/1.4 var(--mono);color:var(--dim)}
 </style>
 </head>
 <body>
@@ -566,7 +576,7 @@ section.live .mark{border-radius:7px}
     <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit</button>
     <button class="act" type="button" data-act="learn"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6 8 3l6.5 3L8 9z"/><path d="M4.5 7.5v3.2c1.9 1.6 5.1 1.6 7 0V7.5"/></svg></span>Uč se</button>
     <button class="act stop" type="button" data-act="stop"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span>Zastavit</button>
-    <button class="act" type="button" data-act="site" aria-expanded="false" title="Sociální sítě – Tvor sám komentuje na Facebooku"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="3.6" r="1.9"/><circle cx="3.4" cy="12" r="1.9"/><circle cx="12.6" cy="12" r="1.9"/><path d="M7 5.3 4.4 10.3M9 5.3l2.6 5M5.3 12h5.4"/></svg></span>Sítě<span id="siteBadge" class="abadge" hidden>0</span></button>
+    <button class="act" type="button" data-act="site" aria-expanded="false" title="Sociální sítě – Tvor sám pracuje na Facebooku a Instagramu"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="3.6" r="1.9"/><circle cx="3.4" cy="12" r="1.9"/><circle cx="12.6" cy="12" r="1.9"/><path d="M7 5.3 4.4 10.3M9 5.3l2.6 5M5.3 12h5.4"/></svg></span>Sítě<span id="siteBadge" class="abadge" hidden>0</span></button>
     <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat</span></button>
   </nav>
 
@@ -637,7 +647,19 @@ section.live .mark{border-radius:7px}
 
   <section class="site" aria-label="Sociální sítě">
     <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
-    <p id="siteN" class="site-n">Tvor sám projde Facebook, najde příspěvky, které k tvému účtu sedí, a pod pár z nich napíše krátký komentář. Najde i účty z oboru a začne je sledovat. Nejvýš 10 komentářů a 10 sledování denně, s pauzami. Zastavíš ho tady nebo Esc.</p>
+    <p id="siteN" class="site-n">Tvor sám pracuje na sítích za tvůj účet. Co přesně dělá a kde, rozhoduješ ty přepínači níž. Každá síť má denní limity a pauzy. Vlastní příspěvky jen navrhne, ven jdou až po tvém Schválit. Zastavíš ho tady nebo Esc.</p>
+    <div id="siteC" class="site-c" role="group" aria-label="Co Tvor na sítích dělá">
+      <span class="site-cl">dělá</span>
+      <button class="site-tg" type="button" data-co="komentovat" aria-pressed="false" title="Komentuje cizí příspěvky z oboru">Komentuje</button>
+      <button class="site-tg" type="button" data-co="sledovat" aria-pressed="false" title="Hledá účty z oboru a pár jich denně začne sledovat">Sleduje účty</button>
+      <button class="site-tg" type="button" data-co="odpovidat" aria-pressed="false" title="Odpovídá na komentáře pod tvými příspěvky; cenu a citlivé věci nechá tobě">Odpovídá</button>
+      <button class="site-tg" type="button" data-co="prispevky" aria-pressed="false" title="Připraví návrh příspěvku z realizací; zveřejní ho až po tvém Schválit (Facebook)">Navrhuje příspěvky</button>
+    </div>
+    <div id="siteW" class="site-c" role="group" aria-label="Na kterých sítích">
+      <span class="site-cl">kde</span>
+      <button class="site-tg" type="button" data-co="facebook" aria-pressed="false">Facebook</button>
+      <button class="site-tg" type="button" data-co="instagram" aria-pressed="false">Instagram</button>
+    </div>
     <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
     <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
     <div id="siteL" class="site-l" role="log" aria-live="polite"></div>
@@ -1183,15 +1205,27 @@ section.live .mark{border-radius:7px}
 
   // ------------------------------------------------------------------ SÍTĚ: smyčka na sociálních sítích + štos úlovků
   function siteItem(it) {
-    var kom = it.druh === 'komentar' || it.druh === 'sledovani', row = el('div', 'site-i ' + (kom ? 'k' : 'n')),
-        head = el('p', 'site-m'), links, u, b,
-        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', ucet: it.typ === 'skupina' ? '◇ skupina pro tebe' : '◇ účet' };
+    var kom = /^(komentar|sledovani|odpoved|prispevek)$/.test(it.druh || ''), vyr = it.druh === 'k_vyrizeni',
+        row = el('div', 'site-i ' + (vyr ? 'v' : kom ? 'k' : 'n')), head = el('p', 'site-m'), links, u, b,
+        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', odpoved: '↩ odpověď',
+                 k_vyrizeni: '! pro tebe', navrh: '▢ návrh příspěvku', prispevek: '▲ zveřejněno',
+                 ucet: it.typ === 'skupina' ? '◇ skupina pro tebe' : '◇ účet' },
+        STAV = { ceka: 'čeká na tvoje schválení', schvaleno: 'schválený, zveřejní ho', odesila: 'právě ho zveřejňuje',
+                 odeslano: 'zveřejněný', zamitnuto: 'zahozený' };
     head.appendChild(el('span', 'site-k', KIND[it.druh] || '◎ nalezeno'));
-    head.appendChild(txt('  ' + oneLine(it.cas, 20) + ' · ' + oneLine(it.autor || 'příspěvek', 70)));
+    head.appendChild(txt('  ' + oneLine(it.cas, 20) + (it.sit === 'instagram' ? ' · IG' : '') + ' · ' +
+      oneLine(it.autor || 'příspěvek', 70)));
     row.appendChild(head);
-    if (it.o_cem) row.appendChild(el('p', 'site-o sel', oneLine(it.o_cem, 240)));
-    if (it.text) row.appendChild(el('p', 'site-t sel', '„' + oneLine(it.text, 400) + '“'));
+    if (it.o_cem) row.appendChild(el('p', 'site-o sel', (it.druh === 'odpoved' ? 'na: „' : '') + oneLine(it.o_cem, 240) + (it.druh === 'odpoved' ? '“' : '')));
+    if (it.text) row.appendChild(el('p', 'site-t sel', '„' + oneLine(it.text, it.druh === 'navrh' || it.druh === 'prispevek' ? 600 : 400) + '“'));
+    if (it.proc) row.appendChild(el('p', 'site-w sel', oneLine(it.proc, 240)));
+    if (it.druh === 'navrh' && it.stav) row.appendChild(el('p', 'site-w', STAV[it.stav] || oneLine(it.stav, 30)));
     links = el('p', 'site-a');
+    if (it.druh === 'navrh' && it.stav === 'ceka') {
+      b = el('span', 'lnk', 'schválit / upravit ›'); b.setAttribute('role', 'link'); b.setAttribute('tabindex', '0');
+      b.addEventListener('click', function () { var q = $('queue'); if (q) q.click(); });
+      links.appendChild(b);
+    }
     u = safeUrl(it.url);
     if (u) links.appendChild(linkish(el('span', 'lnk', 'otevřít ›'), u));
     if (it.snimek) {
@@ -1207,10 +1241,17 @@ section.live .mark{border-radius:7px}
     S.soc = m;
     $('siteDot').className = 'site-dot' + (run ? ' run' : on ? ' on' : '');
     $('siteSt').textContent = run ? 'Právě loví' : on ? 'Běží' : 'Vypnuto';
-    $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + 'facebook', 60);
-    $('siteN').textContent = oneLine('dnes ' + (m.dnes || 0) + '/' + (m.limit || 10) + ' komentářů · ' +
-      (m.limit_sled ? (m.sled || 0) + '/' + m.limit_sled + ' sledování · ' : '') + oneLine(m.dalsi, 80) +
-      (m.note ? ' · ' + m.note : ''), 300);
+    var c = m.cinnosti || {}, site = Array.isArray(m.site) ? m.site : [], parts = ['dnes'];
+    $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + (site.length ? site.join(' + ') : 'žádná síť'), 60);
+    if (c.komentovat) parts.push((m.dnes || 0) + '/' + (m.limit || 10) + ' kom.');
+    if (c.sledovat && m.limit_sled) parts.push((m.sled || 0) + '/' + m.limit_sled + ' sled.');
+    if (c.odpovidat) parts.push((m.odp || 0) + ' odp.');
+    if (m.ceka) parts.push(m.ceka + ' ke schválení');
+    $('siteN').textContent = oneLine((parts.length > 1 ? parts[0] + ' ' + parts.slice(1).join(' · ') + ' · ' : '') +
+      oneLine(m.dalsi, 80) + (m.note ? ' · ' + m.note : ''), 300);
+    Array.prototype.forEach.call(document.querySelectorAll('.site-tg'), function (t) {
+      t.setAttribute('aria-pressed', c[t.getAttribute('data-co')] ? 'true' : 'false'); t.disabled = false;
+    });
     go.textContent = on ? '■ Zastavit' : '▶ Spustit'; go.classList.toggle('on', on); go.disabled = false;
     list.textContent = '';
     for (i = 0; i < items.length && i < 60; i++) {
@@ -1222,11 +1263,18 @@ section.live .mark{border-radius:7px}
     }
     S.socIds = seen;
     $('siteE').hidden = items.length > 0;
-    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu) ? (m.komentaru || 0) + ' kom. · ' + (m.nalezu || 0) +
-      ' nál. · ' + (m.uctu || 0) + ' účtů' : '';
-    var badge = $('siteBadge'), n = (m.dnes || 0) + (m.sled || 0); badge.textContent = String(n); badge.hidden = !(on || n);
+    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi) ? (m.komentaru || 0) + ' kom. · ' +
+      (m.odpovedi ? m.odpovedi + ' odp. · ' : '') + (m.nalezu || 0) + ' nál. · ' + (m.uctu || 0) + ' účtů' : '';
+    var badge = $('siteBadge'), n = (m.dnes || 0) + (m.sled || 0) + (m.odp || 0); badge.textContent = String(n); badge.hidden = !(on || n);
     sizeUp();
   }
+  Array.prototype.forEach.call(document.querySelectorAll('.site-tg'), function (t) {
+    t.addEventListener('click', function () {
+      var on = t.getAttribute('aria-pressed') !== 'true';
+      t.setAttribute('aria-pressed', on ? 'true' : 'false'); t.disabled = true;
+      post({ social: { action: 'cinnost', co: t.getAttribute('data-co'), on: on } });
+    });
+  });
   $('siteGo').addEventListener('click', function () {
     var on = !!(S.soc && S.soc.on);
     this.disabled = true;
