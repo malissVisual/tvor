@@ -2376,9 +2376,87 @@ def _menubar_image():
     return img
 
 
+# ------------------------------------------------------------------------------------- klon (černobíle)
+KLON_STAVY = {"start": "vylézá", "premysli": "přemýšlí", "ceka": "čeká na myš", "ruce": "klikám", "hotovo": "hotovo",
+              "chyba": "chyba", "konec": "zastaveno", "prihlasit": "přihlas se"}
+_SIPKA = ((0.0, 0.0), (0.0, 18.0), (4.6, 14.0), (7.8, 21.0), (10.6, 19.8), (7.5, 13.2), (13.0, 13.2))
+_BILA, _CERNA = (1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0)
+
+
+def klon_bidlo(klon, s=1.0):
+    """Kde klon sedí: na horní hraně svého okna, vpravo (nepřekáží v obsahu)."""
+    r = (klon or {}).get("rect")
+    if not r or len(r) < 4:
+        return None
+    return (r[0] + r[2] * 0.82, max(30.0 * s, r[1] - 4.0 * s))
+
+
+def _ease(t):
+    t = max(0.0, min(1.0, t))
+    return t * t * (3 - 2 * t)
+
+
+def klon_kurzor_poloha(k, now):
+    if not k:
+        return None
+    t = (now - k["t0"]) * 1000.0 / k["ms"]
+    e = _ease(t)
+    return (k["x0"] + (k["x1"] - k["x0"]) * e, k["y0"] + (k["y1"] - k["y0"]) * e)
+
+
+def klon_kurzor_bezi(k, now):
+    return bool(k) and (now - k["t0"]) * 1000.0 < k["ms"] + 450.0
+
+
+def klon_kurzor_box(k, now, s=1.0):
+    p = klon_kurzor_poloha(k, now)
+    if not p:
+        return None
+    return (p[0] - 22.0 * s, p[1] - 22.0 * s, p[0] + 30.0 * s, p[1] + 34.0 * s)
+
+
+def klon_ops(klon, kurzor, now, s=1.0):
+    """Rámeček okna klona, jmenovka nad ním a jeho kurzor – černobíle, nic barevného."""
+    ops = []
+    r = klon.get("rect")
+    stav = klon.get("stav") or "premysli"
+    aktivni = stav == "ruce" or (now - float(klon.get("aktivni") or -9.0)) < 1.5
+    text = klon.get("text") or KLON_STAVY.get(stav, stav)
+    if aktivni and stav in ("premysli", "ruce"):
+        text = KLON_STAVY["ruce"]
+    if r and len(r) == 4:
+        x, y, w, h = r
+        box = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
+        ops.append(("line", box, 3.0 * s, (0.0, 0.0, 0.0, 0.35)))
+        ops.append(("line", box, (2.0 if aktivni else 1.0) * s, (1.0, 1.0, 1.0, 0.95 if aktivni else 0.6)))
+        label = "%s · %s" % (klon.get("name") or "KLON", text)
+        tw = (len(label) * 6.4 + 18.0) * s
+        th = 19.0 * s
+        ty = y - th - 3.0 * s if y - th - 3.0 * s > 26.0 * s else y + 4.0 * s
+        bg, fg = (_BILA, _CERNA) if aktivni else ((0.0, 0.0, 0.0, 0.9), _BILA)
+        ops.append(("poly", [(x, ty), (x + tw, ty), (x + tw, ty + th), (x, ty + th)], bg))
+        ops.append(("line", [(x, ty), (x + tw, ty), (x + tw, ty + th), (x, ty + th), (x, ty)], 1.0 * s,
+                    (1.0, 1.0, 1.0, 0.9)))
+        ops.append(("text", x + tw / 2.0, ty + th / 2.0, 11.0 * s, label, fg))
+    p = klon_kurzor_poloha(kurzor, now)
+    if p:
+        kx, ky = p
+        pts = [(kx + a * s * 1.1, ky + b * s * 1.1) for a, b in _SIPKA]
+        ops.append(("poly", pts, _BILA))
+        ops.append(("line", pts + [pts[0]], 1.3 * s, _CERNA))
+        dt = now - kurzor["t0"] - kurzor["ms"] / 1000.0
+        if kurzor.get("akce") == "click" and 0.0 <= dt < 0.4:     # klik: kroužek kolem špičky
+            ops.append(("ring", kx, ky, (6.0 + 26.0 * dt) * s, 1.5 * s, (1.0, 1.0, 1.0, 1.0 - dt / 0.4)))
+            ops.append(("ring", kx, ky, (7.5 + 26.0 * dt) * s, 1.0 * s, (0.0, 0.0, 0.0, 0.6 * (1.0 - dt / 0.4))))
+    return ops
+
+
 class Overlay:
-    def __init__(self, demo=False, panel=True):
+    def __init__(self, demo=False, panel=True, klon=None):
         self.app = NSApplication.sharedApplication()
+        self.klon = klon                     # klon Tvora: {"name", "rect"} – jmenovka, rámeček okna, vlastní kurzor
+        self._kurzor = None
+        self._klon_dirty = True
         # Accessory = no Dock icon / menu bar.  SPIDER_DOCK=1 -> a normal app (escape hatch, if a Mac
         # ever refuses keyboard focus to the panel of an Accessory process)
         self.app.setActivationPolicy_(getattr(AK, "NSApplicationActivationPolicyRegular", 0)
@@ -2450,14 +2528,19 @@ class Overlay:
                 self.status_item = None
         self._t0 = time.perf_counter()
         try:     # dokud Tvor běží, Mac neusne a monitor nezhasne (caffeinate skončí sám s overlayem)
-            if nastaveni_bool("nezhasinat", True):
+            if nastaveni_bool("nezhasinat", True) and not self.klon:     # klony: drží to hlavní Tvor
                 # ... a ještě 2 min po konci: restart Tvora tak nenechá mezeru, ve které by displej zhasl a Mac se zamkl
                 subprocess.Popen(["/bin/sh", "-c", "/usr/bin/caffeinate -d -i -w %d; /usr/bin/caffeinate -d -i -t 120"
                                   % os.getpid()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
                                  start_new_session=True)
         except Exception:
             report("caffeinate")
-        self.sim = sc.SpiderSim(self.sw, self.sh, size=self.s, mode="rest" if self.panel else "follow")
+        self.sim = sc.SpiderSim(self.sw, self.sh, size=self.s, mode="rest" if (self.panel or self.klon) else "follow")
+        if self.klon:                                  # klon sleze shora ke svému oknu a sedne si na jeho hranu
+            p = klon_bidlo(self.klon, self.s)
+            if p:
+                self.sim.x, self.sim.y = p[0], -60.0 * self.s
+                self.sim.set_perch(*p)
         self.skin = locker.load_skin()                 # the locker's choice, else SPIDER_SKIN, else the spider
         self.paint = skins.painter(self.skin)          # look only: the sim is the same for every skin
         self.locker = None                             # the skin locker window (created on first use)
@@ -3066,6 +3149,7 @@ class Overlay:
         if mpt != getattr(self, "_idle_mp", None):
             self._idle_mp, self._idle_since = mpt, now
         calm = (sim.task is None and not sim.queue and sim.goal is None and sim.gest is None and self.inq.empty()
+                and not klon_kurzor_bezi(self._kurzor, now)
                 and not (self.panel is not None and self.panel.busy) and now - getattr(self, "_idle_since", now) > 2.0
                 and not sim.ripples and not sim.tosses and not sim.souls and sim.gulp <= 0.0
                 and sim.sel is None and not sim.thinking)
@@ -3085,6 +3169,12 @@ class Overlay:
                 break
             if isinstance(m, dict) and m.get("cmd") == "__eof__":
                 self.want_quit = True
+                continue
+            if isinstance(m, dict) and m.get("cmd") in ("klon", "kurzor"):
+                try:
+                    self.klon_cmd(m, now)
+                except Exception:
+                    report("klon")
                 continue
             if isinstance(m, dict) and m.get("cmd") == "__task__":
                 if self.panel and not self.panel.busy:
@@ -3140,7 +3230,8 @@ class Overlay:
         try:     # mouse pointer -> eyes follow it, idle creature flinches / gets curious (no acks)
             mp = AK.NSEvent.mouseLocation()          # global, bottom-left origin of the primary screen
             sim.set_cursor(float(mp.x), self.sh - float(mp.y))
-            self.torcka(float(mp.x), self.sh - float(mp.y))
+            if not self.klon:                    # klon na skutečný kurzor nikdy nesahá (má svůj)
+                self.torcka(float(mp.x), self.sh - float(mp.y))
         except Exception:
             report("cursor")
         acks = sim.update(dt)
@@ -3160,6 +3251,14 @@ class Overlay:
                 self.view.setNeedsDisplay_(True)
         geo = sim.geometry()
         self.view._ops = self.paint(geo)
+        if self.klon:
+            p = klon_bidlo(self.klon, self.s)
+            if p:
+                sim.set_perch(*p)
+            try:
+                self.view._ops = list(self.view._ops) + klon_ops(self.klon, self._kurzor, now, self.s)
+            except Exception:
+                report("klon_ops")
         if self.locker is not None:
             try:
                 self.locker.tick(now)
@@ -3167,6 +3266,8 @@ class Overlay:
                 report("locker.tick")
         self.view._bubble = geo["bubble"]
         self.invalidate(geo)
+        if self.klon:
+            self.klon_invalidate(now)
         if self.hit is not None:
             try:
                 self.move_hit()
@@ -3313,6 +3414,45 @@ class Overlay:
             self.hit.setFrameOrigin_((x - r, y - r))
             self._hit_at = (x, y)
 
+    # --- klon: jmenovka, rámeček okna a vlastní kurzor -------------------------------------------------
+    def klon_cmd(self, m, now):
+        if not self.klon:
+            return
+        if m.get("cmd") == "kurzor":
+            x0, y0 = klon_kurzor_poloha(self._kurzor, now) or (float(m.get("x", 0)), float(m.get("y", 0)) - 40.0)
+            self._kurzor = {"x0": x0, "y0": y0, "x1": float(m.get("x", x0)), "y1": float(m.get("y", y0)),
+                            "t0": now, "ms": max(60.0, min(3000.0, float(m.get("ms") or 400.0))),
+                            "akce": str(m.get("akce") or "move")}
+            self.klon["aktivni"] = now
+            return
+        for k in ("name", "stav", "text"):
+            if m.get(k) is not None:
+                self.klon[k] = str(m[k])[:40]
+        if m.get("rect"):
+            try:
+                self.klon["rect"] = [float(v) for v in m["rect"]][:4]
+            except (TypeError, ValueError):
+                pass
+        self._klon_dirty = True
+
+    def klon_invalidate(self, now):
+        if self._klon_dirty:                      # jmenovka / rámeček se změnily → jednou celé překreslit
+            self._klon_dirty = False
+            self._dirty = None
+            self.view.setNeedsDisplay_(True)
+            return
+        box = klon_kurzor_box(self._kurzor, now, self.s)
+        prev, self._kbox = getattr(self, "_kbox", None), box
+        for b in (box, prev):
+            if b:
+                try:
+                    self.view.setNeedsDisplayInRect_(NSMakeRect(b[0], b[1], b[2] - b[0], b[3] - b[1]))
+                except Exception:
+                    pass
+        akt = self.klon.get("aktivni") or 0.0
+        if akt and 1.4 < now - akt < 1.6:          # jmenovka „klikám“ → zpátky „přemýšlí“
+            self._klon_dirty = True
+
     def invalidate(self, geo):
         """Redraw only where the creature was and is (the window itself never moves)."""
         x0, y0, x1, y1 = geo["bbox"]
@@ -3372,7 +3512,16 @@ def main():
         except Exception:
             pass
     demo = "--demo" in sys.argv
-    ov = Overlay(demo=demo, panel="--no-panel" not in sys.argv)
+    klon = None
+    if "--klon" in sys.argv:                    # klon Tvora: bez panelu a lišty, se jmenovkou u svého okna
+        i = sys.argv.index("--klon")
+        klon = {"name": (sys.argv[i + 1] if i + 1 < len(sys.argv) else "KLON")[:20], "stav": "start", "text": ""}
+        if "--rect" in sys.argv:
+            try:
+                klon["rect"] = [float(v) for v in sys.argv[sys.argv.index("--rect") + 1].split(",")][:4]
+            except (ValueError, IndexError):
+                pass
+    ov = Overlay(demo=demo, panel="--no-panel" not in sys.argv and klon is None, klon=klon)
     ov.run()
 
 

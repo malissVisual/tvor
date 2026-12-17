@@ -556,6 +556,7 @@ class Karta:
     obsahu okna (0,0 = levý horní roh stránky pod adresním řádkem)."""
 
     js_ok = True
+    vlastni_mys = True                    # klon s tímhle oknem nepotřebuje skutečnou myš (agent: žádné „ruce“)
 
     def __init__(self, prohlizec, target_id, window_id, ws_url, rect=None, spojeni=None, sleep=time.sleep, rng=None):
         self.p = prohlizec
@@ -688,6 +689,10 @@ class Karta:
             return int(w), int(h)
         except (TypeError, ValueError):
             return 800, 600
+
+    def viditelne(self):
+        """Okno klona je na monitoru (dlaždice vedle ostatních) – pavouk u něj klidně ukazuje a ťuká."""
+        return True
 
     def scroll(self, dy):
         w, h = self.viewport()

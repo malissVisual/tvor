@@ -47,6 +47,9 @@ import nocni  # noqa: E402
 import obchod  # noqa: E402
 import prodej  # noqa: E402
 import socialni  # noqa: E402
+import klony as KL  # noqa: E402
+import cdp  # noqa: E402
+import plocha_klona as PK  # noqa: E402
 import video as VID  # noqa: E402
 import tvorweb as TW  # noqa: E402
 import navod  # noqa: E402
@@ -1562,6 +1565,38 @@ class Overlay:
                 pass
 
 
+class KlonOverlay(Overlay):
+    """Overlay klona (overlay.py --klon): vlastní pavouk, jmenovka a kurzor u svého okna.  Panel nemá – otázky,
+    potvrzení a karta SÍTĚ jdou do Doupěte hlavního Tvora (s názvem sítě na začátku)."""
+    K_HLAVNI = ("social", "note", "queue", "biz")
+    K_NIC = ("computer", "busy", "need_key", "status", "answer", "panel", "permissions", "settings", "user")
+
+    def __init__(self, hlavni, klon, cmd=None):
+        self.hlavni = hlavni
+        self.jmeno = klon.jmeno
+        if cmd is None:
+            cmd = Overlay._default_cmd()
+            if cmd:
+                cmd = cmd + ["--klon", klon.jmeno, "--rect", ",".join(str(int(v)) for v in klon.rect)]
+        super().__init__(cmd=cmd or False)
+
+    def send(self, cmd, ack=False, **kw):
+        if cmd in self.K_HLAVNI:
+            return self.hlavni.send(cmd, ack=ack, **kw) if self.hlavni is not None else None
+        if cmd in self.K_NIC:
+            return None
+        return super().send(cmd, ack=ack, **kw)
+
+    def ask(self, question, *a, **kw):
+        return self.hlavni.ask("[%s] %s" % (self.jmeno, question), *a, **kw) if self.hlavni is not None else None
+
+    def confirm(self, question, timeout=None):
+        return self.hlavni.confirm("[%s] %s" % (self.jmeno, question), timeout) if self.hlavni is not None else None
+
+    def take_hints(self):
+        return []
+
+
 # ====================================================================================
 #  Aplikace na Macu
 # ====================================================================================
@@ -2922,6 +2957,9 @@ class Spider:
     def _sf_shown(self, sf):
         """Vidí majitel okno Safari?  Když se přepnul jinam (Claude přes celou obrazovku…), pavouk nad cizí
         aplikací nescrolluje ani neklepe – práce v Safari jde dál potichu (JavaScriptem)."""
+        f = getattr(sf, "viditelne", None)              # okno klona v Chromu: dlaždice na monitoru
+        if f is not None:
+            return bool(f())
         now = time.monotonic()
         c = getattr(self, "_shown_c", None)
         if c and now - c[0] < 1.0:
@@ -3674,20 +3712,28 @@ class Spider:
             return ("Zamítnuto: majitel tvorovi nepovolil dívat se na obrazovku ani ovládat počítač "
                     "(zapíná se v panelu → Nastavení).")
         ov = self.overlay
-        if D.IS_MAC and onboard_permissions(ov):
+        # klon v Chromu: vlastní myš a klávesnice ve svém okně, snímky jen z něj (klony.py, plocha_klona.py)
+        karta = self.sf if getattr(self, "klon", None) is not None and getattr(self.sf, "vlastni_mys", False) else None
+        if karta is None and D.IS_MAC and onboard_permissions(ov):
             self.mood("confused")
             return "⚠️ " + "\n\n".join(D.permission_problems(POLICY.can_see, bool(POLICY.computer_control)))
-        own = [p for p in (ov.overlay_pid, ov.proc.pid if ov.proc else None) if p]
+        own = [p for p in (ov.overlay_pid, ov.proc.pid if ov.proc else None) if p] + KL.vlastni_pidy()
         state = {}
 
         def factory():
             return D.get_desktop(own_pids=own, creature_window_ids=[ov.creature_window] if ov.creature_window else [])
-        ex = CA.Executor(POLICY, desktop=VisibleDesktop(factory, ov, state), visual_cb=make_visual_cb(ov, state),
-                         confirm_cb=self.confirm, own_pids=own, open_app_cb=lambda n: self.open_app(n, checked=True),
-                         resolve_app_cb=self._resolve_app, list_apps_cb=self.list_apps, log_cb=self._computer_log,
-                         settle=COMPUTER_SETTLE, pause_cb=lambda: PAUSER.hold(ov, say=self.say))
-        PAUSER.desk = ex._desktop
-        PAUSER.own_pids |= set(own)
+        if karta is not None:
+            ex = PK.ExecutorKlona(self.klon.politika, desktop=PK.PlochaKarty(karta),
+                                  visual_cb=PK.visual_na_obrazovku(make_visual_cb(ov, state), karta),
+                                  confirm_cb=self.confirm, own_pids=own, log_cb=self._computer_log,
+                                  settle=COMPUTER_SETTLE, karta=karta)
+        else:
+            ex = CA.Executor(POLICY, desktop=VisibleDesktop(factory, ov, state), visual_cb=make_visual_cb(ov, state),
+                             confirm_cb=self.confirm, own_pids=own, open_app_cb=lambda n: self.open_app(n, checked=True),
+                             resolve_app_cb=self._resolve_app, list_apps_cb=self.list_apps, log_cb=self._computer_log,
+                             settle=COMPUTER_SETTLE, pause_cb=lambda: PAUSER.hold(ov, say=self.say))
+            PAUSER.desk = ex._desktop
+            PAUSER.own_pids |= set(own)
         # v režimu SÍTĚ žádné naučené postupy z jiných webů (přimíchal se tam kurzovní lístek z cnb.cz)
         skills = "" if getattr(self, "socialni", None) is not None else dovednosti.prompt_text(task)
         if skills:
@@ -3700,18 +3746,8 @@ class Spider:
             biz = getattr(self, "obchod", None)        # sezení obchodníka: nic nevratného bez potvrzení majitele
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
             soc = getattr(self, "socialni", None)      # kolo Sociálních sítí: komentář ano, lajky/zprávy ne
-            return CA.run_computer_task(ThinkingClient(client, on_think=self.thinking), COMPUTER_MODEL, pc_task, ex,
-                                        say_cb=self.say,
-                                        max_steps=COMPUTER_MAX_STEPS, max_tokens=MAX_TOKENS,
-                                        # rychlý model míří méně přesně → na ovládání plochy jen na výslovné přání
-                                        fast_model=(FAST_MODEL if os.getenv("SPIDER_COMPUTER_FAST") == "1"
-                                                    and ROUTING and FAST_MODEL != COMPUTER_MODEL
-                                                    and CA.api_mode_for(FAST_MODEL) == CA.api_mode_for(COMPUTER_MODEL)
-                                                    else None),
-                                        system_extra=VISIBLE_WORK_CS + skills + (obchod.PC_RULES if biz is not None else "") + (
-                                            getattr(soc, "pc_rules", socialni.PC_RULES) if soc is not None else "") + (
-                                            "\n\nWeb má majitel otevřený v Safari (tvoje okno v Safari je to, které jsi otevřel "
-                                            "naposled). Pracuj v Safari – žádný jiný prohlížeč neotvírej." if self.sf is not None else ""))
+            with KL.ruce_pro(self):                    # klon bez vlastní myši počká, až ji pustí ostatní
+                return self._pc_run(client, ex, pc_task, skills, biz, soc, karta)
         except D.DesktopError as e:
             self.mood("confused")
             return f"Chyba: {e}"
@@ -3725,6 +3761,28 @@ class Spider:
             ov.send("computer", on=False)
             if CA.STOP.is_set():
                 ov.send("stop")                      # zrušit rozběhnuté animace chapadel
+
+    def _pc_run(self, client, ex, pc_task, skills, biz, soc, karta):
+        if karta is not None:
+            kde = PK.SYSTEM_KLON
+        elif self.sf is not None:
+            kde = ("\n\nWeb má majitel otevřený v Safari (tvoje okno v Safari je to, které jsi otevřel "
+                   "naposled). Pracuj v Safari – žádný jiný prohlížeč neotvírej.")
+        else:
+            kde = ""
+        rules = getattr(soc, "pc_rules", socialni.PC_RULES) if soc is not None else ""
+        if karta is not None:                        # klon v Chromu: „v Safari“ → „ve svém okně“
+            rules, pc_task = KL.pro_chrome(rules), KL.pro_chrome(pc_task)
+        return CA.run_computer_task(ThinkingClient(client, on_think=self.thinking), COMPUTER_MODEL, pc_task, ex,
+                                    say_cb=self.say,
+                                    max_steps=COMPUTER_MAX_STEPS, max_tokens=MAX_TOKENS,
+                                    # rychlý model míří méně přesně → na ovládání plochy jen na výslovné přání
+                                    fast_model=(FAST_MODEL if os.getenv("SPIDER_COMPUTER_FAST") == "1"
+                                                and ROUTING and FAST_MODEL != COMPUTER_MODEL
+                                                and CA.api_mode_for(FAST_MODEL) == CA.api_mode_for(COMPUTER_MODEL)
+                                                else None),
+                                    system_extra=VISIBLE_WORK_CS + skills + (obchod.PC_RULES if biz is not None else "")
+                                    + rules + kde)
 
     def _resolve_app(self, name):
         hit, _ = self.apps.find(name)
@@ -4785,7 +4843,7 @@ class App:
                     if klid is None or klid >= 20.0:
                         self._soc_tick = now + 100.0
                         self.overlay.inbox.put({"task": "sítě zveřejni"})
-                elif socialni.na_rade():
+                elif socialni.na_rade() and not (KL.zapnute() and KL.pockej_na_ostatni(socialni)):
                     klid = socialni.klid_s()
                     if klid is None or klid >= socialni.KLID_S:
                         self._soc_tick = now + 100.0       # než se kolo rozjede, nic dalšího nezařazovat
@@ -4819,6 +4877,12 @@ class App:
                 ov.status(f"Návrh se nepovedlo zpracovat: {str(e)[:120]}")
             return True
         if "social" in m:                          # karta SÍTĚ: spustit / zastavit smyčku, snímek, obnovit
+            sm = m.get("social") if isinstance(m.get("social"), dict) else {}
+            if sm.get("action") == "klony":        # přepínač „Klony (sítě najednou)“
+                (KL.zapni if sm.get("on") else KL.vypni)()
+                socialni.ukaz(self.spider, "Klony zapnuté – sítě poběží najednou." if sm.get("on") else
+                              "Klony vypnuté – sítě dělá jeden Tvor.")
+                return True
             try:
                 if socialni.z_okna(m.get("social"), self.spider) == "start" and self.client is not None:
                     ov.inbox.put({"task": "sociální sítě"})
@@ -4870,6 +4934,192 @@ class App:
         scr = getattr(ov, "screen", None) or (1440.0, 900.0)
         return scr[0] * 0.45, scr[1] * 0.42
 
+    # ---------- klony: Facebook, Instagram, TikTok najednou, každý ve svém okně se svou myší ----------
+    def klony_prikaz(self, cmd):
+        name = cmd[0]
+        if name == "stop":
+            KL.vypni()
+            socialni.ukaz(self.spider, "Klony vypnuté – sítě dělá zase jeden Tvor.")
+            return {"answer": "Klony jsou vypnuté. Sítě zase dělá jeden Tvor, po jedné.", "sources": []}
+        if name == "zprava":
+            return {"answer": KL.zprava(socialni), "sources": []}
+        KL.zapni()
+        return self.klony_kolo(start=True)
+
+    def klony_kolo(self, start=False):
+        """Kolo Sociálních sítí v klonech: na každou zapnutou síť jeden klon, všichni najednou."""
+        if start:
+            socialni.zapni()
+        elif not socialni.zapnuto():
+            socialni.ukaz(self.spider)
+            return {"answer": "Sociální sítě jsou vypnuté.", "sources": []}
+        site = KL.site_na_rade(socialni, start=start)
+        kw = dict(snimek=lambda: snimek_obrazovky(1600), bod=self._soc_bod)
+        if not site:
+            return socialni.proved(("kolo", None), self.client, self.spider, run_task, POLICY, **kw)
+        chrome, susenky = self._klony_chrome()
+        kde = KL.rozhodni(site, susenky, chrome is not None)
+        pozn = self._klony_prihlaseni(chrome, kde)
+        site = [s_ for s_ in site if kde.get(s_) in ("chrome", "safari")]
+        if not site:
+            return {"answer": "### Klony\n" + "\n".join("- " + p_ for p_ in pozn), "sources": []}
+        if len(site) == 1 and kde[site[0]] == "safari":    # jen Facebook v Safari: to zvládne Tvor sám
+            r = socialni.proved(("kolo", None), self.client, self.spider, run_task, POLICY, sit=site[0], **kw)
+            if pozn and isinstance(r, dict):
+                r["answer"] = str(r.get("answer") or "") + "\n\n" + "\n".join("- " + p_ for p_ in pozn)
+            return r
+        hejno = KL.Hejno(self._klon_postav, zrus=self._klon_zrus, dopredu=self._klon_dopredu,
+                         screen=self.overlay.screen or screen_size(), politika=POLICY, hlavni=self.overlay)
+        hejno.chrome = chrome
+        self.spider.say("Pouštím klony: " + ", ".join(KL.JMENA[s_] for s_ in site))
+
+        def rt(client, spider, task, history=None, extra=None):
+            k = getattr(spider, "klon", None)
+            f = KL.run_task_klona(run_task, chrome=bool(k is not None and k.prohlizec == "chrome"),
+                                  system_klon=KL.ROLE_KLON)
+            return f(client, spider, task, extra=extra)
+
+        def argumenty(klon):
+            def snimek():
+                sf = getattr(klon.spider, "sf", None)
+                if getattr(sf, "vlastni_mys", False):
+                    return sf.snimek(1400, 1400)
+                return snimek_obrazovky(1600)
+
+            def bod():
+                lp = getattr(klon.spider.overlay, "last_pt", None)
+                if lp and time.monotonic() - lp[2] < 120.0:
+                    return lp[0], lp[1]
+                x, y, w, h = klon.rect
+                return x + w * 0.5, y + h * 0.4
+            return {"snimek": snimek, "bod": bod}
+
+        hejno.kolo(self.client, rt, site, socialni.kolo, argumenty=argumenty, prohlizece=kde)
+        out = KL.souhrn(hejno)
+        if pozn:
+            out += "\n\n" + "\n".join("- " + p_ for p_ in pozn)
+        socialni.ukaz(self.spider)
+        return {"answer": out, "sources": []}
+
+    def _klony_chrome(self):
+        """Majitelův Chrome pro klony.  Spojení drží Tvor celou dobu, ať se na „Povolit“ kliká jen jednou."""
+        p = getattr(self, "chrome", None)
+        if p is not None and p.br is not None and not p.br.mrtve:
+            return p, KL.susenky_chromu(p)
+        p = cdp.Prohlizec.majitele()
+        try:
+            if not cdp._port_soubor(p.profil)[0]:
+                self._chrome_zapni_ladeni(p)
+            self.overlay.send("note", text="Připojuju klony k tvému Chromu – v Chromu klikni na **Povolit**.")
+            self.spider.say("V Chromu klikni na Povolit", nahlas=True)
+            p.spust()
+        except (Stop, SF.NotAllowed):
+            raise
+        except Exception as e:
+            dlog("[klony] chrome:", repr(e)[:300])
+            self.overlay.send("note", text="Klony: k Chromu se nepřipojím (%s)" % str(e)[:240])
+            return None, []
+        self.chrome = p
+        return p, KL.susenky_chromu(p)
+
+    def _chrome_zapni_ladeni(self, p):
+        """Chrome neběží nebo nemá zapnuté vzdálené ladění: Tvor ho otevře na chrome://inspect a přepínač zapne
+        sám (jednou, skutečnou myší).  Pak čeká, až Chrome otevře port."""
+        if not D.IS_MAC:
+            return
+        try:
+            subprocess.run(["/usr/bin/open", "-a", "Google Chrome"], timeout=20, capture_output=True)
+            time.sleep(2.5)
+            SF.osa('tell application "Google Chrome"\n activate\n if (count of windows) = 0 then make new window\n'
+                   ' set URL of active tab of front window to "chrome://inspect/#remote-debugging"\n end tell', timeout=20)
+            time.sleep(1.5)
+        except Exception as e:
+            dlog("[klony] chrome://inspect:", repr(e)[:200])
+        if POLICY.can_see and self.client is not None:
+            self.spider.use_computer(self.client, (
+                "V okně Google Chrome je otevřená stránka chrome://inspect se sekcí Remote debugging. Zapni na ní "
+                "přepínač nebo zaškrtávací políčko, které povolí vzdálené ladění tohohle prohlížeče („Allow remote "
+                "debugging for this browser instance“, česky „Povolit vzdálené ladění…“). Nic jiného neměň. Když už "
+                "je zapnuté, nic nedělej."))
+        konec = time.monotonic() + 20
+        while time.monotonic() < konec and not cdp._port_soubor(p.profil)[0]:
+            self.spider.check_quit()
+            time.sleep(0.5)
+
+    def _klony_prihlaseni(self, chrome, kde):
+        """Sítě bez přihlášení v Chromu: otevřít přihlášení v okně na monitoru a říct to majiteli."""
+        pozn = []
+        for s_, k in kde.items():
+            jm = KL.JMENA.get(s_, s_).capitalize()
+            if k == "prihlasit" and chrome is not None:
+                try:
+                    karta = chrome.vezmi_okno(KL.DOMENY[s_]) or chrome.nove_okno(KL.LOGIN[s_])
+                    karta.zavri()
+                except Exception as e:
+                    dlog("[klony] přihlášení:", repr(e)[:200])
+                pozn.append("%s: v Chromu nejsi přihlášený. Otevřel jsem ti přihlášení, přihlas se a příští kolo "
+                            "tam klon půjde sám." % jm)
+            elif k == "safari" and chrome is not None:
+                pozn.append("%s v Chromu přihlášený není, klon pracuje v Safari a půjčuje si tvoji myš." % jm)
+            elif k == "nejde":
+                pozn.append("%s: bez připojeného Chromu tenhle klon nepůjde." % jm)
+        if pozn:
+            self.overlay.send("note", text="Klony: " + " ".join(pozn))
+        return pozn
+
+    def _klon_postav(self, klon, hejno):
+        """Klon vyleze: vlastní overlay (pavouk, jmenovka, kurzor) a vlastní okno – v Chromu svoje, v Safari
+        majitelovo."""
+        ov = KlonOverlay(self.overlay, klon)
+        if ov.proc is not None:
+            ov.wait_ready()
+        sp = Spider(None, ov)
+        sp.klon, sp.esc_ok = klon, self.spider.esc_ok
+        if klon.prohlizec == "chrome":
+            ch = hejno.chrome
+            zab = [k.spider.sf.tid for k in hejno.klony if k.spider is not None and hasattr(k.spider.sf, "tid")]
+            karta = ch.vezmi_okno(KL.DOMENY[klon.sit], zabrane=zab, rect=klon.rect) or \
+                ch.nove_okno(KL.UVOD[klon.sit], klon.rect)
+
+            def kurzor(x, y, ms, akce, karta=karta, ov=ov):
+                try:
+                    ox, oy, _, _ = karta.obsah()
+                except Exception:
+                    ox = oy = 0.0
+                ov.send("kurzor", x=round(ox + x, 1), y=round(oy + y, 1), ms=int(ms), akce=akce)
+            karta.na_kurzor = kurzor
+            sp.sf = karta
+        else:
+            sp.sf = SF.Safari(rect=klon.rect)
+        sp._wrap_wait(sp.sf)
+        klon.na_stav = lambda k, ov=ov: ov.send("klon", stav=k.stav)
+        ov.send("klon", name=klon.jmeno, rect=list(klon.rect), stav="premysli")
+        return sp
+
+    def _klon_zrus(self, klon):
+        """Klon se vrátí do Tvora: vyleze nahoru a zmizí.  Okno zůstává otevřené (je majitelovo)."""
+        sp = klon.spider
+        try:
+            sp.overlay.send("klon", stav=klon.stav if klon.stav in ("chyba", "konec") else "hotovo")
+            if sp.overlay.on and not _stopping():
+                x, y, w, h = klon.rect
+                sp.overlay.walk(x + w * 0.82, -80.0)
+        except Exception:
+            pass
+        try:
+            sp.overlay.close()
+        except Exception:
+            pass
+        if hasattr(sp.sf, "zavri"):
+            sp.sf.zavri()
+
+    def _klon_dopredu(self, klon):
+        """Klon bez vlastní myši (Safari) si ji právě půjčil: jeho okno dopředu, ať klávesy jdou tam."""
+        sf = getattr(klon.spider, "sf", None)
+        f = getattr(sf, "dopredu", None)
+        if f is not None and not getattr(sf, "vlastni_mys", False):
+            f()
+
     def do_task(self, task):
         CA.clear_stop()                            # Stop/Esc z minulého úkolu neplatí
         reload_policy()
@@ -4885,8 +5135,9 @@ class App:
         self._task_t0 = time.monotonic()
         try:
             try:
-                soc = socialni.prikaz(task)        # „sociální sítě“, „sítě stop“, „sítě kolo“, „sítě zpráva“
-                night = None if soc else nocni.prikaz(task)   # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
+                kl = KL.prikaz(task)               # „klony“, „klony stop“, „klony zpráva“
+                soc = None if kl else socialni.prikaz(task)   # „sociální sítě“, „sítě stop“, „sítě kolo“, „sítě zpráva“
+                night = None if (soc or kl) else nocni.prikaz(task)   # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
                 uc = None if night else uceni.prikaz(task)      # „uč se“, „uč se 5“, „co ses naučil“, „uč se stop“
                 if uc:
                     night = uc
@@ -4898,7 +5149,13 @@ class App:
                 if sale:
                     biz = sale
                 where = None if (night or biz) else SF.prikaz(task)   # „pracuj v safari“ / „pracuj ve svém okně“
-                if soc:                            # Sociální sítě: kolo na Facebooku (smyčka, historie, štos úlovků)
+                if kl:                             # klony: sítě najednou, každý klon ve svém okně se svou myší
+                    self.answer = self.klony_prikaz(kl)
+                    night = kl
+                elif soc and soc[0] in ("start", "kolo") and KL.zapnute():
+                    self.answer = self.klony_kolo(start=soc[0] == "start")
+                    night = soc
+                elif soc:                          # Sociální sítě: kolo na Facebooku (smyčka, historie, štos úlovků)
                     self.answer = socialni.proved(soc, self.client, self.spider, run_task, POLICY,
                                                   snimek=lambda: snimek_obrazovky(1600), bod=self._soc_bod)
                     night = soc

@@ -88,25 +88,135 @@ def umi_site(socialni):
     """Sítě, které socialni.py umí projít (kolo s parametrem sit).  Starší socialni umí jen Facebook."""
     if not prijima(getattr(socialni, "kolo", None), "sit"):
         return ("facebook",)
-    nab = getattr(socialni, "SITE", None) or getattr(socialni, "SITE_KONFIG", None)
-    if isinstance(nab, dict):
-        nab = tuple(nab)
-    nab = tuple(s for s in (nab or ("facebook", "instagram")) if s in SITE)
+    nab = tuple(s for s in (getattr(socialni, "SITE", None) or ("facebook",)) if s in SITE)
     return nab or ("facebook",)
 
 
 def zapnute_site(socialni):
-    """Sítě zapnuté přepínači v SÍTÍCH (stav.json → cinnosti), které umí kolo.  Bez přepínačů jen Facebook."""
+    """Sítě zapnuté přepínači na kartě SÍTĚ, které umí kolo (nejvýš MAX_KLONU)."""
     umi = umi_site(socialni)
     try:
-        cin = (socialni.stav() or {}).get("cinnosti")
+        cin = socialni.cinnosti()
     except Exception:
-        cin = None
-    if isinstance(cin, dict):
-        site = [s for s in umi if cin.get(s, s == "facebook")]
-    else:
-        site = ["facebook"]
-    return [s for s in SITE if s in site][:MAX_KLONU]
+        cin = {"facebook": True}
+    return [s for s in SITE if s in umi and cin.get(s)][:MAX_KLONU]
+
+
+def site_na_rade(socialni, start=False, t=None):
+    """Sítě pro tohle kolo klonů: zapnuté a mají co dělat; ze smyčky jen ty, na které už přišla řada."""
+    out = []
+    for s in zapnute_site(socialni):
+        try:
+            if start:
+                ok = bool(socialni.plan_kola(s, t)) and not socialni.sst(s).get("running")
+            else:
+                ok = socialni.na_rade(t=t, sit=s) == s
+        except Exception:
+            ok = False
+        if ok:
+            out.append(s)
+    return out
+
+
+SPOLECNE_S = 600     # smyčka: na síť, která přijde na řadu do 10 minut, ostatní počkají (běží pak najednou)
+
+
+def pockej_na_ostatni(socialni, t=None, okno=SPOLECNE_S):
+    """Smyčka s klony: síť už je na řadě, ale jiná zapnutá přijde do `okno` s → chvíli počkat, ať běží spolu.
+    Jen odklad (nikdy nic nepouští dřív, limity a pauzy ze Sítí platí) a nejvýš o `okno` s."""
+    t = t or time.time()
+    site = zapnute_site(socialni)
+    if len(site) < 2:
+        return False
+
+    def na_rade(s, kdy):
+        try:
+            return socialni.na_rade(t=kdy, sit=s) == s
+        except Exception:
+            return False
+
+    def dalsi(s):
+        try:
+            return float(socialni.sst(s).get("dalsi") or 0)
+        except Exception:
+            return 0.0
+    due = [s for s in site if na_rade(s, t)]
+    if not due or len(due) == len(site) or t - min(dalsi(s) for s in due) >= okno:
+        return False
+    return any(t < dalsi(s) <= t + okno and na_rade(s, dalsi(s) + 1) for s in site if s not in due)
+
+
+# --------------------------------------------------------------------------------------------- Chrome
+PRIHLASENI = {"facebook": ("facebook.com", "c_user"), "instagram": ("instagram.com", "sessionid"),
+              "tiktok": ("tiktok.com", "sessionid")}
+UVOD = {"facebook": "https://www.facebook.com/", "instagram": "https://www.instagram.com/",
+        "tiktok": "https://www.tiktok.com/"}
+LOGIN = {"facebook": "https://www.facebook.com/login/", "instagram": "https://www.instagram.com/accounts/login/",
+         "tiktok": "https://www.tiktok.com/login"}
+
+
+def prihlasen(susenky, sit):
+    """Je v Chromu někdo přihlášený na síti?  Jen podle jména a domény sušenky – hodnoty se nikdy nečtou."""
+    dom, jmeno = PRIHLASENI.get(sit, ("", ""))
+    for c in susenky or ():
+        d = str(c.get("domain") or "").lstrip(".").lower()
+        if c.get("name") == jmeno and (d == dom or d.endswith("." + dom)) and c.get("value"):
+            return True
+    return False
+
+
+def susenky_chromu(prohlizec):
+    try:
+        return prohlizec.br.call("Storage.getCookies", timeout=15).get("cookies") or []
+    except Exception:
+        return []
+
+
+def rozhodni(site, susenky, chrome_ok):
+    """Kde který klon pracuje: „chrome“ (vlastní myš ve svém okně majitelova Chromu), „safari“ (Facebook, když
+    v Chromu přihlášený není – v Safari je jako dnes) nebo „prihlasit“ (síť v Chromu nemá přihlášení: klon otevře
+    přihlášení a v tomhle kole nepracuje).  → {sit: kde}"""
+    out = {}
+    for s in site:
+        if chrome_ok and prihlasen(susenky, s):
+            out[s] = "chrome"
+        elif s == "facebook":
+            out[s] = "safari"
+        else:
+            out[s] = "prihlasit" if chrome_ok else "nejde"
+    return out
+
+
+ROLE_KLON = ("\n\nJSI KLON TVORA: souběžně s tebou pracují další klony, každý na jiné síti a ve svém okně. Ty máš "
+             "vlastní okno Chrome a v něm vlastní myš a klávesnici – skutečná myš patří majiteli. Pracuj jen ve "
+             "svém okně: stránky otevírej nástrojem open_url (otevře je u tebe), klikání a psaní dělej krokem "
+             "use_computer. Jiné aplikace, okna ani karty neotvírej a nic nezavírej.")
+
+_PREPIS = ((r"v majitelově Safari", "ve svém okně majitelova Chromu"), (r"[Vv] Safari otevři", "Otevři"),
+           (r"\bOkno Safari\b", "Své okno"), (r"\bokno Safari\b", "své okno"), (r"\bv Safari\b", "ve svém okně"),
+           (r"\bSafari\b", "Chrome"))
+
+
+def pro_chrome(text):
+    """Zadání a role ze socialni.py mluví o Safari – klon v Chromu dostane totéž o svém okně."""
+    out = str(text or "")
+    for a, b in _PREPIS:
+        out = re.sub(a, b, out)
+    return out
+
+
+def run_task_klona(run_task, chrome, system_klon=""):
+    """run_task pro klona: v Chromu se texty přepíšou na „své okno“ a role dostane poznámku o klonech."""
+    def rt(client, spider, task, history=None, extra=None):
+        if chrome:
+            task = pro_chrome(task)
+            if extra is not None and isinstance(getattr(extra, "system", None), str):
+                extra.system = pro_chrome(extra.system) + system_klon
+                if isinstance(getattr(extra, "pc_rules", None), str):
+                    extra.pc_rules = pro_chrome(extra.pc_rules)
+        return run_task(client, spider, task, history=history, extra=extra) if history is not None else \
+            run_task(client, spider, task, extra=extra)
+    return rt
 
 
 def prijima(fn, param):
@@ -231,7 +341,8 @@ class Klon:
         self.index = index
         self.jmeno = JMENA.get(sit, str(sit).upper())
         self.politika = KlonPolitika()
-        self.spider = None                # agent.Spider s vlastním overlayem a oknem v Safari
+        self.prohlizec = "chrome"         # chrome = vlastní myš ve svém okně Chromu, safari = půjčuje si skutečnou
+        self.spider = None                # agent.Spider s vlastním overlayem a svým oknem
         self.stav = "start"
         self.vysledek = None
         self.chyba = None
@@ -314,7 +425,7 @@ class Hejno:
             self.ruce.pust(klon)
 
     # --- kolo ----------------------------------------------------------------------------------------
-    def kolo(self, client, run_task, site, kolo_fn, argumenty=None):
+    def kolo(self, client, run_task, site, kolo_fn, argumenty=None, prohlizece=None):
         """Pustí kolo kolo_fn(client, spider, run_task, policy=…, sit=…, **argumenty(klon)) pro každou síť
         souběžně a počká na všechny.  → seznam klonů (vysledek / chyba).  Esc jednoho zastaví všechny (CA.STOP),
         pak se výjimka zastavení předá dál."""
@@ -323,6 +434,14 @@ class Hejno:
             return []
         rects = dlazdice(len(site), self.screen)
         self.klony = [Klon(s, r, i) for i, (s, r) in enumerate(zip(site, rects))]
+        for k in self.klony:
+            k.prohlizec = (prohlizece or {}).get(k.sit, "chrome")
+            if self.politika is not None:
+                try:
+                    import plocha_klona
+                    k.politika = plocha_klona.politika_klona(self.politika)
+                except Exception:
+                    k.politika = KlonPolitika()
         s_sit = prijima(kolo_fn, "sit")
         with _ALOCK:
             _AKTIVNI.append(self)
@@ -404,7 +523,7 @@ def klon_spidera(spider):
 def ruce_pro(spider):
     """Kontext pro skutečnou myš a klávesnici (use_computer): klon počká na ruce, hlavní Tvor nic nečeká."""
     h, k = klon_spidera(spider)
-    if h is None:
+    if h is None or getattr(getattr(spider, "sf", None), "vlastni_mys", False):
         return contextlib.nullcontext()
     return h.drz(k, stop=getattr(spider, "check_quit", None))
 
@@ -418,6 +537,17 @@ def vlastni_pidy():
     for h in hejna:
         out |= h.pidy()
     return sorted(out)
+
+
+def zprava(socialni):
+    site = zapnute_site(socialni)
+    out = ["### Klony · %s" % ("zapnuté" if zapnute() else "vypnuté"),
+           "Sítě na kartě SÍTĚ: %s." % (", ".join(JMENA[s] for s in site) or "žádná")]
+    if zapnute() and len(site) >= 2:
+        out.append("Každé kolo pustí %d klony najednou, každý ve svém okně se svou myší." % len(site))
+    elif zapnute():
+        out.append("Zapni na kartě SÍTĚ aspoň dvě sítě, jinak to zvládne Tvor sám.")
+    return "\n".join(out)
 
 
 # --------------------------------------------------------------------------------------------- souhrn
