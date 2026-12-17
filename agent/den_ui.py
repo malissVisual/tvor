@@ -616,6 +616,14 @@ section.live{padding-right:150px !important;cursor:default}
 .qa:hover{background:rgba(255,255,255,.12) !important}
 .qa:disabled{opacity:.35}
 .qa-chat{background:#fff !important;color:#000 !important}
+.uc-ob{display:flex;flex-wrap:wrap;align-items:center;gap:4px;margin:6px 0 4px}
+.uc-obl{font:400 10.5px/1.4 var(--mono);color:var(--dim);margin-right:2px}
+.uc-oc{padding:2px 8px;border-radius:4px;font:500 10.5px/1.5 var(--mono);color:var(--mist);box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+.uc-oc.on{background:#fff;color:#000;box-shadow:none}
+.uc-dv{display:block;font:400 10.5px/1.35 var(--mono);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.uc-de{display:flex;gap:6px;margin:0 0 6px 22px}
+.uc-de input{flex:1 1 auto;min-width:0;padding:5px 8px;border-radius:6px;border:0;outline:0;background:rgba(255,255,255,.07);color:var(--bone);font:400 12px/1.3 var(--mono)}
+.uc-de input:focus{box-shadow:0 0 0 1px rgba(255,255,255,.6)}
 .qa[hidden]{display:none !important}
 .qa{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:30px !important;padding:0 8px !important;min-width:0}
 .actions.quick .act[hidden]{display:none !important}
@@ -1627,11 +1635,43 @@ details.grp .site-ur:first-of-type{border-top:0}
     h.appendChild(el('span', 'uc-dn', d.hotovo + '/' + d.celkem));
     sel.addEventListener('click', function (e) { e.stopPropagation(); });
     dsum.appendChild(h); dd.appendChild(dsum); box.appendChild(dd);
+    if (Array.isArray(d.oblasti)) {          // co zrovna řešíš → obecné důležité věci k tomu
+      var ob = el('div', 'uc-ob');
+      ob.appendChild(el('span', 'uc-obl', 'Řeším:'));
+      d.oblasti.forEach(function (o) {
+        var c = el('button', 'uc-oc' + (o[0] === d.oblast ? ' on' : ''), o[1]);
+        c.type = 'button';
+        c.setAttribute('aria-pressed', o[0] === d.oblast ? 'true' : 'false');
+        c.addEventListener('click', function () { if (o[0] !== d.oblast) post({ ucty: { action: 'oblast', oblast: o[0] } }); });
+        ob.appendChild(c);
+      });
+      dd.appendChild(ob);
+    }
     d.polozky.forEach(function (it) {
       var r = el('div', 'uc-di' + (it.hotovo ? ' ok' : ''));
       r.appendChild(el('i', '', it.hotovo ? '✓' : '○'));
-      r.appendChild(el('span', '', oneLine(it.text, 80)));
-      if (!it.hotovo && it.akce) {
+      var tx = el('span', '', oneLine(it.text, 80));
+      r.appendChild(tx);
+      if (it.akce && it.akce.info) {         // krátký údaj: napíšeš ho rovnou tady (žádná hesla)
+        var a0 = it.akce;
+        if (a0.hodnota) tx.appendChild(el('small', 'uc-dv', oneLine(a0.hodnota, 120)));
+        var eb = el('button', 'site-tg', a0.hodnota ? 'Změnit' : 'Doplnit');
+        eb.type = 'button';
+        eb.addEventListener('click', function () {
+          if (r.nextSibling && r.nextSibling.classList && r.nextSibling.classList.contains('uc-de')) { r.parentNode.removeChild(r.nextSibling); sizeUp(); return; }
+          var f = el('div', 'uc-de'), inp = el('input'), ok = el('button', 'site-qb', 'Uložit');
+          inp.type = 'text'; inp.maxLength = 300; inp.placeholder = a0.napoveda || ''; inp.value = a0.hodnota || '';
+          inp.setAttribute('autocomplete', 'off'); inp.setAttribute('aria-label', it.text);
+          ok.type = 'button';
+          function uloz() { post({ ucty: { action: 'info', klic: a0.info, text: inp.value } }); ok.disabled = true; }
+          ok.addEventListener('click', uloz);
+          inp.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); uloz(); } });
+          f.appendChild(inp); f.appendChild(ok);
+          r.parentNode.insertBefore(f, r.nextSibling);
+          post({ klavesnice: true }); inp.focus(); sizeUp();
+        });
+        r.appendChild(eb);
+      } else if (!it.hotovo && it.akce) {
         var a = it.akce, b = el('button', 'site-tg', a.open === 'klony' ? 'Zapnout' : a.open === 'obchod' ? 'Vyplnit' : 'Připojit');
         b.type = 'button';
         b.addEventListener('click', function () {

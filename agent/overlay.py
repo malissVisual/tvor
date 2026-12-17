@@ -1831,6 +1831,13 @@ class DenPanel(Panel):
         elif a == "typ":                      # Co ještě chybí: majitel vybral typ podnikání (nebo auto)
             import doporuceni
             doporuceni.zvol(" ".join(str(q.get("typ") or "").split())[:20])
+        elif a == "oblast":                   # Co ještě chybí: co zrovna řešíš (Web, Sítě, Poptávky…)
+            import doporuceni
+            doporuceni.zvol_oblast(" ".join(str(q.get("oblast") or "").split())[:20])
+        elif a == "info":                     # krátký údaj o firmě (žádná hesla) – Tvor ho zná při práci
+            import doporuceni
+            err = doporuceni.uloz_info(str(q.get("klic") or "")[:30], q.get("text"))
+            note = err or "Uloženo."
         elif a == "okno" and trezor.zname(sit):   # přihlásit se ručně v Tvorově Chromu (Google, banky, 2FA)
             self.owner.emit({"ucty": {"action": "okno", "sit": sit}})
             note = "Otevírám přihlášení %s v Tvorově Chromu – přihlas se tam, Tvor si to zapamatuje." % jmeno
