@@ -4897,6 +4897,9 @@ def _run_task(client, spider, task, history=None, extra=None):
                                    "(tam otevřeš adresu nástrojem otevri_adresu). Majitelovo Safari nech být.")
                         elif name == "open_app":
                             out = spider.open_app(str(args.get("name", "")))
+                        elif name == "ask_user" and JEN_OBRAZOVKA[0]:
+                            out = ("V tréninku se majitele neptej – rozhodni sám rozumně (captcha nebo zablokovaný "
+                                   "web = jiný vyhledávač nebo jiný zdroj) a pokračuj.")
                         elif name == "ask_user":
                             q = str(args.get("question", "")).strip()
                             opts = [" ".join(str(o).split())[:60] for o in (args.get("options") or [])
