@@ -1180,8 +1180,8 @@ def dalsi_cs(t=None):
 
 
 # --------------------------------------------------------------------------------------------- karta v Doupěti
-BEZ_ODKAZU = ("Odkaz nevede přímo na příspěvek (jen na hledání nebo stránku, možná i odhadnutou). Po Odeslat ho Tvor "
-              "sám neodešle: dá text do schránky a otevře ten odkaz, příspěvek najdeš sám. Nebo ho zahoď.")
+BEZ_ODKAZU = "Odkaz nevede přímo na příspěvek: text dám do schránky a otevřu stránku, příspěvek najdeš sám."
+ZAHOZENO_BEZ_ODKAZU = "odkaz nevedl na příspěvek, Tvor ho zahodil"
 
 
 def _bez_odkazu(x):
@@ -1191,18 +1191,32 @@ def _bez_odkazu(x):
     return x.get("druh") in ("komentar", "odpoved") and not je_prispevek(x.get("url"))
 
 
+def uklid_fronty():
+    """Čekající komentáře a odpovědi, jejichž odkaz nevede přímo na příspěvek (staré, z doby před opravou odkazů),
+    Tvor sám zahodí: jedním klikem odeslat nejdou a v K odeslání jen matou.  → kolik jich zahodil"""
+    with LOCK:
+        q, n = fronta(), 0
+        for x in q:
+            if x.get("stav") == "ceka" and _bez_odkazu(x):
+                x.update(stav="zahozeno", proc=ZAHOZENO_BEZ_ODKAZU, zmena=round(time.time(), 1))
+                n += 1
+        if n:
+            _save("fronta.json", q[-400:])
+        return n
+
+
 def _k_odeslani_karta(x):
     d = {k: x.get(k) for k in ("id", "druh", "sit", "url", "autor", "o_cem", "text", "stav", "proc") if x.get(k)}
     if x.get("stav") == "ceka" and _bez_odkazu(x):
         d["proc"] = BEZ_ODKAZU
     m = ZAZITEK_RX.search(fold(x.get("text"))) if x.get("stav") == "ceka" else None
     if m:
-        d["proc"] = ((d.get("proc") or "") + " V textu je vymyšlená zkušenost („%s“) – uprav ho, než ho odešleš."
-                     % m.group(0)).strip()
+        d["proc"] = ((d.get("proc") or "") + " Vymyšlená zkušenost („%s“) – uprav, než pošleš." % m.group(0)).strip()
     return d
 
 
 def karta(note=""):
+    uklid_fronty()
     st = stav()
     c = cinnosti()
     site = [s for s in SITE if c.get(s)]
