@@ -71,7 +71,8 @@ jako u člověka?  Za úkol vyřešený jen přes web_search/read_pages bez prá
 okno/aplikaci) – vždy bezpečně, nic neodesílat, nemazat a v aplikacích majitele nic nevytvářet (poznámky, soubory).  Web dělá tvor ve SVÉM okně Chromu, ne v Safari
 majitele – v zadání „dalsi_ukol“ Safari nezmiňuj a za práci v Chromu ho nekárej.  „dalsi_ukol“ dávej hlavně na
 webu (asi 4 z 5); v aplikacích Macu jen čtení.  Nikdy nezadávej Nastavení systému (oprávnění, Zpřístupnění), nic,
-co chce potvrzení majitele, ani úkoly o posouvání samotného Tvora.  Pavouk na snímcích jeho okna Chromu není (sedí na ploše) – nepiš lekce o tom, kde je nebo kam ho posunout, a nekárej za to, že ho nehledal.""" % PRANI
+co chce potvrzení majitele, ani úkoly o posouvání samotného Tvora.  Pavouk na snímcích jeho okna Chromu není (sedí na ploše) – nepiš lekce o tom, kde je nebo kam ho posunout, a nekárej za to, že ho nehledal.  Okna majitele (Finder…) za Tvorovým oknem
+nejsou chyba – nežádej jejich zavření.""" % PRANI
 
 
 # --------------------------------------------------------------------------------------------- soubory
@@ -494,7 +495,8 @@ Dostaneš zadání, posledních pár kroků (nástroj, vstup, výsledek) a sním
 dělá něco, co neodpovídá zadání nebo přáním majitele.  Dívej se hlavně na SNÍMEK očima majitele: co by on za 10 s
 viděl špatně – otevřené cookie/vyskakovací okno, přes které tvor pracuje, pavouk jinde, než se pracuje, prázdné nebo
 napůl hotové okno či kartička, zbytečné hledání, stání na místě.  To hlas hned.  Nehlas jen to, co tvor právě
-rozpracovává správným směrem.
+rozpracovává správným směrem.  Web dělá tvor ve SVÉM okně Chromu: jiná okna majitele (Finder, Safari…) nejsou jeho
+věc – nikdy po něm nechtěj, ať je zavře, schová nebo hledá.
 
 %s
 
