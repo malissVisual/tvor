@@ -2054,6 +2054,27 @@ class DenPanel(Panel):
             self.den_send({"cmd": "settings", "values": nastaveni_vse(), "policy": self.den_policy()})
         elif m.get("action") == "uklid":
             self.owner.uklid_plochy()
+        elif m.get("action") in ("ztlumit", "probudit"):   # ✕ → Ztlumit: zapnutý, ale nic nedělá a není vidět
+            ztlum = m.get("action") == "ztlumit"
+            try:
+                w = self.owner.win
+                if ztlum:
+                    w.orderOut_(None)
+                    if self.owner.hit is not None:
+                        self.owner.hit.orderOut_(None)
+                else:
+                    w.orderFrontRegardless()
+                    if self.owner.hit is not None:
+                        self.owner.hit.orderFrontRegardless()
+            except Exception:
+                report("ztlumit")
+            if ztlum:
+                self.owner.emit({"stop": True})          # rozdělaný úkol skončí
+            self.owner.emit({"ztlumit": ztlum})          # agent nepouští kola Sítí ani nic sám od sebe
+            self.den_send({"cmd": "ztlumeno", "on": ztlum})
+            self.den_send({"cmd": "spider", "visible": not ztlum})
+        elif m.get("action") == "vypnout":               # ✕ → Vypnout: Tvor úplně skončí
+            self.owner.request_quit(announce=True)
         elif m.get("action") == "spider":
             mb = getattr(self.owner, "_mb", None)
             if mb is not None:
