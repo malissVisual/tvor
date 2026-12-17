@@ -408,6 +408,9 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 .live{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:center;margin-top:10px}
 .live .mark{grid-row:1 / span 2;width:30px;height:30px;padding:5px;border-radius:10px;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
 .live .mark svg{width:100%;height:100%;display:block}
+
+#skin{display:none !important}
+.tab{white-space:nowrap;font-size:10.5px;gap:3px;padding:6px 2px}
 </style>
 </head>
 <body>
