@@ -4896,7 +4896,13 @@ class App:
                         self.overlay.inbox.put({"task": "sítě zveřejni"})
                 elif socialni.na_rade():
                     klid = socialni.klid_s()
-                    if klid is None or klid >= socialni.KLID_S:
+                    if not self._ensure_esc():         # bez hlídání kláves majitele žádné automatické kolo
+                        if not getattr(self, "_soc_esc_warn", False):
+                            self._soc_esc_warn = True
+                            dlog("SÍTĚ: kolo nezačne – Esc / hlídání kláves nefunguje")
+                            socialni.ukaz(self.spider, "Kolo nezačne: Esc a hlídání klávesnice nefungují "
+                                                       "(Nastavení → Soukromí → Zpřístupnění).")
+                    elif klid is None or klid >= socialni.KLID_S:
                         self._soc_tick = now + 100.0       # než se kolo rozjede, nic dalšího nezařazovat
                         self.overlay.inbox.put({"task": "sítě kolo"})
             except Exception as e:
@@ -5414,6 +5420,11 @@ class App:
         """Úkoly/klíč z nativního panelu. Vrací 'quit' | 'gone' (overlay spadl) | 'done'."""
         ov = self.overlay
         socialni.po_startu(self.spider)      # karta SÍTĚ v Doupěti a štos dnešních úlovků u pavouka
+        try:                                  # Esc + hlídání kláves a kliků majitele běží od startu (SÍTĚ mu uhýbají)
+            self.spider.esc_ok = self._ensure_esc()
+        except Exception:
+            self.spider.esc_ok = False
+        dlog("esc:", "ok" if self.spider.esc_ok else "NEFUNGUJE (Zpřístupnění / Sledování vstupu)")
         pending = initial_task
         echo = bool(initial_task)             # úkol z příkazové řádky okno tvora nezná → ukázat ho v rozhovoru
         key_error = None
