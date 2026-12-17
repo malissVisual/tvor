@@ -223,5 +223,6 @@ import plocha_klona as PK2
 ok(PK2.ExecutorKlona.ceka_na_mys is False, "klon s vlastní myší nečeká")
 ok('data-key="mys_po_kliku"' in h, "v Nastavení jde vypnout")
 
+ok("schovaný / ztlumený Tvor na myš nikdy nesahá" in src_ov and "not self._skryty()" in src_ov, "schovaný Tvor myš nebere")
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
