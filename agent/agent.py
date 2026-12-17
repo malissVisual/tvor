@@ -6514,17 +6514,38 @@ _ZAMEK = None
 UKAZ_DOUPE = os.path.join(os.path.expanduser("~"), ".tvor-ukaz-doupe")
 
 
-def jedina_instance(cesta=None):
-    """Na Macu smí běžet jen jeden Tvor (Tvor.app, start.sh, přihlášení po startu…).  → True = jsme jediní."""
+def _pid_zije(pid):
+    try:
+        os.kill(int(pid), 0)
+        return True
+    except (OSError, ValueError):
+        return False
+
+
+def jedina_instance(cesta=None, pockej_s=10.0):
+    """Na Macu smí běžet jen jeden Tvor (Tvor.app, start.sh, přihlášení po startu…).  → True = jsme jediní.
+    Hned po restartu může zámek pár sekund držet ještě umírající stará kopie (nebo její potomek) – když
+    PID v zámku už neběží, chvíli počkáme, místo abychom se rovnou vzdali."""
     global _ZAMEK
     import fcntl
     cesta = cesta or os.path.join(os.path.expanduser("~"), ".tvor-agent.lock")
     f = open(cesta, "a+")
-    try:
-        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-    except OSError:
-        f.close()
-        return False
+    konec = time.time() + pockej_s
+    while True:
+        try:
+            fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+            break
+        except OSError:
+            try:
+                f.seek(0)
+                drzi = f.read().strip()
+            except OSError:
+                drzi = ""
+            if time.time() < konec and drzi.isdigit() and not _pid_zije(drzi):
+                time.sleep(0.5)                   # majitel zámku už skončil, jen se ještě uvolňuje
+                continue
+            f.close()
+            return False
     f.seek(0)
     f.truncate()
     f.write(str(os.getpid()))
