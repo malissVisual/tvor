@@ -528,6 +528,9 @@ def dlog(*parts):
         pass
 
 
+SF.LOG = dlog                    # i Safari (převzetí okna, nenačtená stránka) zapisuje do logu
+
+
 def stroke_ms(dy):
     """Délka jednoho tahu nohou (= délka JS skrolu)."""
     return int((300 + abs(dy) * 1.5) / SPEED)             # 240 px ≈ 0,66 s – tah je čitelný, ne švih
@@ -3132,7 +3135,12 @@ class Spider:
                 raise
             except Exception:
                 pass
-            sf.open(url, on_tick=lambda: self._sf_cookie(sf))   # cookie okno pryč hned, jak naskočí
+            ok = sf.open(url, on_tick=lambda: self._sf_cookie(sf))   # cookie okno pryč hned, jak naskočí
+            if ok is False and getattr(sf, "_fresh", False):   # v okně je pořád minulá stránka → nic z ní nečíst
+                dlog("[safari] nenačteno, v okně je pořád předchozí stránka:", url[:160])
+                self.say("Stránka se nenačetla")
+                return ("Stránka %s se nenačetla – v okně je pořád ta předchozí. Nic z ní nečti a nic o ní "
+                        "netvrď; otevři ji znovu, nebo jdi jinam." % url)
         try:                                                   # cookie lišta a vyskakovací okna pryč (JavaScript)
             self._sf_cookie(sf)
             sf.js("(function(){try{return String((%s)()||'')}catch(e){return ''}})()" % COOKIE_HIDE_JS)

@@ -29,6 +29,23 @@ ENGINES = (("DuckDuckGo", "https://html.duckduckgo.com/html/?q={q}", "duckduckgo
            ("Bing", "https://www.bing.com/search?q={q}", "bing.com"))
 
 
+LOG = None                                    # agent sem dá svůj dlog (záznam do logu)
+
+
+def log(*parts):
+    try:
+        if LOG is not None:
+            LOG(*parts)
+    except Exception:
+        pass
+
+
+def _bez_schematu(u):
+    """Adresa bez https:// a www. a bez lomítka na konci – stejná stránka = stejný text."""
+    u = re.sub(r"^[a-z]+://", "", str(u or "").strip().lower())
+    return (u[4:] if u.startswith("www.") else u).rstrip("/")
+
+
 class SafariError(Exception):
     """Safari neudělalo, co mělo (zavřené okno, chyba skriptu, vypršel čas)."""
 
@@ -132,15 +149,19 @@ S_NEW = '''on run argv
   end tell
 end run'''
 S_ADOPT = '''on run argv
-  set host to item 1 of argv
+  set hledany to item 1 of argv
   tell application "Safari"
     set best to ""
     repeat with w in windows
       try
-        if (count of tabs of w) > 0 and not (miniaturized of w) then
+        set mini to false
+        try
+          set mini to miniaturized of w
+        end try
+        if (count of tabs of w) > 0 and not mini then
           repeat with t in tabs of w
             set u to URL of t
-            if host is not "" and u is not missing value and u contains host then
+            if hledany is not "" and u is not missing value and u contains hledany then
               set current tab of w to t
               return ((id of w) as text) & ",tab"
             end if
@@ -239,7 +260,8 @@ class Safari:
             out = str(self.run(S_ADOPT, host) or "").strip()
         except NotAllowed:
             raise
-        except Exception:
+        except Exception as e:
+            log("[safari] převzetí okna selhalo:", repr(e)[:200])
             return None
         wid, _, kind = out.partition(",")
         try:
@@ -252,6 +274,7 @@ class Safari:
         """Otevře adresu v tvorově okně a počká na načtení.  Tvorovo okno ještě není (nebo ho majitel zavřel)
         → použije už otevřené okno Safari (kartu se stejným webem, jinak novou kartu); nové okno až nakonec."""
         self._fresh = False
+        self._stary = None
         if self.win is None:
             kind = self._adopt(url)
             if not kind:
@@ -267,14 +290,31 @@ class Safari:
                 raise
             except Exception:
                 self._fresh = False
+        if mark and not self._fresh:           # bez JavaScriptu: zapamatovat si starou stránku (titulek + text)
+            self._stary = self._otisk()
+            self._fresh = self._stary is not None and _bez_schematu(self._stary[0]) != _bez_schematu(url)
         try:
             self.run(S_OPEN, self.win, url)
         except NotAllowed:
             raise
-        except SafariError:                   # okno je pryč → nové
-            self.win = None
-            self._new(url)
+        except SafariError:                   # okno je pryč → nejdřív okno, které už je otevřené, nové až nakonec
+            self.win, self._fresh, self._stary = None, False, None
+            if not self._adopt(url):
+                self._new(url)
+            else:
+                self.run(S_OPEN, self.win, url)
         return self.wait(timeout, on_tick)
+
+    def _otisk(self):
+        """(adresa, titulek, otisk textu) tvorovy karty – bez JavaScriptu se podle toho pozná, že je už v okně
+        NOVÁ stránka (dřív se četl titulek i text té minulé)."""
+        try:
+            u, t = self.info()
+            return u, t, hash(self.text())
+        except NotAllowed:
+            raise
+        except Exception:
+            return None
 
     def wait(self, timeout=8.0, on_tick=None):
         """Počká, až je stránka použitelná – stačí hotové DOM s textem, na reklamy a měření se nečeká (ČNB a spol.
@@ -306,9 +346,16 @@ class Safari:
                     return True
                 self.sleep(0.15)
         last, same = -1, 0
+        stary = getattr(self, "_stary", None) if getattr(self, "_fresh", False) else None
         while time.monotonic() < end:
             try:
-                n = len(self.text())
+                x = self.text()
+                if stary is not None:
+                    if hash(x) == stary[2] and self.info()[1] == stary[1]:
+                        self.sleep(SETTLE[1])      # pořád stará stránka – nová se ještě nezačala načítat
+                        continue
+                    stary = None                   # už je tam nová stránka → čekat, až se text ustálí
+                n = len(x)
             except NotAllowed:
                 raise
             except SafariError:

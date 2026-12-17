@@ -659,6 +659,55 @@ ok(sf.win == 99 and any(c[0] == "S_NEW" for c in calls), "Safari bez oken: teprv
 calls.clear()
 sf.open("https://www.facebook.com/", timeout=0.01)
 ok(not any(c[0] in ("S_ADOPT", "S_NEW") for c in calls), "jednou nalezené okno se používá dál")
+ok("set host " not in SF.S_ADOPT and "u contains hledany" in SF.S_ADOPT,
+   "převzetí okna nepoužívá vyhrazené slovo host (skript padal → pokaždé nové okno)")
+ok("set mini to miniaturized of w" in SF.S_ADOPT, "miniaturized jen v try – okno bez té vlastnosti skript neshodí")
+
+
+def safari_bez_js(nacte_po):
+    """Safari bez „JavaScript z Apple Events“: nová stránka se v okně objeví až po nacte_po čteních textu."""
+    st = {"url": "https://www.facebook.com/search/posts/?q=seno", "title": "seno balíky | Facebook",
+          "text": "stará stránka seno", "cil": None, "cteni": 0}
+    calls = []
+
+    def run(script, *args, **kw):
+        name = [k for k, v in vars(SF).items() if v is script and k.startswith("S_")][0]
+        calls.append((name,) + args)
+        if name == "S_OPEN":
+            if st.get("pryc"):
+                st["pryc"] = False
+                raise SF.SafariError("okno je pryč")
+            st["cil"], st["cteni"] = args[1], 0
+        if name == "S_ADOPT":
+            return "31,tab"
+        if name == "S_NEW":
+            return "99"
+        if name == "S_JS":
+            raise SF.SafariError("JavaScript z Apple Events je vypnutý")
+        if name == "S_INFO":
+            return st["url"] + "\n" + st["title"]
+        if name == "S_TEXT":
+            if st["cil"]:
+                st["cteni"] += 1
+                if st["cteni"] > nacte_po:
+                    st["url"], st["title"], st["text"], st["cil"] = st["cil"], "zimní ustájení | Facebook", "nové výsledky", None
+            return st["text"]
+        return ""
+    sf = SF.Safari(run=run, sleep=lambda s: None)
+    sf.win = 31
+    return sf, st, calls
+
+sf, st, calls = safari_bez_js(nacte_po=3)
+ok(sf.open("https://www.facebook.com/search/posts/?q=zimn%C3%AD", timeout=2) is True and st["text"] == "nové výsledky"
+   and sf.info()[1].startswith("zimní"), "bez JavaScriptu se čeká na NOVOU stránku (ne titulek té minulé)")
+sf, st, calls = safari_bez_js(nacte_po=10 ** 9)
+ok(sf.open("https://www.facebook.com/search/posts/?q=zimn%C3%AD", timeout=0.3) is False and sf._fresh,
+   "nová stránka se nenačetla → open vrátí False (minulá stránka se nečte jako nová)")
+sf, st, calls = safari_bez_js(nacte_po=0)
+st["pryc"] = True
+sf.open("https://www.facebook.com/groups/feed/", timeout=0.5)
+ok(not any(c[0] == "S_NEW" for c in calls) and any(c[0] == "S_ADOPT" for c in calls),
+   "zavřené tvorovo okno → převezme otevřené okno Safari, nové nedělá")
 
 
 # ------------------------------------------------------------------------------- odkaz musí vést na příspěvek

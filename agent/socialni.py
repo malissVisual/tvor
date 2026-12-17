@@ -117,7 +117,7 @@ VYCHOZI = {"komentovat": True, "sledovat": True, "odpovidat": False, "prispevky"
            "facebook": True, "instagram": False, "tiktok": False}
 _SIT_KLICE = ("running", "dalsi", "kol", "posledni_komentar", "posledni_sledovani", "fails", "posledni_kolo")
 
-DOTAZY = ("koně stáj", "jízdárna", "chov skotu", "farma zima", "výcvik psů", "traktor na farmě", "seno balíky",
+DOTAZY = ("koně stáj", "jízdárna", "chov skotu", "zimní ustájení koní", "výcvik psů", "traktor na farmě", "seno balíky",
           "statek zvířata", "pastvina krávy", "kobyla hříbě")
 TAGY = ("kone", "jezdectvi", "konicek", "chovkoni", "farma", "statek", "kravy", "chovskotu", "traktor",
         "zemedelstvi", "kynologie", "vycvikpsu", "hribe", "pastvina")
