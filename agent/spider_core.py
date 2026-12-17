@@ -18,6 +18,7 @@ Protocol (one JSON object per line, see SPEC.md):
                                                               -> start, keys(from,to)..., done
   {"cmd":"say","text":..[,"for":s]}   {"cmd":"mode","mode":"wander|follow|rest"}
   {"cmd":"mood","mood":"happy|confused|focused|neutral"}
+  {"cmd":"wave","on":true,"dur":30}          waves one front leg at the owner (on:false stops)
   {"cmd":"stop"}  {"cmd":"quit"}
 Legacy v1 messages ({"x","y"}, {"say":..}, {"mode":..}, {"quit":true}) work too.
 The renderer also calls sim.set_cursor(x, y) every frame (mouse pointer, screen coords).
@@ -71,6 +72,7 @@ FEMUR, TIBIA = 95.0, 125.0              # -> reach 220 px for the front tendrils
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
 WALK_SPEED, WANDER_SPEED, REST_SPEED = 650.0, 220.0, 420.0
+HOP_DIST, HOP_TIME = 380.0, 0.42          # farther than this = hop (s for the whole leap)
 ACCEL = 1900.0
 # Locomotion has two regimes.  Stepping looks smooth only while the tips move slowly, so the
 # creature STEPS at up to STEP_SPEED and covers longer trips in a FLOW: the tendrils let go and
@@ -318,6 +320,7 @@ class SpiderSim:
         self.goal_speed = WALK_SPEED * s
         self.face = None
         self.leap = 0.0
+        self.hop = False                   # a quick leap to a far target (another window) is under way
         self.flow = False                  # tendrils streaming behind the core (fast travel)
         self.flow_t = 1.0                  # s since the current flow began
         self.grip = None                   # [x, y, alpha, holding(1/0), vy] - where a tendril grips the page
@@ -497,6 +500,11 @@ class SpiderSim:
             self._set_mode(m.get("mode", "follow"))
         elif c == "mood":
             self._set_mood(m.get("mood", "neutral"))
+        elif c == "wave":                          # the creature waves at the owner (it needs an answer)
+            if m.get("on", True):
+                self._start_act("wave", dur=_num(m.get("dur", 30)))
+            elif self.gest is not None and self.gest["kind"] == "wave":
+                self._abort_act()
         elif c == "stop":
             self._cancel_all()
         elif c == "toss":
@@ -761,7 +769,17 @@ class SpiderSim:
             sp = _num(t.get("speed")) if t.get("speed") is not None else default
         except (TypeError, ValueError):
             sp = default
-        return clamp(sp, 40.0, 3000.0)
+        if t.get("speed") is None and t.get("x") is not None and t.get("y") is not None:
+            # far away (another window): a hop - one quick leap across the screen instead of a long walk
+            try:
+                d = math.hypot(_num(t["x"]) - self.x, _num(t["y"]) - self.y)
+            except (TypeError, ValueError):
+                d = 0.0
+            if d > HOP_DIST * self.s:
+                sp = max(sp, d / HOP_TIME)
+                self.leap = max(self.leap, 0.45)  # legs tuck in, tendrils stream behind
+                self.hop = True
+        return clamp(sp, 40.0, 3600.0)
 
     def _clamp_screen(self, x, y, m=0.0):
         return clamp(x, -m, self.w + m), clamp(y, -m, self.h + m)
@@ -1618,6 +1636,12 @@ class SpiderSim:
         elif kind == "scratch":
             self._grab(a, self.leg_by[rng.choice(("L2", "R2"))])
             a["dur"] = MOOD_DUR
+        elif kind == "wave":
+            # one front leg high up, swinging side to side like a hand: "hey, I need you"
+            self._grab(a, self.leg_by[rng.choice(("L1", "R1"))])
+            a["dur"] = max(1.0, min(600.0, float(kw.get("dur") or 30.0)))
+            if self.mode == "wander":
+                self.goal = None
         else:
             raise ValueError("unknown act %r" % kind)
         return a
@@ -1825,6 +1849,23 @@ class SpiderSim:
             self._tip_to(l, hx + math.cos(ang) * r, hy + math.sin(ang) * r, z, h, 14.0)
         return t >= a["dur"]
 
+    def _act_wave(self, a, h):
+        s = self.s
+        t = a["t"]
+        if not a["legs"]:
+            return True
+        l = a["legs"][0]
+        lvl = smooth(t / 0.35) * (1.0 - smooth((t - a["dur"] + 0.35) / 0.35))
+        hx, hy = self.hip_world(l)
+        # big slow swings in bursts (wave-wave-wave, short pause) so it reads as a gesture, not a twitch
+        burst = 0.35 + 0.65 * smooth(math.sin(TAU * 0.33 * t) * 2.0 + 0.6)
+        sw = math.sin(TAU * 2.2 * t) * 0.55 * burst
+        ang = self._out_angle(l) + l.side * (0.15 + sw) * lvl
+        r = l.reach * (0.62 + 0.18 * lvl)
+        z = (6 + 46 * lvl) * s
+        self._tip_to(l, hx + math.cos(ang) * r, hy + math.sin(ang) * r, z, h, 16.0)
+        return t >= a["dur"]
+
     def _act_scratch(self, a, h):
         s = self.s
         t = a["t"]
@@ -1846,7 +1887,9 @@ class SpiderSim:
         if self.leap > 0:
             self.leap = max(0.0, self.leap - h)
             boost = 1.7
-        acc = ACCEL * s * boost
+        if self.hop and self.goal is None:
+            self.hop = False
+        acc = ACCEL * s * (boost * 3.2 if self.hop else boost)
         dvx = dvy = 0.0
         if self.goal is not None:
             dx, dy = self.goal[0] - self.x, self.goal[1] - self.y

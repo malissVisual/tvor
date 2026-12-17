@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = HERE
 CHOICE_NAME = "prohlizec.txt"                 # volba majitele: safari | chromium (příkazy „pracuj v safari“ …)
 SAFARI_ID = "com.apple.safari"
-SETTLE = (0.8, 0.5)                           # čekání na načtení: první pauza a krok kontroly (s)
+SETTLE = (0.3, 0.3)                           # čekání na načtení: první pauza a krok kontroly (s)
 ENGINES = (("DuckDuckGo", "https://html.duckduckgo.com/html/?q={q}", "duckduckgo.com"),
            ("Bing", "https://www.bing.com/search?q={q}", "bing.com"))
 
@@ -214,6 +214,14 @@ class Safari:
         """Počká, až se text stránky ustálí (dvakrát po sobě stejná délka).  Nenačtená stránka nevadí – čte se, co je."""
         end = time.monotonic() + timeout
         self.sleep(SETTLE[0])
+        if self.js_ok is not False:            # stav DOM, když Safari dovolí JavaScript – žádné hádání podle pauz
+            while time.monotonic() < end:
+                st = self.js("document.readyState")
+                if st is None:
+                    break
+                if st.strip() == "complete":
+                    return True
+                self.sleep(0.15)
         last, same = -1, 0
         while time.monotonic() < end:
             try:
