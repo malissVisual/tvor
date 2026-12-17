@@ -127,5 +127,14 @@ ok(sf.zavri() is True and volani[-1][0] == SF.S_ZAVRI_OKNO and sf.win is None, "
 sf.win, sf.vlastni = 9, "karta"
 ok(sf.zavri() is True and volani[-1][0] == SF.S_ZAVRI_KARTU, "vlastní kartu zavře, okno nechá")
 
+# ------------------------------------------------------------------ zprávy z Doupěte se k agentovi opravdu dostanou
+import agent as AG
+src_ov = open(os.path.join(os.path.dirname(den_ui.__file__), "overlay.py"), encoding="utf-8").read()
+emit = set(re.findall(r'emit\(\{"([a-z_]+)"', src_ov))
+reader = {"ready", "confirm_reply", "reply", "hint", "stop", "quit"}       # vyřizuje _reader sám
+chybi = emit - reader - set(AG.Overlay.INBOX_KEYS)
+ok(not chybi, "každá zpráva z overlaye má cestu k agentovi (chybí: %s)" % sorted(chybi))
+ok("self.setup =" not in src_ov, "data průvodce nepřepisují metodu Panel.setup")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
