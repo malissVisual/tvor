@@ -437,7 +437,7 @@ button:focus{outline-color:rgba(255,255,255,.6)}
 section.live{background:transparent !important;box-shadow:none !important;padding:8px 6px 4px !important;margin:6px 8px 0 !important}
 .live-l{color:var(--dim) !important;letter-spacing:.06em}
 .live-l i{background:#fff !important;box-shadow:none !important}
-section.live .mark{background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+section.live .mark{background:transparent !important;box-shadow:none !important;padding:0 !important}
 .act{background:rgba(255,255,255,.04) !important;box-shadow:none !important;color:var(--bone)}
 .act:hover{background:rgba(255,255,255,.09) !important;transform:none}
 .act .ic{background:transparent !important;color:#fff !important;width:22px;height:22px}
@@ -748,7 +748,8 @@ details.grp .site-ur:first-of-type{border-top:0}
       <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-label="CLOVV">
         <path d="M17 19 10 11 3 13M16 24 7 22 2 26M17 29 9 34 6 42"/>
         <path d="M31 19 38 11 45 13M32 24 41 22 46 26M31 29 39 34 42 42"/>
-        <path d="M18 16 21.5 31 24 23 26.5 31 30 16" stroke-width="3"/>
+        <path d="M24 14 33 24 24 34 15 24Z" fill="#fff" stroke="none"/>
+        <circle cx="24" cy="24" r="4.2" fill="#000" stroke="none"/><circle cx="24" cy="24" r="1.8" fill="#fff" stroke="none"/>
       </svg>
     </div>
 
