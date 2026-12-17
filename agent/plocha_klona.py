@@ -40,7 +40,9 @@ SYSTEM_KLON = ("\n\nJSI KLON TVORA: pracuješ souběžně s dalšími klony (ka�
 SYSTEM_VLASTNI_OKNO = ("\n\nPRACUJEŠ VE SVÉM VLASTNÍM OKNĚ CHROME: klikáš a píšeš jen do něj, majitelova myš se nehne. "
                        "Snímek ukazuje jen obsah tvého okna (bez adresního řádku a záložek). Na jinou stránku jdi "
                        "nástrojem otevri_adresu (např. https://www.google.com/search?q=…), pak se proklikávej jako "
-                       "člověk. Jiné aplikace ani okna neotvírej.")
+                       "člověk. Jiné aplikace ani okna neotvírej. Tvor (pavouk) na snímcích tvého okna NENÍ – sedí venku na "
+                       "ploše a tvoje packa ťuká sama tam, kam klikneš. Nehledej ho, neptej se, kde je, a nepřesouvej "
+                       "ho; když máš odpověď, rovnou skonči.")
 
 
 def politika_klona(zaklad):
