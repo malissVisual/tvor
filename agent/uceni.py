@@ -306,6 +306,12 @@ def kontrola(client, model, z, snimek=None):
                    if getattr(b, "type", "") == "text")
     d = _json(text)
     if not d:
+        try:                                           # proč trenér nic nevrátil – ať se dá opravit
+            with open(P("trener-chyba.txt"), "a", encoding="utf-8") as f:
+                f.write("\n--- %s stop=%s\n%s\n" % (time.strftime("%H:%M:%S"), getattr(resp, "stop_reason", "?"),
+                                                    text[:3000]))
+        except OSError:
+            pass
         return None
     out = {"hodnoceni": d.get("hodnoceni"),
            "chyby": [str(x)[:400] for x in (d.get("chyby") or []) if str(x).strip()][:8],

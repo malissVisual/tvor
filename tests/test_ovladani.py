@@ -278,5 +278,10 @@ def _st():
 ok(_U._do_zitrka(_st, _msgs.append) is False and "zítra" in _msgs[0], "učení bez konce: po limitu čeká na zítřek, Esc ukončí")
 ok(len(_U.VYCHOZI_UKOLY) >= 8, "učení: různé druhy úkolů (web, mapy, Finder, Poznámky…)")
 
+_src_ag = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "agent.py")).read()
+ok("JEN_OBRAZOVKA[0] = True" in _src_ag and 'out = [t for t in out if t["name"] in ("use_computer"' in _src_ag, "trénink: jen přes obrazovku, ne čtení na pozadí")
+_src_d = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "desktop.py")).read()
+ok("dur = min(0.7, max(0.2," in _src_d, "myš jede plynule jako člověk (0,2–0,7 s), ne teleport")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

@@ -262,7 +262,12 @@ def tools_for(policy=None):
         out.append(by["zapis_poznamku"])          # sběr do Poznámek: otevře, zapíše, zavře (po sobě uklidí)
     out.append(by["ask_user"])
     out.append(by["finish"])
+    if JEN_OBRAZOVKA[0] and pol.can_see:            # trénink: jen očima a myší jako člověk, žádné čtení na pozadí
+        out = [t for t in out if t["name"] in ("use_computer", "open_app", "list_apps", "ask_user", "finish")]
     return out
+
+
+JEN_OBRAZOVKA = [False]                              # učení: úkol jen přes obrazovku (use_computer)
 
 
 def system_for(policy=None):
@@ -4350,6 +4355,9 @@ def _with_thinking_raw(create, kw):
     return create(**kw)
 
 
+PC_TIMEOUT_S = float(os.getenv("TVOR_PC_TIMEOUT_S", "90") or 90)   # jedno volání modelu při ovládání plochy
+
+
 class ThinkingClient:
     """Klient pro computer_agent: messages.create (i beta) se stejným nastavením přemýšlení a fallbackem.
     on_think(True/False) = model právě přemýšlí → tvor se mezitím viditelně hýbe (nestojí jako zamrzlý)."""
@@ -4362,9 +4370,20 @@ class ThinkingClient:
                         on_think(True)
                     except Exception:
                         pass
+                t0, chyba = time.monotonic(), ""
                 try:
+                    kw.setdefault("timeout", PC_TIMEOUT_S)     # krok na ploše nesmí viset minuty
                     return _with_thinking(create, kw)
+                except Exception as e:
+                    chyba = type(e).__name__
+                    raise
                 finally:
+                    try:
+                        with open(CA.KROKY_LOG, "a", encoding="utf-8") as f:
+                            f.write("%s api model=%s api_s=%.1f %s\n" % (time.strftime("%H:%M:%S"), kw.get("model"),
+                                                                       time.monotonic() - t0, chyba))
+                    except Exception:
+                        pass
                     if on_think is not None:
                         try:
                             on_think(False)
@@ -6053,7 +6072,11 @@ class App:
             self._task_t0 = time.monotonic()
             r, duvod = None, "dokončeno"
             try:
-                r = run_task(self.client, self.spider, uceni.VIZUALNE + ukol)
+                JEN_OBRAZOVKA[0] = True
+                try:
+                    r = run_task(self.client, self.spider, uceni.VIZUALNE + ukol)
+                finally:
+                    JEN_OBRAZOVKA[0] = False
                 if r and str(r.get("answer", "")).lstrip().startswith("⚠️"):
                     duvod = "nedokončeno (tvor sám hlásí, že úkol není hotový)"
             except TaskStopped:
