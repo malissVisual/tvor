@@ -572,7 +572,7 @@ class Executor:
             return
         if self.mys_cb is not None:
             try:
-                self.mys_cb("Potřebuju myš. Klikni na mě a za 3 s si ji vezmu (pohneš myší = vrátím ti ji).")
+                self.mys_cb("Potřebuju myš. Klikni na mě, nebo ji chvíli nech být a vezmu si ji sám (pohneš myší = vrátím ti ji).")
             except Exception:
                 pass
         while not self._mys_svoleno():
