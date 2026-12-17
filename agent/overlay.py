@@ -927,7 +927,15 @@ class Panel:
             # bublina schovaná: pavouk si po práci lehne do pravého dolního rohu (nad Dock, ne přes okna)
             try:
                 v = NSScreen.mainScreen().visibleFrame()
-                return (v.origin.x + v.size.width - 64.0 * s, screen_h - v.origin.y - 58.0 * s)
+                x, y = v.origin.x + v.size.width - 64.0 * s, screen_h - v.origin.y - 58.0 * s
+                if self.win.isVisible() and not self.win.isMiniaturized():
+                    # otevřené Doupě v rohu: pavouk (i nit, štítek a štos) vedle něj, nikdy přes něj
+                    f = self.win.frame()
+                    top = screen_h - (f.origin.y + f.size.height)
+                    if f.origin.x - 90.0 * s <= x <= f.origin.x + f.size.width + 90.0 * s:
+                        x = f.origin.x - 70.0 * s
+                        y = min(y, top + f.size.height - 40.0 * s)
+                return (x, y)
             except Exception:
                 return None
         if not self.win.isVisible() or self.win.isMiniaturized():
