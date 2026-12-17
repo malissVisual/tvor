@@ -606,11 +606,12 @@ def cekajici():
     return [x for x in fronta() if x.get("stav") == "ceka"]
 
 
-def k_odeslani(prohlizec="safari", t=None):
+def k_odeslani(prohlizec="safari", t=None, sit=None):
     """Schválená položka, kterou smí Tvor teď odeslat (pauza na té síti uplynula).  → položka / None"""
     t = t or time.time()
     for x in fronta():
-        if x.get("stav") == "schvaleno" and (x.get("prohlizec") or "safari") == prohlizec:
+        if (x.get("stav") == "schvaleno" and (x.get("prohlizec") or "safari") == prohlizec
+                and (sit is None or (x.get("sit") or "facebook") == sit)):
             if t >= float(sst(x.get("sit") or "facebook").get("posledni_komentar") or 0) + PAUZA_S:
                 return x
     return None
@@ -1459,9 +1460,11 @@ def _pc(spider, client, task, policy, pc_rules, okno):
         _flags(policy, False)
 
 
-def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep, prohlizec="safari"):
-    """Odešle jeden komentář nebo odpověď, které majitel schválil kliknutím na Odeslat.  → {"answer", "sources"}"""
-    xs = [x for x in fronta() if x.get("stav") == "schvaleno" and (x.get("prohlizec") or "safari") == prohlizec]
+def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep, prohlizec="safari", sit=None):
+    """Odešle jeden komentář nebo odpověď, které majitel schválil kliknutím na Odeslat (sit = jen z téhle sítě,
+    pro klona, který má přihlášenou jen ji).  → {"answer", "sources"}"""
+    xs = [x for x in fronta() if x.get("stav") == "schvaleno" and (x.get("prohlizec") or "safari") == prohlizec
+          and (sit is None or (x.get("sit") or "facebook") == sit)]
     if not xs:
         ukaz(spider)
         return {"answer": "Sociální sítě: nic schváleného k odeslání.", "sources": []}
