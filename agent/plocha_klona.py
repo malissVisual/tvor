@@ -167,6 +167,8 @@ class PlochaKarty:
 class ExecutorKlona(CA.Executor):
     """Executor nad PlochaKarty: místo otevírání aplikací umí jen otevřít adresu ve svém okně."""
 
+    ceka_na_mys = False                   # vlastní myš ve svém okně – majitelovu nepotřebuje
+
     def __init__(self, policy, *a, karta=None, **kw):
         super().__init__(obnov(policy), *a, **kw)
         self.karta = karta

@@ -3902,6 +3902,7 @@ class Spider:
                              settle=COMPUTER_SETTLE, pause_cb=lambda: PAUSER.hold(ov, say=self.say))
             PAUSER.desk = ex._desktop
             PAUSER.own_pids |= set(own)
+            ex.mys_cb = lambda t: (ov.status(t), ov.say(t, for_=4.0))
             soc_mode = getattr(self, "socialni", None)
         if soc_mode is not None:                     # automatika SÍTĚ: uhnout majiteli, klikat jen do prohlížeče
             ex.yield_owner = True
