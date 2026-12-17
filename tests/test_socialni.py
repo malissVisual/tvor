@@ -580,8 +580,10 @@ tt = SO.Extra(cekej=lambda s: None, sit="tiktok", prohlizec="chrome")
 sp = FakeSpider()
 ok(SO.sit_z_url("https://www.tiktok.com/@farmar/video/123") == "tiktok" and
    SO.koren("https://www.tiktok.com/@farmar/video/123") == "tiktok.com/@farmar", "TikTok se pozná z odkazu i s autorem")
-ok(tt.smim_sledovat("https://www.tiktok.com/@farmar/video/123", sp).startswith("NE") and
-   tt.smim_sledovat("https://www.tiktok.com/@farmar", sp).startswith("ANO"), "sledovat jen profil @jmeno")
+r = tt.smim_sledovat("https://www.tiktok.com/@farmar/video/123", sp)
+ok(r.startswith("ANO") and r.endswith("https://www.tiktok.com/@farmar"), "z odkazu na video se sleduje profil @jmeno")
+tt.adresa = lambda: ""
+ok(tt.smim_sledovat("https://www.tiktok.com/search?q=kone", sp).startswith("NE"), "z výsledků hledání se nesleduje")
 tt.handle("sit_komentar", {"odkaz": "https://www.tiktok.com/@farmar/video/123", "autor": "farmar",
                            "text": "Ten traktor zvládl i tu bahnitou cestu, klobouk dolů."}, sp)
 x = SO.fronta()[-1]
@@ -690,6 +692,35 @@ ex.adresa = lambda: (_ for _ in ()).throw(RuntimeError("osascript"))
 r = ex.handle("sit_komentar", {"odkaz": "https://www.facebook.com/groups/9/posts/10/", "text": "Hezká hříbata, ať rostou."}, sp)
 ok(r.startswith("Připraveno"), "přímý odkaz na příspěvek projde i bez adresního řádku")
 ok(SO.aktualni_url("neznamy") == "", "neznámý prohlížeč: žádná adresa, žádná chyba")
+
+
+# ------------------------------------------------------------------------------- účty z výsledků hledání
+fresh()
+HS = "https://www.facebook.com/search/pages/?q=chov%20kon%C3%AD"
+ex = SO.Extra(cekej=lambda s: None)
+ex.adresa = lambda: HS
+sp = FakeSpider()
+for n in ("Chov koní Týnec", "Václavice", "Statek Diblíkov"):
+    r = ex.handle("sit_ucet", {"odkaz": HS, "nazev": n, "typ": "stranka", "proc": "koně"}, sp)
+    ok(r.startswith("Zapsáno") and "Bez odkazu" in r, "účet z výsledků hledání se zapíše bez odkazu: " + n)
+ok(len(ex.ucty) == 3 and all(not z.get("url") for z in ex.ucty), "adresa hledání se k účtům neukládá, nesplynou")
+ok(ex.handle("sit_ucet", {"odkaz": HS, "nazev": "Václavice", "typ": "stranka"}, sp) == "Už ho máme v úlovcích.",
+   "stejný název podruhé ne")
+r = ex.smim_sledovat(HS, sp)
+ok(r.startswith("NE") and "název" in r, "sledovat z výsledků hledání nejde – Tvor ví, že má stránku otevřít")
+ex.adresa = lambda: "https://www.facebook.com/konetynec"
+r = ex.smim_sledovat(HS, sp)
+ok(r.startswith("ANO") and r.endswith("https://www.facebook.com/konetynec"), "stránka otevřená: adresa z adresního řádku")
+ex.adresa = lambda: HS
+r = ex.handle("sit_sledovano", {"odkaz": HS, "nazev": "Chov koní Týnec"}, sp)
+ok(SO.norm_url(ex.sledovane[-1]["url"]) == "facebook.com/konetynec" and "Příště" not in r,
+   "sledování se zapíše pod adresou schválené stránky, ne hledání")
+ok(ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/konetynec", "nazev": "Týnec"}, sp) == "Už ho máme v úlovcích.",
+   "sledovaný účet se znovu nezapíše")
+r = ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/dvorka/posts/77", "nazev": "Dvorka", "typ": "stranka"}, sp)
+ok(r == "Zapsáno." and SO.norm_url(ex.ucty[-1]["url"]) == "facebook.com/dvorka", "z odkazu na příspěvek se vezme stránka autora")
+ok(ex.handle("sit_ucet", {"odkaz": "https://www.instagram.com/stajmorava", "nazev": "Stáj Morava"}, sp).startswith("NE"),
+   "účet z jiné sítě v tomhle kole ne")
 
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)

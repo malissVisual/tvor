@@ -148,7 +148,8 @@ Do polí komentářů NIC nepiš a nic neodesílej – odeslání je až na maji
 ROLE_SLEDOVAT = """
 RŮST DOSAHU: ÚČTY Z OBORU
 - sit_ucet(odkaz, nazev, typ, proc) – účet z oboru, který stojí za sledování (typ stranka / profil / skupina).
-  Zapiš každý, který najdeš: autory dobrých příspěvků, stránky ve výsledcích hledání, aktivní skupiny.
+  Zapiš každý, který najdeš: autory dobrých příspěvků, stránky ve výsledcích hledání, aktivní skupiny. Odkaz je
+  adresa té stránky nebo profilu (ne výsledků hledání) – když ji nevidíš, stačí název.
 - sit_smim_sledovat(odkaz) – PŘED kliknutím na Sledovat. Skupiny nesleduješ ani se do nich nepřidáváš – ty jen
   zapiš, přidá se majitel.
 - sit_sledovano(odkaz, nazev) – hned PO kliknutí na Sledovat, když tlačítko opravdu ukazuje „Sledujete“.
@@ -1025,6 +1026,28 @@ class Extra:
     def _vysaj(self, spider, big):
         _vysaj(spider, self.bod, big)
 
+    def _adresa(self):
+        try:
+            return str(self.adresa() or "").strip()
+        except Exception:
+            return ""
+
+    def odkaz_uctu(self, url):
+        """Adresa stránky nebo profilu na síti kola: z odkazu, z odkazu na příspěvek (autor), nebo z adresního
+        řádku, když model poslal výsledky hledání.  None, když ji zjistit nejde."""
+        for i in (0, 1):
+            u = str(url or "").strip() if i == 0 else self._adresa()
+            if not u or sit_z_url(u) != self.sit:
+                continue
+            if je_prispevek(u):
+                k = koren(u)
+                if k:
+                    return "https://www." + k
+                continue
+            if not je_hledani(u):
+                return u
+        return None
+
     def odkaz_prispevku(self, url, prisne=True):
         """Odkaz přímo na příspěvek → (url, None).  Když model poslal adresu hledání nebo stránky, vezme se adresa
         z adresního řádku (Tvor příspěvek právě otevřel).  prisne=False (nález): stačí i stránka nebo profil autora.
@@ -1032,10 +1055,7 @@ class Extra:
         url = str(url or "").strip()
         if je_prispevek(url):
             return url, None
-        try:
-            ted = str(self.adresa() or "").strip()
-        except Exception:
-            ted = ""
+        ted = self._adresa()
         if je_prispevek(ted) and sit_z_url(ted) == self.sit:
             return ted, None
         if not url or je_hledani(url):
@@ -1079,22 +1099,31 @@ class Extra:
             return ("Připraveno (%s) – čeká v K odeslání, odešle ho majitel. Do pole komentáře nic nepiš a pokračuj "
                     "dalším příspěvkem." % x["id"])
         if name == "sit_ucet":
-            if not url:
-                return "Chybí odkaz."
-            nu = norm_url(url)
-            if any(norm_url(z.get("url")) == nu for z in historie() if z.get("druh") in ("ucet", "sledovani")):
-                return "Už ho máme v úlovcích."
+            nazev = _t(args.get("nazev"), 120)
+            sit0 = sit_z_url(url)
+            if sit0 and sit0 != self.sit:
+                return "NE – v tomhle kole jen %s." % SIT_CS[self.sit]
+            u = self.odkaz_uctu(url)     # adresa hledání se neukládá – všechny účty z jednoho hledání by splynuly
+            if not u and not nazev:
+                return "Chybí odkaz na stránku nebo profil a název."
+            nu = norm_url(u)
+            for z in historie():
+                if z.get("druh") in ("ucet", "sledovani") and (z.get("sit") or "facebook") == self.sit and (
+                        (nu and norm_url(z.get("url")) == nu) or (nazev and fold(z.get("autor")) == fold(nazev))):
+                    return "Už ho máme v úlovcích."
             typ = str(args.get("typ") or "stranka").lower()
             typ = typ if typ in ("stranka", "profil", "skupina") else "stranka"
-            z = zapis("ucet", sit=sit_z_url(url) or self.sit, url=url, autor=_t(args.get("nazev"), 120),
-                      o_cem=_t(args.get("proc"), 240), typ=typ)
+            z = zapis("ucet", sit=self.sit, url=u or "", autor=nazev, o_cem=_t(args.get("proc"), 240), typ=typ)
             self.ucty.append(z)
             self._vysaj(spider, False)
             ukaz(spider)
-            return "Zapsáno." + (" Skupinu jen doporučíme majiteli, nepřidávej se." if typ == "skupina" else "")
+            return "Zapsáno." + (" Skupinu jen doporučíme majiteli, nepřidávej se." if typ == "skupina" else "") + (
+                "" if u else " (Bez odkazu – byla to adresa výsledků hledání. Sledovat ho jde až na jeho stránce: "
+                             "otevři ji kliknutím na název, ve stejné kartě.)")
         if name == "sit_smim_sledovat":
             return self.smim_sledovat(url, spider)
         if name == "sit_sledovano":
+            url = self.odkaz_uctu(url) or (self.sledovane_ok[-1] if self.sledovane_ok else url)
             nu = norm_url(url)
             schvaleno = any(norm_url(u) == nu for u in self.sledovane_ok)
             z = zapis("sledovani", sit=sit_z_url(url) or self.sit, url=url, autor=_t(args.get("nazev"), 120))
@@ -1190,12 +1219,16 @@ class Extra:
             return "NE – sledování majitel v SÍTÍCH vypnul."
         if LIMIT_SLED <= 0:
             return "NE – sledování má majitel vypnuté."
-        nu = norm_url(url)
         sit = sit_z_url(url)
-        if not nu or sit is None:
-            return "NE – potřebuju odkaz na stránku nebo profil na %s." % SIT_CS[self.sit]
-        if sit != self.sit:
+        if sit and sit != self.sit:
             return "NE – v tomhle kole jen %s." % SIT_CS[self.sit]
+        if sit == "facebook" and "/groups/" in norm_url(url):
+            return "NE – do skupin se nepřidáváme, jen je zapiš přes sit_ucet (typ skupina)."
+        u = self.odkaz_uctu(url)
+        if not u:
+            return ("NE – potřebuju adresu stránky nebo profilu na %s, ne výsledky hledání ani příspěvek. Otevři ji "
+                    "kliknutím na název (ve stejné kartě, žádnou novou) a zeptej se znovu." % SIT_CS[self.sit])
+        url, nu, sit = u, norm_url(u), self.sit
         if sit == "facebook" and "/groups/" in nu:
             return "NE – do skupin se nepřidáváme, jen je zapiš přes sit_ucet (typ skupina)."
         if sit == "instagram" and re.search(r"instagram\.com/(p|reel|reels|explore|stories|tv)/", nu):
