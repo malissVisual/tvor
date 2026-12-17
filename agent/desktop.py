@@ -1145,6 +1145,19 @@ class MacDesktop:
         w = self.window_at(x, y)
         if not w:
             return None
+        if w["layer"] > 0:
+            # Průhledná celoobrazovková okna Docku / Oznamovacího centra: klik jimi propadne → kam opravdu půjde.
+            try:
+                hit = self.ax_pid_at(x, y)
+            except Exception:
+                hit = None
+            if hit and hit != w["pid"]:
+                for w2 in self.windows():
+                    b = w2["bounds"]
+                    if (w2["pid"] == hit and b and w2["layer"] == 0 and w2["alpha"] > 0.01
+                            and b[0] <= x < b[0] + b[2] and b[1] <= y < b[1] + b[3]):
+                        w = w2
+                        break
         info = self.app_info(w["pid"]) or {"name": w["owner"], "bundle_id": "", "pid": w["pid"]}
         info = dict(info)
         info["window_title"] = w.get("title") or ""
