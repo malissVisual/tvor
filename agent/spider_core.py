@@ -116,6 +116,7 @@ SOUL_LIMIT = 6                          # at most this many in the air / waiting
 SOUL_PARTS_BIG, SOUL_PARTS_SMALL = 9, 5 # wisps swirling around each soul
 SOUL_RGB = (1.0, 1.0, 1.0)              # black & white like the den: white wisps, no colour
 GULP_DECAY = 1.5                        # 1/s - the core swells after a soul lands and settles again
+SHOW_TROPHY_STACK = False               # štos „N úlovků dnes“ u tvora na ploše (majitel nechce; počty jsou v Doupěti)
 TROPHY_SHOWN = 10                       # cards drawn in the stack (more = only the number grows)
 # "highlight": a glowing frame around a screen area the creature is looking at, no ack
 HIGHLIGHT_DUR = 1.6                     # s a frame stays by default
@@ -2828,7 +2829,7 @@ class SpiderSim:
                           "tail": tail, "flash": (x0, y0, fl) if fl < 1.0 else None,
                           "core": (cx, cy, rx0 * 0.8)})
         trophy = None
-        if self.trophies > 0:                         # today's work stacked next to the creature
+        if SHOW_TROPHY_STACK and self.trophies > 0:   # today's work stacked next to the creature (vypnuto: čísla jsou v Doupěti → Teď)
             tx, ty = cx + 46.0 * s, cy - 36.0 * s + 1.5 * s * math.sin(t * 1.3)
             if ty - 80.0 * s < 4.0:
                 ty = cy + 84.0 * s
