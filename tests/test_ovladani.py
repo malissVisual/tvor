@@ -288,5 +288,9 @@ ok("SetsCursorInBackground" in _src_o and "_kurzor_skryj(True)" in _src_o and "_
    "packa: při práci schová kurzor a pak ho vrátí majiteli, kde byl")
 ok('data-key="packa"' in den_ui.DEN_HTML and '"packa": True' in _src_o, "packa jde vypnout v Nastavení (výchozí zapnuto)")
 
+_src_o = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "overlay.py")).read()
+ok('MYS_SAM_PO = float(os.getenv("TVOR_MYS_SAM_PO", "20")' in _src_o and ">= MYS_SAM_PO" in _src_o,
+   "myš: když majitel 20 s nesahá, Tvor si ji vezme sám (učení nestojí)")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

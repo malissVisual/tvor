@@ -2327,6 +2327,7 @@ _CG = None
 
 
 _KURZOR = {"skryty": False, "fn": None}
+MYS_SAM_PO = float(os.getenv("TVOR_MYS_SAM_PO", "20") or 0)   # s bez pohybu majitelovy myši → Tvor si ji vezme sám
 
 
 def _kurzor_skryj(skryt):
@@ -3672,9 +3673,14 @@ class Overlay:
             self._mys_ok, self._mys_za = True, None
             return
         if not busy:                              # po úkolu svolení končí
-            self._mys_ok, self._mys_za = False, None
+            self._mys_ok, self._mys_za, self._busy_od = False, None, None
             return
+        if getattr(self, "_busy_od", None) is None:
+            self._busy_od = now
         za = self._mys_za
+        if za is not None and user and now - za > -self.MYS_ODPOCET + 0.6:
+            self._mys_za = None                   # během odpočtu majitel sáhl na myš → nebrat
+            return
         if za is not None:
             zbyva = int(math.ceil(za - now))
             if zbyva <= 0:
@@ -3688,6 +3694,12 @@ class Overlay:
         if self._mys_ok and user:                 # majitel sáhl na myš: hned ji pustí a počká na další klik
             self._mys_ok = False
             self.inq.put({"cmd": "say", "text": "Pouštím myš. Klikni na mě, až ji zase můžu vzít.", "for": 3.0})
+            return
+        # majitel u Macu není (myš se nehnula MYS_SAM_PO s) → Tvor si ji vezme sám, aby práce nestála;
+        # pohne-li majitel myší, hned ji zase pustí (kurzor mu packa vrátí, kde byl)
+        if (not self._mys_ok and MYS_SAM_PO > 0 and now - max(getattr(self, "_user_t", 0.0), getattr(self, "_busy_od", now))
+                >= MYS_SAM_PO):
+            self.mys_svol()
 
     def make_hit(self):
         """Tiny invisible, clickable window that rides on the creature's body: a click on the creature opens
