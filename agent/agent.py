@@ -3950,8 +3950,9 @@ class Spider:
         # klon v Chromu: vlastní myš a klávesnice ve svém okně, snímky jen z něj (klony.py, plocha_klona.py)
         karta = self.sf if getattr(self, "klon", None) is not None and getattr(self.sf, "vlastni_mys", False) else None
         vlastni_okno = False
-        if (karta is None and getattr(self, "klon", None) is None and bez_mysi_web(task)
-                and (JEN_OBRAZOVKA[0] or getattr(self, "sf", None) is None)):   # rozdělaná stránka v Safari zůstává v Safari
+        if (karta is None and getattr(self, "klon", None) is None and BEZ_MYSI_WEB
+                and ((JEN_OBRAZOVKA[0] and not _APLIKACE_RX.search(task))    # trénink: všechno kromě aplikací Macu
+                     or (bez_mysi_web(task) and getattr(self, "sf", None) is None))):   # rozdělaná stránka v Safari zůstává v Safari
             karta = self._moje_okno()                # web bez majitelovy myši: Tvorovo vlastní okno Chromu
             vlastni_okno = karta is not None
         if karta is None and D.IS_MAC and onboard_permissions(ov):
