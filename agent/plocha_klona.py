@@ -42,7 +42,7 @@ def politika_klona(zaklad):
     p._zaklad = zaklad
     for k, v in POLE_POLITIKY:
         setattr(p, k, v)
-    p.publish_task, p.task_text = True, ""
+    p.publish_task, p.task_text = False, ""        # odeslat smí jen to, co majitel odklikl v K odeslání
     return p
 
 

@@ -32,7 +32,8 @@ SITE = ("facebook", "instagram", "tiktok")
 JMENA = {"facebook": "FACEBOOK", "instagram": "INSTAGRAM", "tiktok": "TIKTOK"}
 DOMENY = {"facebook": "facebook.com", "instagram": "instagram.com", "tiktok": "tiktok.com"}
 MAX_KLONU = 3
-POLE_POLITIKY = (("social_round", False), ("social_follow_until", 0.0), ("social_post_until", 0.0))
+POLE_POLITIKY = (("social_round", False), ("social_follow_until", 0.0), ("social_post_until", 0.0),
+                 ("social_send_until", 0.0))
 STAVY = {"start": "vylézá", "premysli": "přemýšlí", "ceka": "čeká na myš", "ruce": "má myš",
          "hotovo": "hotovo", "chyba": "chyba", "konec": "zastaveno"}
 STOP_NAMES = ("TaskStopped", "UserQuit", "BrowserClosed", "StopRequested")
@@ -230,6 +231,7 @@ _ZAP = {"klony", "klony start", "klony spust", "spust klony", "pust klony", "pus
         "naklonuj se", "vytvor klony", "klony site"}
 _VYP = {"klony stop", "klony vypni", "zastav klony", "vypni klony", "site klony stop", "bez klonu"}
 _ZPRAVA = {"klony zprava", "klony co", "co delaji klony"}
+_ODESLI = {"klony odesli", "klony odeslat"}
 
 
 def prikaz(task):
@@ -240,7 +242,39 @@ def prikaz(task):
         return ("stop", None)
     if t in _ZPRAVA:
         return ("zprava", None)
+    if t in _ODESLI:
+        return ("odesli", None)
     return None
+
+
+# --------------------------------------------------------------------------------------------- K odeslání
+def k_odeslani_chrome(socialni):
+    """Text z K odeslání, který majitel odklikl a který vznikl v klonu (Chrome) a je na řadě (po pauze)."""
+    f = getattr(socialni, "k_odeslani", None)
+    if not prijima(f, "prohlizec"):
+        return None
+    try:
+        return f(prohlizec="chrome")
+    except Exception:
+        return None
+
+
+def dalsi_k_odeslani(socialni):
+    """Položku, kterou socialni.odesli(prohlizec="chrome") vezme jako první (podle ní se staví okno klona)."""
+    if not prijima(getattr(socialni, "odesli", None), "prohlizec"):
+        return None
+    try:
+        xs = [x for x in socialni.fronta() if x.get("stav") == "schvaleno" and x.get("prohlizec") == "chrome"]
+    except Exception:
+        return None
+    return xs[0] if xs else None
+
+
+def odesilac(socialni):
+    """kolo_fn pro Hejno.kolo: klon odešle jeden text, který majitel odklikl (nic jiného)."""
+    def odesli(client, spider, run_task=None, policy=None, sit=None, snimek=None, bod=None, **kw):
+        return socialni.odesli(client, spider, policy=policy, snimek=snimek, bod=bod, prohlizec="chrome")
+    return odesli
 
 
 # --------------------------------------------------------------------------------------------- ruce

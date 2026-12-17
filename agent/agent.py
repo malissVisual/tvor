@@ -4846,6 +4846,11 @@ class App:
                     if klid is None or klid >= 15.0:
                         self._soc_tick = now + 100.0
                         self.overlay.inbox.put({"task": "sítě odešli"})
+                elif KL.k_odeslani_chrome(socialni):   # totéž u textu z klona: odešle ho klon ve svém okně Chromu
+                    klid = socialni.klid_s()
+                    if klid is None or klid >= 15.0:
+                        self._soc_tick = now + 100.0
+                        self.overlay.inbox.put({"task": "klony odešli"})
                 elif socialni.muze_zverejnit():        # příspěvek, který majitel schválil: zveřejnit, až pustí myš
                     klid = socialni.klid_s()
                     if klid is None or klid >= 20.0:
@@ -4896,7 +4901,8 @@ class App:
                 if r == "start" and self.client is not None:
                     ov.inbox.put({"task": "sociální sítě"})
                 elif r == "odesli" and self.client is not None:   # majitel klikl na Odeslat u připraveného textu
-                    ov.inbox.put({"task": "sítě odešli"})
+                    x_ = socialni.polozka(sm.get("id")) or {}
+                    ov.inbox.put({"task": "klony odešli" if x_.get("prohlizec") == "chrome" else "sítě odešli"})
             except Exception as e:
                 ov.status(f"Sociální sítě: {str(e)[:120]}")
             return True
@@ -4954,6 +4960,8 @@ class App:
             return {"answer": "Klony jsou vypnuté. Sítě zase dělá jeden Tvor, po jedné.", "sources": []}
         if name == "zprava":
             return {"answer": KL.zprava(socialni), "sources": []}
+        if name == "odesli":
+            return self.klony_odesli()
         KL.zapni()
         return self.klony_kolo(start=True)
 
@@ -4991,19 +4999,10 @@ class App:
             return f(client, spider, task, extra=extra)
 
         def argumenty(klon):
-            def snimek():
-                sf = getattr(klon.spider, "sf", None)
-                if getattr(sf, "vlastni_mys", False):
-                    return sf.snimek(1400, 1400)
-                return snimek_obrazovky(1600)
-
-            def bod():
-                lp = getattr(klon.spider.overlay, "last_pt", None)
-                if lp and time.monotonic() - lp[2] < 120.0:
-                    return lp[0], lp[1]
-                x, y, w, h = klon.rect
-                return x + w * 0.5, y + h * 0.4
-            return {"snimek": snimek, "bod": bod}
+            kw_ = self._klon_argumenty(klon)
+            if KL.prijima(socialni.kolo, "prohlizec"):      # texty do K odeslání si pamatují okno klona
+                kw_["prohlizec"] = klon.prohlizec
+            return kw_
 
         hejno.kolo(self.client, rt, site, socialni.kolo, argumenty=argumenty, prohlizece=kde)
         out = KL.souhrn(hejno)
@@ -5011,6 +5010,44 @@ class App:
             out += "\n\n" + "\n".join("- " + p_ for p_ in pozn)
         socialni.ukaz(self.spider)
         return {"answer": out, "sources": []}
+
+    def _klon_argumenty(self, klon):
+        def snimek():
+            sf = getattr(klon.spider, "sf", None)
+            if getattr(sf, "vlastni_mys", False):
+                return sf.snimek(1400, 1400)
+            return snimek_obrazovky(1600)
+
+        def bod():
+            lp = getattr(klon.spider.overlay, "last_pt", None)
+            if lp and time.monotonic() - lp[2] < 120.0:
+                return lp[0], lp[1]
+            x, y, w, h = klon.rect
+            return x + w * 0.5, y + h * 0.4
+        return {"snimek": snimek, "bod": bod}
+
+    def klony_odesli(self):
+        """Majitel v K odeslání odklikl text, který připravil klon: odešle ho klon ve svém okně Chromu."""
+        x = KL.dalsi_k_odeslani(socialni)
+        if x is None:
+            socialni.ukaz(self.spider)
+            return {"answer": "Klony: v Chromu nic schváleného k odeslání nečeká.", "sources": []}
+        sit = x.get("sit") or "facebook"
+        chrome, susenky = self._klony_chrome()
+        if chrome is None or not KL.prihlasen(susenky, sit):
+            return socialni._rucne(x, self.spider, "Chrome není připojený" if chrome is None else
+                                   "%s v Chromu není přihlášený" % KL.JMENA.get(sit, sit))
+        hejno = KL.Hejno(self._klon_postav, zrus=self._klon_zrus, dopredu=self._klon_dopredu,
+                         screen=self.overlay.screen or screen_size(), politika=POLICY, hlavni=self.overlay)
+        hejno.chrome = chrome
+        klony = hejno.kolo(self.client, run_task, [sit], KL.odesilac(socialni), argumenty=self._klon_argumenty,
+                           prohlizece={sit: "chrome"})
+        k = klony[0] if klony else None
+        if k is not None and isinstance(k.vysledek, dict):
+            return k.vysledek
+        socialni.ukaz(self.spider)
+        return {"answer": "Klon text neodeslal: %s" % (str(getattr(k, "chyba", "") or "nešlo to")[:200]),
+                "sources": []}
 
     def _klony_chrome(self):
         """Majitelův Chrome pro klony.  Spojení drží Tvor celou dobu, ať se na „Povolit“ kliká jen jednou."""

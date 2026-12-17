@@ -592,7 +592,11 @@ ok(SO.odesli(None, sp, prohlizec="safari")["answer"].startswith("Sociální sít
 z = SO.zadani(2, "tiktok", ["komentovat", "sledovat"])
 ok("tiktok.com/tag/" in z and "sit_komentar" in z, "zadání kola na TikToku vede na hashtagy")
 ok("Zveřejnit" in SO._zadani_odeslani(x) and "Přidat komentář" in SO._zadani_odeslani(x), "odeslání na TikToku zná pole")
-ok(SO.karta()["klony"] is None, "přepínač Klony se ukáže, až Tvor klony umí")
+try:
+    import klony as _KL
+except ImportError:
+    _KL = None
+ok(SO.karta()["klony"] is (None if _KL is None else _KL.zapnute()), "přepínač Klony se ukáže, až Tvor klony umí")
 
 # ------------------------------------------------------------------------------- Safari: žádná zbytečná okna
 import safari as SF

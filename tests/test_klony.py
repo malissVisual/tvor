@@ -253,6 +253,35 @@ SO.nastav_cinnost("instagram", False)
 ok(KL.zapnute_site(SO) == ["facebook"], "vypnutý Instagram → bez klona")
 ok(not KL.pockej_na_ostatni(SO), "jedna síť → nikdy nečeká")
 
+# ------------------------------------------------------------------------------- K odeslání: texty z klonů
+ok(KL.prikaz("klony odešli") == ("odesli", None), "„klony odešli“ = odeslat odkliknutý text v okně klona")
+import plocha_klona as PK0
+p0 = PK0.politika_klona(P.Policy({"publish_own": True}))
+ok(p0.publish_task is False and p0.social_send_until == 0.0,
+   "klon nic neodesílá „na úkol“: odeslání pustí jen majitelův klik (vlastní social_send_until)")
+if hasattr(SO, "pripravit"):
+    class Sp:
+        overlay = None
+    ks = SO.pripravit("komentar", "facebook", "https://www.facebook.com/p/1", "Krásný kůň!", prohlizec="safari")
+    kc = SO.pripravit("komentar", "instagram", "https://www.instagram.com/p/2", "Nádhera!", prohlizec="chrome")
+    ok(KL.dalsi_k_odeslani(SO) is None and KL.k_odeslani_chrome(SO) is None, "neodkliknuté klon neodešle")
+    SO.z_okna({"action": "odeslat", "id": ks["id"]}, Sp())
+    ok(KL.dalsi_k_odeslani(SO) is None, "text ze Safari odesílá Tvor sám, ne klon")
+    SO.z_okna({"action": "odeslat", "id": kc["id"]}, Sp())
+    x = KL.dalsi_k_odeslani(SO)
+    ok(x and x["id"] == kc["id"] and x["sit"] == "instagram", "odkliknutý text z klona → klon Instagramu v Chromu")
+    ok((KL.k_odeslani_chrome(SO) or {}).get("id") == kc["id"], "smyčka ho pozná (po pauze na té síti)")
+    volano = {}
+
+    class SOm:
+        @staticmethod
+        def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=None, prohlizec="safari"):
+            volano.update(spider=spider, policy=policy, prohlizec=prohlizec)
+            return {"answer": "odesláno"}
+    r = KL.odesilac(SOm)("c", "sp", None, policy="pol", sit="instagram", snimek=None, bod=None, prohlizec="chrome")
+    ok(r["answer"] == "odesláno" and volano == {"spider": "sp", "policy": "pol", "prohlizec": "chrome"},
+       "klon odesílá přes socialni.odesli se svou politikou a prohlížečem chrome")
+
 # ------------------------------------------------------------------------------- klávesy
 ok(cdp.rozloz_klavesu("cmd+a")[:2] == (4, "a"), "cmd+a → Meta + a")
 ok(cdp.rozloz_klavesu("Return")[1:] == ("Enter", "Enter", 13, "\r"), "Return → Enter")
@@ -273,9 +302,12 @@ else:
             "style='position:absolute;left:20px;top:20px;width:300px;height:40px;border:1px solid'></div>"
             "<button id=b aria-label='Sledovat' style='position:absolute;left:20px;top:90px;width:120px;height:30px'>"
             "Sledovat</button><a href='#x' id=l style='position:absolute;left:20px;top:140px'>Komentovat</a>"
+            "<button id=o aria-label='Odeslat' style='position:absolute;left:20px;top:190px;width:120px;height:30px'>"
+            "Odeslat</button>"
             "<script>window.log=[];['click'].forEach(t=>document.getElementById('b').addEventListener(t,e=>log.push"
             "('sledovat:'+e.isTrusted)));document.getElementById('ce').addEventListener('beforeinput',e=>log.push"
-            "('psani:'+e.isTrusted));document.getElementById('l').addEventListener('click',e=>log.push('odkaz:'+"
+            "('psani:'+e.isTrusted));document.getElementById('o').addEventListener('click',e=>log.push('odeslat:'+"
+            "e.isTrusted));document.getElementById('l').addEventListener('click',e=>log.push('odkaz:'+"
             "e.isTrusted))</script></body></html>")
 
     class H(http.server.BaseHTTPRequestHandler):
@@ -320,6 +352,14 @@ else:
         ok(k.eval("document.getElementById('ce').innerText") == "Pěkný kůň" and "psani:true" in k.eval("log"),
            "psaní do pole: vlastní klávesnice klona, isTrusted, háčky v pořádku")
         ok(pohyby and pohyby[-1][2] == "click", "kurzor klona se hlásí overlayi (kreslí ho u okna)")
+        zeptano.clear()
+        pol.data["publish_own"] = True
+        ex.execute({"action": "left_click", "coordinate": list(g.to_api(60, 205))}, screenshot_after=False)
+        ok(zeptano and "odeslat:true" not in k.eval("log"), "Odeslat v kole klona: bez majitelova kliku se zeptá")
+        pol.social_send_until = time.time() + 60
+        ex.execute({"action": "left_click", "coordinate": list(g.to_api(60, 205))}, screenshot_after=False)
+        ok(k.eval("log").count("odeslat:true") == 1, "Odeslat po majitelově kliku v K odeslání: klon odešle")
+        pol.social_send_until = 0.0
         out = ex.run_custom("otevri_adresu", {"url": url + "?znovu"}, screenshot_after=False)
         ok(not out.is_error and k.info()[0].endswith("?znovu"), "otevri_adresu: jiná stránka v okně klona")
         out = ex.run_custom("otevri_adresu", {"url": "file:///etc/passwd"}, screenshot_after=False)
