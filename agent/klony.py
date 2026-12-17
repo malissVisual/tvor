@@ -111,6 +111,9 @@ def zapamatuj_okno(sit, tid):
         _uloz(okna=o)
 
 
+VYCHOZI_SKINY = {"facebook": "widow", "instagram": "sunny", "tiktok": "mask"}   # každý klon jiný druh
+
+
 def skiny_nabidka():
     """[{id, name}] – panáčci ze Šatny, ze kterých si majitel vybírá pro každého klona (karta KLONY)."""
     try:
@@ -127,7 +130,8 @@ def skiny_site():
     out = {}
     for i, sit in enumerate(SITE):
         v = ulozene.get(sit) if isinstance(ulozene, dict) else None
-        out[sit] = v if v in ids else (ids[(i + 1) % len(ids)] if ids else "")
+        vychozi = VYCHOZI_SKINY.get(sit)
+        out[sit] = v if v in ids else (vychozi if vychozi in ids else (ids[(i + 1) % len(ids)] if ids else ""))
     return out
 
 

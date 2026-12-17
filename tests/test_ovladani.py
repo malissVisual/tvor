@@ -87,5 +87,26 @@ ok(h.index('class="bar"') < h.index('class="tabs menu"'), "příkazová řádka 
 ok("Přihlásit v okně" in h and "Klíčence" in h, "Účty: přihlášení v okně a Klíčenka")
 ok(not den_ui.check_html(h), "Doupě projde kontrolou %s" % den_ui.check_html(h))
 
+# ------------------------------------------------------------------ Co ještě chybí (typ podnikání)
+import doporuceni as DP
+DP._cesta = lambda: os.path.join(tmp, "dop.json")
+ok(DP.odhad("Stavíme haly a jízdárny pro koně, realizace po celé ČR") == "remeslo", "odhad: řemeslo (haly)")
+ok(DP.odhad("Prodávám e-book a šablony přes Gumroad") == "digital", "odhad: digitální produkty")
+ok(DP.odhad("Kavárna s rezervacemi") == "lokal", "odhad: místní podnik")
+d = DP.karta(ulozene={"facebook": True}, vlastni=[], site={"facebook"}, obchod_ok=False, text="montáž hal")
+ok(d["typ"] == "remeslo" and d["auto"], "karta: typ podle textu")
+st = {p["id"]: p["hotovo"] for p in d["polozky"]}
+ok(st["facebook"] and st["sit-fb"] and not st["instagram"] and not st["profil"], "karta: co je hotové %s" % st)
+ok(d["hotovo"] == 2 and d["celkem"] == len(d["polozky"]), "karta: počty")
+gbp = next(p for p in d["polozky"] if p["id"] == "gbp")
+ok(gbp["akce"].get("web", [""])[1].startswith("https://business.google.com"), "chybějící web: tlačítko ho přidá")
+d2 = DP.karta(ulozene={"web-firemni-profil-google": True}, vlastni=[{"id": "web-firemni-profil-google",
+              "nazev": "Firemní profil Google", "url": "https://business.google.com/"}], site=set(), obchod_ok=True, text="haly")
+ok(next(p for p in d2["polozky"] if p["id"] == "gbp")["hotovo"], "přidaný web s přihlášením = hotovo")
+ok(DP.zvol("eshop") and DP.karta(ulozene={}, vlastni=[], site=set(), obchod_ok=False, text="haly")["typ"] == "eshop",
+   "majitel vybral typ sám")
+ok(DP.zvol("auto") and DP.zvoleny() is None and not DP.zvol("nesmysl"), "zpět na auto, neznámý typ ne")
+ok("ucDop" in h and "Co ještě chybí" in h, "Doupě: Co ještě chybí v Účtech")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

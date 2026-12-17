@@ -1822,6 +1822,9 @@ class DenPanel(Panel):
             trezor.smaz(sit)
             trezor.odeber_web(sit)
             note = "Odebráno: %s." % jmeno
+        elif a == "typ":                      # Co ještě chybí: majitel vybral typ podnikání (nebo auto)
+            import doporuceni
+            doporuceni.zvol(" ".join(str(q.get("typ") or "").split())[:20])
         elif a == "okno" and trezor.zname(sit):   # přihlásit se ručně v Tvorově Chromu (Google, banky, 2FA)
             self.owner.emit({"ucty": {"action": "okno", "sit": sit}})
             note = "Otevírám přihlášení %s v Tvorově Chromu – přihlas se tam, Tvor si to zapamatuje." % jmeno
@@ -1836,7 +1839,13 @@ class DenPanel(Panel):
         except Exception:
             report("ucty")
             prehled, katalog, skupiny = {}, [], []
-        self.den_send({"cmd": "ucty", "prehled": prehled, "katalog": katalog, "skupiny": skupiny,
+        try:
+            import doporuceni                 # co ještě chybí pro majitelův typ podnikání (bez hesel, jen ano/ne)
+            dop = doporuceni.karta(ulozene={k: True for k in prehled})
+        except Exception:
+            report("doporuceni")
+            dop = None
+        self.den_send({"cmd": "ucty", "prehled": prehled, "katalog": katalog, "skupiny": skupiny, "doporuceni": dop,
                        "note": str(note or "")[:200], "otevri": bool(otevri)})
 
     def set_status(self, text):
@@ -2073,6 +2082,15 @@ class DenPanel(Panel):
                 AK.NSWorkspace.sharedWorkspace().openURL_(u)
         except Exception:
             report("denOpen")
+
+
+def _zahrej_satnu():
+    try:
+        time.sleep(4.0)                                # až po startu, ať nebrzdí první snímky
+        for k in locker.skin_list():
+            locker.thumb_ops(k["id"])
+    except Exception:
+        pass
 
 
 class LockerPanel:
@@ -2655,6 +2673,8 @@ class Overlay:
                 self.sim.x, self.sim.y = p[0], -60.0 * self.s
                 self.sim.set_perch(*p)
         self.skin = locker.load_skin()                 # the locker's choice, else SPIDER_SKIN, else the spider
+        if klon is None:                               # Šatna: náhledy všech skinů spočítat předem na pozadí
+            threading.Thread(target=_zahrej_satnu, daemon=True).start()   # (první otevření pak nezamrzne)
         self.paint = skins.painter(self.skin)          # look only: the sim is the same for every skin
         self.locker = None                             # the skin locker window (created on first use)
         if self.panel:
