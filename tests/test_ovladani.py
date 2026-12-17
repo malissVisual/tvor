@@ -1,0 +1,91 @@
+# -*- coding: utf-8 -*-
+"""Nové ovládání (17. 12.): Účty a propojení, nastavení klonů (panáček a práce pro každou síť), menu Doupěte.
+Spuštění: python3 tests/test_ovladani.py [cesta k agent/]"""
+import json, os, re, sys, tempfile
+sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else os.path.join(os.path.dirname(__file__), "..", "agent"))
+import trezor, klony as KL, socialni as SO, den_ui
+
+chyby = 0
+
+
+def ok(c, msg):
+    global chyby
+    print(("ok   " if c else "FAIL ") + msg)
+    if not c:
+        chyby += 1
+
+
+# ------------------------------------------------------------------ Účty a propojení
+trezor.ULOZISTE = trezor.Pamet()
+tmp = tempfile.mkdtemp()
+import propojeni
+propojeni._cesta_vlastnich = lambda: os.path.join(tmp, "ucty.json")
+ids = [k["id"] for k in trezor.katalog()]
+ok({"facebook", "instagram", "tiktok", "gmail", "seznam", "linkedin", "x"} <= set(ids), "katalog: sítě i e-maily")
+ok(trezor.uloz("gmail", "pavel@gmail.com", "tajne") is None, "Gmail jde uložit")
+ok(trezor.udaje("gmail") == ("pavel@gmail.com", "tajne"), "Gmail: údaje zpátky jen přes udaje()")
+ok(trezor.prehled().get("gmail") == "pavel@gmail.com", "přehled ukazuje login, ne heslo")
+ok("tajne" not in json.dumps(trezor.prehled()), "heslo v přehledu není")
+ok(trezor.uloz("neznamy", "a", "b") == "Neznámý účet.", "neznámý účet se neuloží")
+wid, err = trezor.pridej_web("Shopify", "admin.shopify.com")
+ok(err is None and wid == "web-shopify", "vlastní web: id %s" % wid)
+ok(trezor.login_url(wid) == "https://admin.shopify.com", "vlastní web: https doplněné")
+ok(trezor.uloz(wid, "obchod@firma.cz", "h") is None and trezor.login(wid) == "obchod@firma.cz", "vlastní web: přihlášení")
+ok(not any("heslo" in json.dumps(v) or "obchod@firma.cz" in json.dumps(v) for v in trezor.vlastni()),
+   "v souboru vlastních webů není login ani heslo")
+ok(trezor.pridej_web("Zlý", "javascript:alert(1)")[1] is not None, "jiná adresa než https se nepřidá")
+trezor.smaz(wid); trezor.odeber_web(wid)
+ok(wid not in [k["id"] for k in trezor.katalog()] and trezor.udaje(wid) is None, "odebrat web smaže i přihlášení")
+ok([u["sit"] for u in trezor.stav()] == list(trezor.SITE), "stav() pro průvodce: dál jen sítě klonů")
+
+# ------------------------------------------------------------------ klony: každá síť svoje činnosti a panáček
+SO.BASE = KL.BASE = tempfile.mkdtemp()
+c0 = SO.cinnosti()
+ok(SO.cinnosti("instagram")["komentovat"] == c0["komentovat"], "bez nastavení klon dělá, co je obecně zapnuté")
+SO.nastav_cinnost("komentovat", False, sit="instagram")
+ok(SO.cinnosti("instagram")["komentovat"] is False, "Instagram: komentování vypnuté jen pro něj")
+ok(SO.cinnosti("facebook")["komentovat"] is True and SO.cinnosti()["komentovat"] is True, "Facebook a obecné beze změny")
+SO.nastav_cinnost("instagram", True)
+ok("komentovat" not in SO.plan_kola("instagram") and SO.plan_kola("instagram"), "plán kola Instagramu bez komentářů")
+ok("komentovat" in SO.plan_kola("facebook"), "plán kola Facebooku s komentáři")
+ok(SO.Extra(sit="instagram").plan and "komentovat" not in SO.Extra(sit="instagram").plan, "Extra bere činnosti sítě")
+sk = KL.skiny_site()
+ok(set(sk) == set(KL.SITE) and len(set(sk.values())) == len(KL.SITE), "výchozí panáčci: každá síť jiný %s" % sk)
+ok(KL.nastav_skin("tiktok", "trigon-zlato") and KL.skin_site("tiktok") == "trigon-zlato", "panáček pro TikTok uložený")
+ok(KL.nastav_skin("tiktok", "neexistuje") is None and KL.skin_site("tiktok") == "trigon-zlato", "neznámý skin se neuloží")
+k = SO.karta()
+kn = k.get("klony_nast") or {}
+ok(kn.get("site", {}).get("tiktok", {}).get("skin") == "trigon-zlato", "karta SÍTĚ nese nastavení klonů")
+ok(kn["site"]["instagram"]["cinnosti"]["komentovat"] is False, "karta: činnosti Instagramu")
+ok(kn["site"]["facebook"]["ucet"] == "", "karta: účet bez uloženého přihlášení prázdný")
+
+
+class Ov:
+    def __init__(self):
+        self.sent = []
+
+    def send(self, c, **kw):
+        self.sent.append((c, kw))
+
+
+class Sp:
+    overlay = Ov()
+
+
+SO.z_okna({"action": "klon_skin", "sit": "facebook", "skin": "trigon"}, Sp())
+ok(KL.skin_site("facebook") == "trigon", "z karty: panáček pro Facebook")
+SO.z_okna({"action": "cinnost", "co": "lajkovat", "on": False, "sit": "facebook"}, Sp())
+ok(SO.cinnosti("facebook")["lajkovat"] is False and SO.cinnosti("tiktok")["lajkovat"] is True, "z karty: lajky jen FB")
+
+# ------------------------------------------------------------------ Doupě: menu a sekce
+h = den_ui.DEN_HTML
+for t in ("presets", "site", "klony", "ucty", "prefs"):
+    ok('data-open="%s"' % t in h, "menu: %s" % t)
+ids_h = set(re.findall(r'id="([^"]+)"', h))
+ok(not (set(re.findall(r"\$\('([^']+)'\)", h)) - ids_h), "každé $('id') v Doupěti existuje")
+ok(h.index('class="bar"') < h.index('class="tabs menu"'), "příkazová řádka je nad menu (vždy po ruce)")
+ok("Přihlásit v okně" in h and "Klíčence" in h, "Účty: přihlášení v okně a Klíčenka")
+ok(not den_ui.check_html(h), "Doupě projde kontrolou %s" % den_ui.check_html(h))
+
+print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
+sys.exit(1 if chyby else 0)

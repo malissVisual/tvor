@@ -1796,13 +1796,14 @@ class DenPanel(Panel):
 
     # --- Účty: přihlášení k sítím v Klíčence (trezor.py) --------------------------------------------------
     def den_ucty(self, q):
-        """Formulář Účty v Doupěti: uložit / smazat.  Heslo jde rovnou do Klíčenky – agentovi, do logu ani zpátky
-        na stránku se nedostane (agent dostane jen, která síť se změnila)."""
+        """Účty a propojení v Doupěti: uložit / smazat přihlášení, přidat vlastní web, otevřít přihlášení v okně.
+        Heslo jde rovnou do Klíčenky – agentovi, do logu ani zpátky na stránku se nedostane (agent dostane jen,
+        který účet se změnil)."""
         import trezor
         if not isinstance(q, dict):
             return
-        a, sit = q.get("action"), str(q.get("sit") or "")
-        jmeno = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}.get(sit, sit)
+        a, sit = q.get("action"), " ".join(str(q.get("sit") or "").split())[:40]
+        jmeno = trezor.nazev(sit)
         note = ""
         if a == "ulozit":
             err = trezor.uloz(sit, q.get("login"), q.get("heslo"))
@@ -1814,16 +1815,29 @@ class DenPanel(Panel):
             trezor.smaz(sit)
             note = "Smazáno: %s." % jmeno
             self.owner.emit({"ucty": {"action": "smazano", "sit": sit}})
+        elif a == "pridat":                   # vlastní web nebo aplikace (jen název a adresa, žádné tajemství)
+            wid, err = trezor.pridej_web(q.get("nazev"), q.get("url"))
+            note = err or "Přidáno: %s. Ulož přihlášení, nebo se přihlas v okně." % trezor.nazev(wid)
+        elif a == "odebrat" and sit.startswith("web-"):
+            trezor.smaz(sit)
+            trezor.odeber_web(sit)
+            note = "Odebráno: %s." % jmeno
+        elif a == "okno" and trezor.zname(sit):   # přihlásit se ručně v Tvorově Chromu (Google, banky, 2FA)
+            self.owner.emit({"ucty": {"action": "okno", "sit": sit}})
+            note = "Otevírám přihlášení %s v Tvorově Chromu – přihlas se tam, Tvor si to zapamatuje." % jmeno
         self.den_ucty_karta(note=note)
 
     def den_ucty_karta(self, note="", otevri=False):
         try:
             import trezor
             prehled = {s_: trezor.zakryj(lg) for s_, lg in trezor.prehled().items()}
+            katalog = [{k: x[k] for k in ("id", "nazev", "skupina", "napoveda")} for x in trezor.katalog()]
+            skupiny = [list(g) for g in trezor.SKUPINY]
         except Exception:
             report("ucty")
-            prehled = {}
-        self.den_send({"cmd": "ucty", "prehled": prehled, "note": str(note or "")[:200], "otevri": bool(otevri)})
+            prehled, katalog, skupiny = {}, [], []
+        self.den_send({"cmd": "ucty", "prehled": prehled, "katalog": katalog, "skupiny": skupiny,
+                       "note": str(note or "")[:200], "otevri": bool(otevri)})
 
     def set_status(self, text):
         Panel.set_status(self, text)
@@ -1954,7 +1968,7 @@ class DenPanel(Panel):
         elif "social" in m:                   # the "SÍTĚ" card: start / stop, switches, open a screenshot, refresh
             q = m.get("social")
             if isinstance(q, dict) and q.get("action") in ("start", "stop", "refresh", "snimek", "cinnost", "klony",
-                                                            "odeslat", "zahodit", "hotovo", "kopirovat"):
+                                                            "odeslat", "zahodit", "hotovo", "kopirovat", "klon_skin"):
                 out = {"action": q["action"]}
                 if q.get("id") is not None:
                     out["id"] = " ".join(str(q.get("id") or "").split())[:24]
@@ -1962,6 +1976,10 @@ class DenPanel(Panel):
                     out["co"] = " ".join(str(q.get("co") or "").split())[:20]
                 if q["action"] in ("cinnost", "klony"):
                     out["on"] = bool(q.get("on"))
+                if q["action"] in ("cinnost", "klon_skin") and q.get("sit"):   # KLONY: nastavení jednoho klona
+                    out["sit"] = " ".join(str(q.get("sit") or "").split())[:20]
+                if q["action"] == "klon_skin":
+                    out["skin"] = " ".join(str(q.get("skin") or "").split())[:32]
                 if q["action"] == "odeslat" and q.get("text") is not None:   # the owner may edit the text first
                     out["text"] = str(q.get("text"))[:600]
                 self.owner.emit({"social": out})
@@ -3533,6 +3551,8 @@ class Overlay:
             u = self.klon.setdefault("ulovky", [])
             u.append({"t": now, "text": " ".join(str(m["ulovek"]).split())[:90]})
             del u[:-ULOVKU]
+        if m.get("skin"):                         # každý klon svého panáčka (karta KLONY), Šatnu nepřepisuje
+            self.set_skin(str(m["skin"]), save=False)
         for k in ("name", "stav", "text", "prohlizec"):
             if m.get(k) is not None:
                 self.klon[k] = str(m[k])[:40]

@@ -111,6 +111,43 @@ def zapamatuj_okno(sit, tid):
         _uloz(okna=o)
 
 
+def skiny_nabidka():
+    """[{id, name}] – panáčci ze Šatny, ze kterých si majitel vybírá pro každého klona (karta KLONY)."""
+    try:
+        import locker
+        return [{"id": k["id"], "name": k.get("name") or k["id"]} for k in locker.skin_list()]
+    except Exception:
+        return []
+
+
+def skiny_site():
+    """{síť: skin} – jakého panáčka má klon které sítě.  Nenastavené: každá síť jiného, ať jdou klony poznat."""
+    ids = [k["id"] for k in skiny_nabidka()]
+    ulozene = nastaveni().get("skiny") or {}
+    out = {}
+    for i, sit in enumerate(SITE):
+        v = ulozene.get(sit) if isinstance(ulozene, dict) else None
+        out[sit] = v if v in ids else (ids[(i + 1) % len(ids)] if ids else "")
+    return out
+
+
+def skin_site(sit):
+    return skiny_site().get(sit) or ""
+
+
+def nastav_skin(sit, skin):
+    """Majitel vybral klonu panáčka (karta KLONY).  → věta pro kartu, nebo None, když síť nebo skin neexistuje."""
+    sit, skin = str(sit or ""), str(skin or "").strip().lower()
+    nab = {k["id"]: k["name"] for k in skiny_nabidka()}
+    if sit not in SITE or skin not in nab:
+        return None
+    with _OKNA_LOCK:
+        sk = dict(nastaveni().get("skiny") or {})
+        sk[sit] = skin
+        _uloz(skiny=sk)
+    return "%s: klon bude %s." % ({"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}.get(sit, sit), nab[skin])
+
+
 def zapni():
     return _uloz(zapnuto=True)
 

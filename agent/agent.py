@@ -5179,6 +5179,8 @@ class App:
         if "ucty" in m:                            # Účty: overlay uložil / smazal přihlášení (hesla sem nechodí)
             u = m.get("ucty") if isinstance(m.get("ucty"), dict) else {}
             dlog("[ucty]", str(u.get("action"))[:20], str(u.get("sit"))[:20])
+            if u.get("action") == "okno":          # „Přihlásit v okně“: přihlášení otevře v Tvorově Chromu (vidět)
+                threading.Thread(target=self._ucet_v_okne, args=(str(u.get("sit") or ""),), daemon=True).start()
             return True
         if "social" in m:                          # karta SÍTĚ: spustit / zastavit smyčku, snímek, obnovit
             sm = m.get("social") if isinstance(m.get("social"), dict) else {}
@@ -5538,8 +5540,29 @@ class App:
         sp._wrap_wait(sp.sf)
         klon.na_stav = lambda k, ov=ov: ov.send("klon", stav=k.stav)
         ov.send("klon", name=klon.jmeno, rect=list(klon.rect), stav="prihlasit" if klon.prihlasit else "premysli",
-                prohlizec=klon.prohlizec)
+                prohlizec=klon.prohlizec, skin=KL.skin_site(klon.sit))      # panáček, kterého mu majitel vybral
         return sp
+
+    def _ucet_v_okne(self, uid):
+        """Otevře přihlašovací stránku účtu v Tvorově vlastním Chromu (stejný profil jako klony), ať se majitel
+        přihlásí sám (Google, banka, kód z SMS).  Profil si přihlášení pamatuje – příště už Tvor jen pracuje."""
+        url = trezor.login_url(uid)
+        if not url:
+            return
+        try:
+            pr = cdp.Prohlizec(profil=KL.profil_chrome()).spust()
+            karta = pr.nove_okno(url)
+            try:
+                karta.dopredu()
+            except Exception:
+                pass
+            self.spider.overlay.status("Přihlas se v okně Chromu – %s. Tvor si to zapamatuje." % trezor.nazev(uid))
+        except Exception as e:
+            dlog("[ucty] okno", type(e).__name__, str(e)[:120])
+            try:
+                self.spider.overlay.status("Přihlášení jsem neotevřel: %s" % str(e)[:120])
+            except Exception:
+                pass
 
     def _klon_prihlas_sam(self, klon, chrome):
         """Klon se přihlásí sám z Účtů (Klíčenka).  → True = přihlášený; False = musí majitel (nic uloženo,
