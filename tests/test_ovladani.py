@@ -257,5 +257,14 @@ ok("bezi=bool(self.running or socialni.bezi())" in open(os.path.join(os.path.dir
 
 ok("nemám zapnutou žádnou síť" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "socialni.py")).read(), "Sítě bez zapnuté sítě řeknou proč")
 
+import computer_agent as _CA
+_h, _sc, _w = [], [{"type": "tool_use", "name": "computer", "input": {"action": "scroll", "scroll_direction": "up"}}], \
+    [{"type": "tool_use", "name": "computer", "input": {"action": "wait"}}]
+_r = []
+for _i in range(5):
+    _r.append(_CA._kruh(_h, _sc)); _CA._kruh(_h, _w)
+ok(_r == [1, 2, 3, 4, 5] and _CA.KRUH_VAROVANI == 3 and _CA.KRUH_STOP == 5, "kruh: stejný skrol dokola se pozná (čekání se nepočítá)")
+ok("točil jsem se v kruhu" in open(_CA.__file__).read(), "kruh: po 5 opakováních skončí")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

@@ -1194,6 +1194,29 @@ def _creator(client, mode):
 
 STEP_LOG = []          # časy kroků (model / akce) – pro měření rychlosti
 KROKY_LOG = "/tmp/tvor-kroky.log"
+KRUH_VAROVANI, KRUH_STOP = 3, 5     # kolikrát stejný krok v posledních 8 krocích → upozornit / skončit
+KRUH_TEXT = ("POZOR: opakuješ pořád stejné akce a nic se tím nemění. Podívej se na snímek: když je cíl už splněný "
+             "(to, co hledáš, je vidět / přečtené), nic dalšího nedělej a hned odpověz výsledkem. Jinak zkus jiný "
+             "postup, ne ten samý.")
+
+
+def _podpis(u):
+    i = _ba(u, "input") or {}
+    if not isinstance(i, dict):
+        return str(_ba(u, "name"))
+    return "%s|%s|%s|%s|%s" % (_ba(u, "name"), i.get("action"), i.get("scroll_direction"), i.get("text"),
+                               i.get("coordinate"))
+
+
+def _kruh(historie, uses):
+    """Přidá kroky do historie; → kolikrát se poslední krok (bez čekání) objevil v posledních 8 krocích."""
+    p = "+".join(sorted(_podpis(u) for u in uses))
+    if all((_ba(u, "input") or {}).get("action") in ("wait", "screenshot") for u in uses
+           if isinstance(_ba(u, "input"), dict)) and uses:
+        return 0                                   # čekání a snímky se nepočítají
+    historie.append(p)
+    del historie[:-8]
+    return historie.count(p)
 
 
 def _zapis_krok(model, model_s, akce_s, uses):
@@ -1263,6 +1286,7 @@ def _run_computer_task(client, model, task, executor, say_cb, max_steps, *, mode
     create = _creator(client, mode)
     last_text = ""
     strong_next = True
+    kola_akci = []
     for _step in range(max_steps):
         if executor.stopped:
             return _stopped(executor, last_text)
@@ -1306,6 +1330,15 @@ def _run_computer_task(client, model, task, executor, say_cb, max_steps, *, mode
         del STEP_LOG[:-200]
         _zapis_krok(use, t_model, time.monotonic() - t0, uses)
         strong_next = any(isinstance(r, dict) and r.get("is_error") for r in results)
+        kruh = _kruh(kola_akci, uses)
+        if kruh >= KRUH_STOP:
+            return (last_text + "\n\n" if last_text else "") + ("NEDOKONČENO – točil jsem se v kruhu (pořád stejné "
+                                                                  "akce), tak jsem přestal.")
+        if kruh >= KRUH_VAROVANI and results and isinstance(results[-1], dict):
+            results[-1].setdefault("content", [])
+            if isinstance(results[-1]["content"], list):
+                results[-1]["content"].append(text_block(KRUH_TEXT))
+            strong_next = True
         messages.append({"role": "user", "content": results})
         if executor.stopped:
             return _stopped(executor, last_text)
