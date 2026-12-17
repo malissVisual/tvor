@@ -58,9 +58,10 @@ FPS = 60.0
 PANEL_W, PANEL_H = 400.0, 300.0
 PANEL_CMDS = ("need_key", "status", "answer", "busy", "panel",
               "confirm", "confirm_close", "computer", "permissions", "settings", "ask", "ask_close", "biz",
-              "note", "user", "queue", "social")
+              "note", "user", "queue", "social", "setup")
 # the den (DenPanel): commands the HTML page renders itself ("status" reaches it through set_status)
-DEN_CMDS = ("answer", "busy", "need_key", "ask", "ask_close", "computer", "note", "user", "biz", "queue", "social")
+DEN_CMDS = ("answer", "busy", "need_key", "ask", "ask_close", "computer", "note", "user", "biz", "queue", "social",
+            "setup")
 DEN_W, DEN_H = 440.0, 620.0
 DEN_MIN_W, DEN_MIN_H = 340.0, 420.0
 DEN_BG = (0.027, 0.035, 0.043, 1.0)             # the page's own background (#07090b): no white flash
@@ -949,6 +950,14 @@ class Panel:
     # --- commands from the agent ----------------------------------------
     def handle(self, m):
         c = m.get("cmd")
+        if c == "setup":                      # průvodce prvním spuštěním: kreslí ho jen doupě (bez WebKitu nativní okno)
+            self.setup = None if m.get("close") else m
+            if getattr(self, "web", None) is None:          # bez doupěte: starý nativní návod jen k oprávněním
+                if not m.get("close") and m.get("chybi"):
+                    self.show_permissions(m.get("chybi"), str(m.get("text") or ""))
+                else:
+                    self.close_permissions()
+            return
         if c == "social":                     # karta SÍTĚ: stav smyčky a historie (Doupě ji kreslí, lišta má fajfku)
             self.social = m
             return
@@ -1814,6 +1823,8 @@ class DenPanel(Panel):
             self.den_send({"cmd": "computer", "on": True})
         if getattr(self, "social", None):
             self.den_send(self.social)
+        if getattr(self, "setup", None):
+            self.den_send(self.setup)
 
     # --- page -> agent ------------------------------------------------------------------------------
     def den_trusted(self):
@@ -1897,6 +1908,13 @@ class DenPanel(Panel):
                 if q.get("text") is not None:
                     out["text"] = str(q.get("text"))[:3000]
                 self.owner.emit({"queue": out})
+        elif "setup" in m:                    # průvodce prvním spuštěním
+            q = m.get("setup")
+            if isinstance(q, dict) and q.get("action") in ("krok", "preskocit", "hotovo", "pozdeji"):
+                out = {"action": q["action"]}
+                if q.get("krok") is not None:
+                    out["krok"] = " ".join(str(q.get("krok") or "").split())[:20]
+                self.owner.emit({"setup": out})
         elif "social" in m:                   # the "SÍTĚ" card: start / stop, switches, open a screenshot, refresh
             q = m.get("social")
             if isinstance(q, dict) and q.get("action") in ("start", "stop", "refresh", "snimek", "cinnost", "klony",

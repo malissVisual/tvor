@@ -18,12 +18,14 @@ host -> page   window.den.handle(msg)
     {cmd:"queue",items,summary[,note]}     drafts waiting for the owner (approve / edit / drop)
     {cmd:"social",on,running,dnes,limit,sled,odp,ceka,cinnosti,site,dalsi,ucet,nalezu,komentaru,note,items}
                                            the SÍTĚ card: the social-network loop and what it found and wrote
+    {cmd:"setup",kroky,note | close}       průvodce prvním spuštěním (překryje doupě)
     {cmd:"focus"}                          put the caret into the input
     {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
 
 page -> host   window.webkit.messageHandlers.den.postMessage(obj)   (no host: pushed to window.__denOut)
     {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {locker:true}  {open:url}
     {social:{action:"start"|"stop"|"refresh"|"snimek"[,id]}}
+    {setup:{action:"krok"|"preskocit"|"hotovo"|"pozdeji"[,krok]}}   průvodce prvním spuštěním
     {log:text}
 
 The host only trusts the den after both directions worked once: the page says {ready:true}, the host
@@ -540,6 +542,36 @@ section.live .mark{border-radius:7px}
 .site-qr .lnk{margin-left:auto;font:400 10.5px/1.4 var(--mono);color:var(--bone);cursor:pointer;text-decoration:underline;
   text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px}
 .abadge.hot{background:#000;color:#fff;box-shadow:inset 0 0 0 1.5px #fff}
+
+/* ---------------------------------------------------------------- průvodce prvním spuštěním (černobílý, mono) */
+.pv{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:#0a0a0a;color:#ececec;
+  font:13px/1.45 var(--mono);-webkit-user-select:none;user-select:none}
+.pv-top{padding:16px 16px 10px;border-bottom:1px solid #222}
+.pv-h{margin:0;font:700 12px/1.2 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#fff}
+.pv-s{margin:6px 0 0;color:#8a8a8a;font-size:12px}
+.pv-bar{height:3px;margin-top:10px;background:#222;border-radius:2px;overflow:hidden}
+.pv-bar>i{display:block;height:100%;width:0;background:#fff;transition:width .4s var(--ease)}
+.pv-l{flex:1 1 auto;overflow:auto;padding:8px 10px}
+.pv-k{display:flex;align-items:flex-start;gap:8px;margin:6px 0;padding:10px 11px;border-radius:10px;background:#141414;
+  box-shadow:inset 0 0 0 1px #222}
+.pv-k.ok{opacity:.62}
+.pv-k.cur{box-shadow:inset 0 0 0 1px #fff}
+.pv-m{flex:0 0 auto;width:28px;white-space:nowrap;color:#666}
+.pv-a{display:flex;gap:6px;margin-top:7px}
+.pv-k.ok .pv-m{color:#fff}
+.pv-k.cur .pv-m{color:#fff;animation:pvblink 1s steps(2) infinite}
+@keyframes pvblink{50%{opacity:.2}}
+.pv-t{flex:1 1 auto;min-width:0}
+.pv-n{color:#fff;font-weight:600}
+.pv-n small{margin-left:6px;color:#666;font-weight:400;font-size:11px}
+.pv-d{color:#8a8a8a;font-size:11.5px}
+.pv-b{flex:0 0 auto;height:28px;padding:0 11px;border-radius:7px;background:#fff;color:#000;font:600 12px var(--mono)}
+.pv-b.g{background:#1e1e1e;color:#ececec;box-shadow:inset 0 0 0 1px #333}
+.pv-b:disabled{opacity:.4;cursor:default}
+.pv-foot{display:flex;gap:8px;padding:10px 12px 14px;border-top:1px solid #222}
+.pv-go{flex:1 1 auto;height:36px;border-radius:9px;background:#fff;color:#000;font:700 13px var(--mono);letter-spacing:.04em}
+.pv-go:disabled{background:#2a2a2a;color:#777}
+.pv-later{flex:0 0 auto;height:36px;padding:0 14px;border-radius:9px;color:#aaa;box-shadow:inset 0 0 0 1px #333;font:12px var(--mono)}
 </style>
 </head>
 <body>
@@ -1259,6 +1291,64 @@ section.live .mark{border-radius:7px}
     if (links.firstChild) row.appendChild(links);
     return row;
   }
+
+  // ------------------------------------------------------------------ průvodce prvním spuštěním
+  function setupCard(m) {
+    var kroky = Array.isArray(m.kroky) ? m.kroky : [], b = S.pv, i, k, row, mark, t, btn, hot = 0, cur = null, zbyva = 0;
+    if (m.close) { if (b) { b.box.remove(); S.pv = null; } return; }
+    if (!b) {
+      b = { box: el('section', 'pv') };
+      b.box.setAttribute('role', 'dialog'); b.box.setAttribute('aria-label', 'První spuštění');
+      var top = el('div', 'pv-top');
+      top.appendChild(el('h2', 'pv-h', '> První spuštění'));
+      b.sub = el('p', 'pv-s'); top.appendChild(b.sub);
+      b.bar = el('div', 'pv-bar'); b.fill = el('i'); b.bar.appendChild(b.fill); top.appendChild(b.bar);
+      b.list = el('div', 'pv-l');
+      var foot = el('div', 'pv-foot');
+      b.later = el('button', 'pv-later', 'Později'); b.later.type = 'button';
+      b.go = el('button', 'pv-go', 'Hotovo – začít'); b.go.type = 'button';
+      b.later.addEventListener('click', function () { post({ setup: { action: 'pozdeji' } }); });
+      b.go.addEventListener('click', function () { if (!b.go.disabled) post({ setup: { action: 'hotovo' } }); });
+      foot.appendChild(b.later); foot.appendChild(b.go);
+      b.box.appendChild(top); b.box.appendChild(b.list); b.box.appendChild(foot);
+      document.body.appendChild(b.box);
+      S.pv = b;
+    }
+    b.list.textContent = '';
+    for (i = 0; i < kroky.length; i++) {
+      k = kroky[i] || {};
+      var ok = k.hotovo === true || k.preskoceno;
+      if (ok) hot++;
+      if (k.nutny && k.hotovo === false) zbyva++;
+      row = el('div', 'pv-k' + (ok ? ' ok' : ''));
+      if (!ok && !cur && k.hotovo === false) { cur = row; row.classList.add('cur'); }
+      mark = el('span', 'pv-m', k.hotovo === true ? '[x]' : k.preskoceno ? '[-]' : k.hotovo === false ? '[ ]' : '[?]');
+      t = el('div', 'pv-t');
+      var n = el('div', 'pv-n', oneLine(k.nazev, 60));
+      if (!k.nutny) n.appendChild(el('small', null, 'volitelné'));
+      t.appendChild(n);
+      t.appendChild(el('div', 'pv-d', oneLine(k.stav_text || k.popis, 200)));
+      row.appendChild(mark); row.appendChild(t);
+      if (k.hotovo !== true && k.akce) {
+        btn = el('button', 'pv-b' + (cur === row ? '' : ' g'), oneLine(k.akce, 30)); btn.type = 'button';
+        btn.disabled = !!k.ceka;
+        (function (id, bt) { bt.addEventListener('click', function () { bt.disabled = true; post({ setup: { action: 'krok', krok: id } }); }); })(String(k.id || ''), btn);
+        var acts = el('div', 'pv-a'); acts.appendChild(btn); t.appendChild(acts);
+        if (!k.nutny && !k.preskoceno) {
+          var sk = el('button', 'pv-b g', 'Přeskočit'); sk.type = 'button';
+          (function (id) { sk.addEventListener('click', function () { post({ setup: { action: 'preskocit', krok: id } }); }); })(String(k.id || ''));
+          acts.appendChild(sk);
+        }
+      }
+      b.list.appendChild(row);
+    }
+    b.sub.textContent = oneLine(m.note || (zbyva ? 'Apple chce, abys oprávnění zapnul sám. Tvor otevře správné místo a sám pozná, že je hotovo.' :
+      'Všechno důležité je hotové.'), 240);
+    b.fill.style.width = (kroky.length ? Math.round(100 * hot / kroky.length) : 0) + '%';
+    b.go.disabled = zbyva > 0;
+    b.go.textContent = zbyva ? 'Zbývá ' + zbyva + ' ' + plural(zbyva, 'krok', 'kroky', 'kroků') : 'Hotovo – začít';
+  }
+
   function socialCard(m) {
     var on = !!m.on, run = !!m.running, items = Array.isArray(m.items) ? m.items : [], list = $('siteL'), seen = {}, i, row, go = $('siteGo');
     S.soc = m;
@@ -1586,6 +1676,7 @@ section.live .mark{border-radius:7px}
         case 'biz': biz(m); break;
         case 'queue': queueCard(m); break;
         case 'social': socialCard(m); break;
+        case 'setup': setupCard(m); break;
         case 'ask': if (S.openPart) S.openPart('chat', true); ask(m); break;
         case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
         case 'focus': focusInput(); break;
