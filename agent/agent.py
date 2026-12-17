@@ -3183,9 +3183,29 @@ class Spider:
         keys = self._sf_key_passages(sf)                       # jde rovnou k tomu podstatnému, nejezdí celou stránku
         self.stash(title or url, now_url or url, "\n\n".join(keys) if keys else text, kind="read")
         (self._last_search or self.tree).add(f"[green]📄 {title[:70] or url}[/] [dim]{url[:70]}[/]")
+        odk = self._sf_odkazy_site(sf, now_url or url)        # sociální síť: přesné odkazy na příspěvky a účty
         if not text:
-            return f"TITLE: {title}\nURL: {now_url or url}\n\n(Stránka nemá žádný čitelný text.)"
-        return f"TITLE: {title}\nURL: {now_url or url}\n\n{text}"
+            return f"TITLE: {title}\nURL: {now_url or url}\n\n(Stránka nemá žádný čitelný text.){odk}"
+        return f"TITLE: {title}\nURL: {now_url or url}\n\n{text}{odk}"
+
+    def _sf_odkazy_site(self, sf, url):
+        """Na Facebooku / Instagramu / TikToku: odkazy na příspěvky a účty přímo ze stránky (JavaScript) – hlavní
+        agent pak rozhoduje z textu a nemusí procházet obrazovku.  "" když to nejde."""
+        sit = socialni.sit_z_url(url)
+        if not sit or sf.js_ok is False:
+            return ""
+        try:
+            sf.js(socialni.ODKAZY_PRIPRAV_JS)
+            time.sleep(0.3)                                    # FB doplní adresy odkazů na čas příspěvku
+            pr, uc = socialni.odkazy_ze_stranky(sf.js(socialni.ODKAZY_JS) or "", sit)
+            if pr or uc:
+                dlog("[síť] odkazy ze stránky: %d příspěvků, %d účtů" % (len(pr), len(uc)))
+            return socialni.odkazy_text(pr, uc)
+        except (Stop, SF.NotAllowed):
+            raise
+        except Exception as e:
+            dlog("[síť] odkazy ze stránky selhaly:", repr(e)[:200])
+            return ""
 
     def show_url(self, url):
         """Jen otevře adresu tam, kde tvor pracuje (Safari majitele, jinak vlastní okno) – třeba přihlášení aplikace."""

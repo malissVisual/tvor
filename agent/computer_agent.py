@@ -61,6 +61,10 @@ SCROLL_RUN_MAX = 12          # v automatice (SÍTĚ): nejvýš tolik posunů za 
 SCROLL_RUN_TEXT = ("Neposouvej dál – posouval jsi už %d× za sebou bez jiné akce. Vrať hned, co jsi na stránce "
                    "našel (odkazy na příspěvky a účty, autory, o čem to je), nebo napiš, že tu nic vhodného není. "
                    "Další stránku vybere hlavní agent.")
+NO_DRAG_TEXT = ("Neprovedeno: v automatice se myší netahá (posunulo by to nebo zvětšilo okno prohlížeče). "
+                "Stránku posouvej kolečkem (scroll) a klikej.")
+WAIT_AUTO_TEXT = ("Na načtení už čekat nemusíš – po každé akci se čeká samo, dokud se obrazovka neustálí, a snímek "
+                  "dostaneš hned. Tady je aktuální obrazovka; wait ani screenshot navíc nepoužívej.")
 SCROLL_STUCK_TEXT = ("⚠️ Obrazovka se po posunu nezměnila – stránka se neposunula (kurzor je asi nad postranním "
                      "panelem nebo je to konec stránky). Posouvej nad středem příspěvků, nebo vrať, co máš.")
 IMAGE_PLACEHOLDER = "[starší snímek obrazovky vynechán]"
@@ -726,6 +730,8 @@ class Executor:
             raise ValueError("scroll_direction musí být up/down/left/right.")
         if name == "scroll" and self.yield_owner and self._scroll_run >= SCROLL_RUN_MAX:
             return _err(SCROLL_RUN_TEXT % self._scroll_run, kind=name)
+        if self.yield_owner and name in ("left_click_drag", "left_mouse_down", "left_mouse_up"):
+            return _err(NO_DRAG_TEXT, kind=name)    # tahání by posunulo nebo zvětšilo okno prohlížeče
         region = None
         if name == "zoom":
             r = a.get("region")
@@ -904,6 +910,10 @@ class Executor:
             # čeká, dokud se obrazovka mění (stránka se načítá), nejvýš tolik, kolik model chtěl – žádná pevná pauza
             dur = max(0.0, min(float(a.get("duration", 1) or 0), 300.0))
             t0 = time.monotonic()
+            if self.yield_owner:              # automatika: nejvýš pár sekund a rovnou snímek (žádný krok navíc)
+                self.settle_wait(min(dur, 3.0), min_s=min(dur, 0.3))
+                return ToolOutput([text_block(WAIT_AUTO_TEXT)] + (self.screenshot_blocks() if self.policy.can_see
+                                                                  else []), kind=name)
             self.settle_wait(dur, min_s=min(dur, 0.3))
             return ToolOutput([text_block("OK – obrazovka se ustálila po %.1f s." % (time.monotonic() - t0))], kind=name)
         if name in ("left_click", "right_click", "middle_click", "double_click", "triple_click"):

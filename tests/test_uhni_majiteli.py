@@ -247,6 +247,24 @@ def test_posun_bez_zmeny_obrazovky_se_rekne():
     D.OWNER_INPUT[0] = 0.0
 
 
+def test_v_automatice_se_netaha_mysi():
+    D.OWNER_INPUT[0] = 0.0
+    desk = Desk()
+    desk.drag = lambda *a, **k: desk.clicks.append("drag")
+    ex = _ex(desk)
+    out = ex.execute({"action": "left_click_drag", "start_coordinate": _xy(ex, 310, 70),
+                      "coordinate": _xy(ex, 600, 500)}, screenshot_after=False)
+    assert out.is_error and "netahá" in str(out.content) and not desk.clicks, out.content
+
+
+def test_wait_v_automatice_rovnou_vrati_snimek():
+    D.OWNER_INPUT[0] = 0.0
+    ex = _ex(Desk())
+    out = ex.execute({"action": "wait", "duration": 30})
+    assert "wait ani screenshot navíc" in str(out.content) and any(
+        isinstance(b, dict) and b.get("type") == "image" for b in out.content), out.content
+
+
 # --- kolo SÍTĚ: když majitel sáhne na Mac, plánovač nic dalšího nezkouší (open_url, open_app, odmítnutý finish) --
 def _kolo(script, vstup):
     import tempfile
