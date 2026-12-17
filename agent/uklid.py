@@ -33,7 +33,7 @@ def nacti():
 
 
 def zapnuto():
-    return bool(nacti().get("uklid_po_startu", True))
+    return bool(nacti().get("uklid_po_startu", False))       # neptat se při každém startu (majitel si zapne)
 
 
 def nastav(zap):
