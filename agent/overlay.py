@@ -2553,9 +2553,11 @@ class Overlay:
             self._mb_pinned_until = time.time() + 1.0     # výsledek: nezmizet hned, i když není aktivní
 
     def menubar_toggle(self):
+        """Klik na ikonu v liště: otevřít / druhým klikem zavřít."""
         w = self.panel.win
-        if w.isVisible() and w.isKeyWindow():
-            w.orderOut_(None)
+        if w.isVisible() or time.time() - getattr(self, "_mb_hidden_at", 0.0) < 0.4:
+            w.orderOut_(None)                  # (právě ho schoval klik mimo – tenhle klik ho nemá znovu otevřít)
+            self._mb_hidden_at = 0.0
         else:
             self.menubar_show(True)
 
@@ -2564,6 +2566,8 @@ class Overlay:
         p = self.panel
         if time.time() < self._mb_pinned_until or getattr(p, "asking", None) is not None:
             return
+        if p.win.isVisible():
+            self._mb_hidden_at = time.time()
         p.win.orderOut_(None)
 
     def menubar_popup_menu(self):

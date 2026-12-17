@@ -393,40 +393,26 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 .tab[aria-expanded=true]{color:var(--bone);background:rgba(46,196,170,.16);box-shadow:inset 0 0 0 1px rgba(46,196,170,.45)}
 .presets,.prefs{margin:0 10px 10px}
 .clr{display:none !important}
+
+/* hlavička: jen čistá bílá ikonka, žádné jméno ani ikonky (Ke schválení jen když něco čeká) */
+.top{padding:8px 10px 2px;min-height:0}
+.top .who,#shop,#gear{display:none !important}
+#queue:not(:has(.qbadge:not([hidden]))){display:none !important}
+.blob.mark{width:26px;height:26px;padding:4px;border-radius:9px;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+.blob.mark svg{width:100%;height:100%}
+.blob.mark::before,.blob.mark::after{display:none !important}
+.pref.link{color:var(--bone)}
+.pref.link .go{color:var(--dim);font-size:14px}
+
+.top{position:absolute;top:6px;right:8px;padding:0;z-index:3;background:none}
+.live{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:center;margin-top:10px}
+.live .mark{grid-row:1 / span 2;width:30px;height:30px;padding:5px;border-radius:10px;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+.live .mark svg{width:100%;height:100%;display:block}
 </style>
 </head>
 <body>
 <div id="den" class="den" data-state="idle">
   <header class="top">
-    <div class="blob" aria-hidden="true">
-      <svg viewBox="0 0 48 48" fill="none" stroke-linecap="round">
-        <defs>
-          <radialGradient id="blobFill" cx="38%" cy="30%" r="80%">
-            <stop offset="0" stop-color="#26393a"/><stop offset=".45" stop-color="#0d1417"/><stop offset="1" stop-color="#040607"/>
-          </radialGradient>
-        </defs>
-        <g stroke="#2ec4aa" stroke-opacity=".6" stroke-width="4.6">
-          <path class="arm" d="M30 19q6-7 12-6"/><path class="arm" d="M33 23q8-3 11 2"/>
-          <path class="arm" d="M33 28q7 1 9 8"/><path class="arm" d="M29 32q3 7 9 9"/>
-          <path class="arm" d="M18 19q-6-7-12-6"/><path class="arm" d="M15 23q-8-3-11 2"/>
-          <path class="arm" d="M15 28q-7 1-9 8"/><path class="arm" d="M19 32q-3 7-9 9"/>
-        </g>
-        <g stroke="#070b0d" stroke-width="3.3">
-          <path class="arm" d="M30 19q6-7 12-6"/><path class="arm" d="M33 23q8-3 11 2"/>
-          <path class="arm" d="M33 28q7 1 9 8"/><path class="arm" d="M29 32q3 7 9 9"/>
-          <path class="arm" d="M18 19q-6-7-12-6"/><path class="arm" d="M15 23q-8-3-11 2"/>
-          <path class="arm" d="M15 28q-7 1-9 8"/><path class="arm" d="M19 32q-3 7-9 9"/>
-        </g>
-        <g class="body">
-          <ellipse cx="24" cy="25" rx="12" ry="10.4" fill="url(#blobFill) #0a0f12" stroke="#2ec4aa" stroke-opacity=".7" stroke-width="1.1"/>
-          <ellipse cx="19.6" cy="19.4" rx="3.6" ry="1.5" transform="rotate(-24 19.6 19.4)" fill="#fff" fill-opacity=".30"/>
-          <g class="eye">
-            <circle cx="20" cy="24.6" r="4.2" fill="#5dff9e" fill-opacity=".20"/><circle cx="28" cy="24.6" r="4.2" fill="#5dff9e" fill-opacity=".20"/>
-            <circle cx="20" cy="24.6" r="2" fill="#b4ffd2"/><circle cx="28" cy="24.6" r="2" fill="#b4ffd2"/>
-          </g>
-        </g>
-      </svg>
-    </div>
     <div class="who">
       <h1>Tvor</h1>
       <p class="status"><span class="dot"></span><span id="statusText">Čekám na úkol.</span></p>
@@ -456,6 +442,16 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   </header>
 
   <section class="live" aria-live="polite">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 20 11 12 4 14M17 24 8 21 3 24M17 28 8 31 4 38M19 31 13 39 13 45"/>
+        <path d="M30 20 37 12 44 14M31 24 40 21 45 24M31 28 40 31 44 38M29 31 35 39 35 45"/>
+        <ellipse cx="24" cy="26" rx="7.5" ry="8.5" fill="#fff" stroke="none"/>
+        <circle cx="24" cy="15.5" r="4.6" fill="#fff" stroke="none"/>
+        <circle cx="22.3" cy="15" r="1.1" fill="#000" stroke="none"/><circle cx="25.7" cy="15" r="1.1" fill="#000" stroke="none"/>
+      </svg>
+    </div>
+
     <div class="live-l"><i></i><span id="liveL">Připraven</span></div>
     <div class="live-t" id="liveT">Čekám na úkol.</div>
     <button id="clr" class="clr" type="button" hidden>Zpět na menu</button>
@@ -483,6 +479,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       <button class="chip" type="button" data-task="Kdo má dnes svátek a co zajímavého se dnes stalo v historii? Krátce.">📅 Dnešek</button>
       <button class="chip" type="button" data-fill="Najdi na Macu soubor ">🔎 Najdi soubor…</button>
       <button class="chip" type="button" data-fill="Najdi na webu ">🌐 Najdi na webu…</button>
+      <button class="chip" type="button" data-link="shop">🛒 Obchod</button>
     </div>
   </section>
 
@@ -491,6 +488,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
+    <div class="pref link" role="button" tabindex="0" data-link="settings"><span>Oprávnění a pokročilé…</span><i class="go">›</i></div>
   </section>
 
   <main id="talk" class="talk">
@@ -1140,7 +1138,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   Array.prototype.forEach.call(document.querySelectorAll('.act'), function (b) {
     b.addEventListener('click', function () { act(b.getAttribute('data-act')); });
   });
-  Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (b) {
+  Array.prototype.forEach.call(document.querySelectorAll('.chip:not([data-link])'), function (b) {
     b.addEventListener('click', function () {
       var task = b.getAttribute('data-task'), fill = b.getAttribute('data-fill');
       if (task) {
@@ -1157,7 +1155,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       if (v && k in v) p.setAttribute('aria-checked', v[k] ? 'true' : 'false');
     });
   }
-  Array.prototype.forEach.call(document.querySelectorAll('.pref'), function (p) {
+  Array.prototype.forEach.call(document.querySelectorAll('.pref[data-key]'), function (p) {
     function flip() {
       var on = p.getAttribute('aria-checked') !== 'true';
       p.setAttribute('aria-checked', on ? 'true' : 'false');
@@ -1167,6 +1165,11 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     p.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
   });
   setTimeout(function () { post({ action: 'settings' }); }, 300);
+  Array.prototype.forEach.call(document.querySelectorAll('[data-link]'), function (b) {
+    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'shop') $('shop').click(); }
+    b.addEventListener('click', go);
+    b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
   function openPart(name, on) {
     var cls = 'open-' + name, tab = document.querySelector('.tab[data-open=' + name + ']');
     if (on == null) on = !den.classList.contains(cls);
