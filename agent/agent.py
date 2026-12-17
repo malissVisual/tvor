@@ -5301,6 +5301,10 @@ class App:
     def _klon_cekej_prihlaseni(self, klon, chrome):
         """Klon stojí u svého okna s přihlášením, dokud se majitel nepřihlásí (nejvýš CEKAT_PRIHLASENI_S)."""
         klon.nastav("prihlasit")
+        try:
+            klon.spider.sf.dopredu()               # přihlášení musí majitel vidět
+        except Exception:
+            pass
         konec = time.monotonic() + KL.CEKAT_PRIHLASENI_S
         while time.monotonic() < konec:
             klon.spider.check_quit()

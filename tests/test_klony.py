@@ -205,8 +205,8 @@ ok(KL.prihlasen(sus, "facebook") and KL.prihlasen(sus, "instagram"), "přihláš
 ok(not KL.prihlasen(sus, "tiktok"), "cizí doména se nepočítá")
 ok(KL.rozhodni(["facebook", "instagram", "tiktok"], sus, True) ==
    {"facebook": "chrome", "instagram": "chrome", "tiktok": "prihlasit"}, "přihlášené sítě do Chromu, jinak přihlásit")
-ok(KL.rozhodni(["facebook", "instagram"], [], True) == {"facebook": "safari", "instagram": "prihlasit"},
-   "Facebook bez přihlášení v Chromu zůstane v Safari")
+ok(KL.rozhodni(["facebook", "instagram"], [], True) == {"facebook": "prihlasit", "instagram": "prihlasit"},
+   "Facebook bez přihlášení v Chromu: přihlásit v Chromu (Safari by se zvedalo přes okna klonů)")
 ok(KL.rozhodni(["facebook", "instagram"], [], False) == {"facebook": "safari", "instagram": "nejde"},
    "bez Chromu: Facebook v Safari, ostatní nejdou")
 

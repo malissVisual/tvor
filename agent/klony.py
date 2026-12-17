@@ -165,17 +165,16 @@ def zapni_site(socialni):
 
 
 def rozhodni(site, susenky, chrome_ok):
-    """Kde který klon pracuje: „chrome“ (vlastní myš ve svém okně majitelova Chromu), „safari“ (Facebook, když
-    v Chromu přihlášený není – v Safari je jako dnes) nebo „prihlasit“ (síť v Chromu nemá přihlášení: klon otevře
-    přihlášení a v tomhle kole nepracuje).  → {sit: kde}"""
+    """Kde který klon pracuje: „chrome“ (vlastní myš ve svém okně majitelova Chromu), „prihlasit“ (síť v Chromu
+    nemá přihlášení: klon otevře přihlášení ve svém okně a počká na majitele – jednou, pak si ho Chrome pamatuje),
+    „safari“ (jen Facebook, když Chrome připojený není – jako dřív) nebo „nejde“.  Facebook bez přihlášení v Chromu
+    nejde do Safari: Safari by se při práci zvedalo přes okna ostatních klonů.  → {sit: kde}"""
     out = {}
     for s in site:
-        if chrome_ok and prihlasen(susenky, s):
-            out[s] = "chrome"
-        elif s == "facebook":
-            out[s] = "safari"
+        if chrome_ok:
+            out[s] = "chrome" if prihlasen(susenky, s) else "prihlasit"
         else:
-            out[s] = "prihlasit" if chrome_ok else "nejde"
+            out[s] = "safari" if s == "facebook" else "nejde"
     return out
 
 
