@@ -78,7 +78,8 @@ SLED_NA_KOLO = int(_num("SITE_SLEDOVANI_NA_KOLO", 0, 0, 100))
 PAUZA_SLED_S = _num("SITE_PAUZA_SLED_S", 0, 0, 1800)
 # Varování sítě (spam, omezení akcí, blokace, ověření účtu) → Tvor hned přestane pracovat a ohlásí to majiteli.
 VAROVANI_RX = re.compile(
-    r"tuto funkci (ted|momentalne|zatim) nemuzete|docasne (zablokovan|omezen)|omezili jsme,? jak casto|"
+    r"tuto funkci (ted|momentalne|zatim) nemuzete|docasne (jsme )?(zablokova|omezi|omezen)|(zablokovali|omezili) jsme (vam|vas)|"
+    r"omezili jsme,? jak casto|(toto|nektere aktivity|urcite aktivity) omezujeme|omezujeme[^.]{0,60}komunit|"
     r"vas ucet (je|byl) (docasne )?omezen|zneuzival[ia]? tuto funkci|vypada (to )?jako spam|oznacen[aoy]? jako spam|"
     r"porusuje (nase )?(zasady|standardy) komunity|potvrdte, ze jste to vy|omezujeme urcite aktivity|"
     r"you can.t use this feature|temporarily (blocked|restricted)|we limit how often|account (has been |is )?restricted|"
@@ -98,10 +99,12 @@ PODOBNOST = 0.72                                           # od téhle podobnost
 MAX_TEXT = 400
 # Vymyšlená osobní zkušenost („to znám“, „u nás doma“) – profil účtu ji zakazuje; kód ji pozná a vrátí NE.
 ZAZITEK_RX = re.compile(
-    r"\b(to znam|znam to|zname to|to zname|taky (to )?(mame|zname)|u nas (doma|na farme|na statku|ve staji|v ohrade)|"
+    r"\b(to znam|znam to|zname to|to zname|taky (to )?(mame|zname)|"
+    r"u nas (doma|na farme|na statku|ve staji|v ohrade|je|to|byva|mame|taky)|"
     r"mame (doma|zkusenost|taky)|mame s tim zkusenost|z vlastni zkusenosti|zazil[ia]? jsme|zazil jsem|"
+    r"(taky|take|i my) jsme (to )?(zazil|mel|resil|zkousel)\w*|jsme to (letos |taky )?zazil\w*|"
     r"nase (kone|kravy|kobyly|hribata|telata|psi|zvirata)|nasi (kone|psi)|nas (kun|pes|byk)|"
-    r"jsem (mel|mela|zazil|zazila)|jako (chovatel|chovatele|farmar|farmari)\b)")
+    r"jsem (mel|mela|zazil|zazila)|jako (chovatel|chovatele|farmar|farmari))\b")
 
 SITE = ("facebook", "instagram", "tiktok")
 SIT_CS = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}
@@ -559,7 +562,9 @@ _KLIC_URL = ("story_fbid", "fbid", "id", "v")     # parametry, které určují k
 
 def norm_url(u):
     u = str(u or "").strip().lower()
-    u = re.sub(r"^https?://(www\.|m\.|web\.)?", "", u)
+    u = re.sub(r"^(https?://)?", "", u)
+    u = re.sub(r"^([\w-]+\.)+(?=(facebook|instagram|tiktok|fb)\.com\b)", "", u)   # www., m., cs-cz., mbasic.…
+    u = re.sub(r"^www\.", "", u)
     u = re.sub(r"#.*$", "", u)
     cesta, _, dotaz = u.partition("?")
     q = urllib.parse.parse_qs(dotaz)
@@ -621,6 +626,23 @@ def text_stranky(prohlizec="safari"):
     except (OSError, subprocess.SubprocessError):
         return ""
     return (r.stdout or "")[:200000] if r.returncode == 0 else ""
+
+
+MAJITEL_MARK = "MAJITEL PRACUJE"          # = computer_agent.OWNER_BUSY_MARK
+STOP_MAJITEL = ("STOP – majitel začal na Macu pracovat (klávesnice nebo myš). Nic dalšího nedělej (žádné ovládání "
+                "počítače) a hned skonči: finish, jedna věta. Kolo se zopakuje, až bude na Macu klid.")
+PO_MAJITELI_S = 180                        # po přerušení kvůli práci majitele další kolo nejdřív za tolik sekund
+# Kam smí tvor v režimu SÍTĚ klikat a psát (jen do okna prohlížeče, nikdy do Docku nebo jiné aplikace).
+CILOVA_APP = {"safari": ("Safari", "com.apple.Safari"), "chrome": ("Google Chrome", "com.google.Chrome")}
+
+
+def vstup_majitele():
+    """Kdy majitel naposledy stiskl klávesu nebo klikl (desktop.OWNER_INPUT; 0 = neví se)."""
+    try:
+        import desktop
+        return float(desktop.OWNER_INPUT[0])
+    except Exception:
+        return 0.0
 
 
 STOP_VAROVANI = ("STOP – síť ukázala varování. Majitel to ví a Sítě jsou vypnuté. Nic dalšího nedělej (žádné "
@@ -875,9 +897,11 @@ def klid_s():
                                      "/System/Library/Frameworks/CoreGraphics.framework/CoreGraphics")
         f = cg.CGEventSourceSecondsSinceLastEventType
         f.restype, f.argtypes = ctypes.c_double, [ctypes.c_int32, ctypes.c_uint32]
-        return float(f(0, 0xFFFFFFFF))            # kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType
+        klid = float(f(0, 0xFFFFFFFF))            # kCGEventSourceStateCombinedSessionState, kCGAnyInputEventType
     except Exception:
         return None
+    v = vstup_majitele()                          # klávesa / klik majitele (EscWatcher) – ne tvorovy události
+    return min(klid, time.time() - v) if v > 0 else klid
 
 
 def na_rade(t=None, sit=None):
@@ -941,8 +965,8 @@ def dalsi_cs(t=None):
 
 
 # --------------------------------------------------------------------------------------------- karta v Doupěti
-BEZ_ODKAZU = ("Odkaz vede jen na výsledky hledání, ne přímo na příspěvek. Po Odeslat ho Tvor sám neodešle: dá text "
-              "do schránky a otevře hledání, příspěvek najdeš a vložíš sám.")
+BEZ_ODKAZU = ("Odkaz nevede přímo na příspěvek (jen na hledání nebo stránku, možná i odhadnutou). Po Odeslat ho Tvor "
+              "sám neodešle: dá text do schránky a otevře ten odkaz, příspěvek najdeš sám. Nebo ho zahoď.")
 
 
 def _bez_odkazu(x):
@@ -954,6 +978,10 @@ def _k_odeslani_karta(x):
     d = {k: x.get(k) for k in ("id", "druh", "sit", "url", "autor", "o_cem", "text", "stav", "proc") if x.get(k)}
     if x.get("stav") == "ceka" and _bez_odkazu(x):
         d["proc"] = BEZ_ODKAZU
+    m = ZAZITEK_RX.search(fold(x.get("text"))) if x.get("stav") == "ceka" else None
+    if m:
+        d["proc"] = ((d.get("proc") or "") + " V textu je vymyšlená zkušenost („%s“) – uprav ho, než ho odešleš."
+                     % m.group(0)).strip()
     return d
 
 
@@ -1128,6 +1156,9 @@ class Extra:
         self.text_stranky = lambda: text_stranky(self.prohlizec)
         self.posouzeni = {}                                    # účet → čím se zabývá a proč k nám sedí
         self.varovani = False                                  # síť ukázala varování → konec práce
+        self.majitel = False                                   # majitel začal pracovat → kolo končí
+        self.od = time.time()                                  # od kdy hlídat vstup majitele
+        self.vstup = vstup_majitele
         self.max_steps = KROKU + (KROKU_SLED if "sledovat" in self.plan else 0)
 
     def _vysaj(self, spider, big):
@@ -1181,6 +1212,9 @@ class Extra:
         args = args if isinstance(args, dict) else {}
         if self.varovani:
             return STOP_VAROVANI
+        if self.majitel or self.vstup() > self.od:    # majitel sáhl na klávesnici / myš → hned konec kola
+            self.majitel = True
+            return STOP_MAJITEL
         var = "" if name == "sit_varovani" else self._varovani()
         if var:                              # na stránce je varování sítě → hned konec práce
             self.varovani = True
@@ -1256,7 +1290,8 @@ class Extra:
         if name == "sit_sledovano":
             ted = self._adresa()           # stránka, na které se právě kliklo na Sledovat – ne adresa z hlavy
             ted = ted if ted and sit_z_url(ted) == self.sit and not je_hledani(ted) and not je_prispevek(ted) else ""
-            url = ted or self.odkaz_uctu(url) or (self.sledovane_ok[-1] if self.sledovane_ok else url)
+            url = ted or self.odkaz_uctu(url) or (self.sledovane_ok[-1] if self.sledovane_ok else (
+                "" if je_hledani(url) or je_prispevek(url) else url))
             nu = norm_url(url)
             schvaleno = any(norm_url(u) == nu for u in self.sledovane_ok)
             cim, proc = self.posouzeni.get(nu) or ("", "")
@@ -1642,6 +1677,14 @@ def kolo(client, spider, run_task, policy=None, snimek=None, bod=None, sit=None,
             pass
         res = run_task(client, spider, zadani(ss["kol"], sit, plan), extra=extra)
         veta = _t((res or {}).get("answer"), 300)
+        if extra.majitel and not extra.varovani:        # majitel začal pracovat: kolo přerušené, Sítě běží dál
+            _sset(sit, running=False, fails=0, dalsi=round(time.time() + PO_MAJITELI_S),
+                  posledni_kolo={"t": round(time.time()), "veta": "Přerušeno – pracoval jsi na Macu.",
+                                 "nalezu": len(extra.nalezy), "komentaru": len(extra.pripravene),
+                                 "odpovedi": len(extra.odpovedi)})
+            ukaz(spider, "Pracuješ na Macu – kolo jsem přerušil, pokračuju, až bude klid.")
+            return {"answer": souhrn(extra, "Kolo jsem přerušil, protože jsi začal pracovat na Macu. Pokračuju, "
+                                            "až bude klid."), "sources": []}
         kw = {"fails": 0, "running": False,
               "posledni_kolo": {"t": round(time.time()), "veta": veta, "nalezu": len(extra.nalezy),
                                 "komentaru": len(extra.pripravene), "odpovedi": len(extra.odpovedi)}}
@@ -1678,8 +1721,12 @@ def kolo(client, spider, run_task, policy=None, snimek=None, bod=None, sit=None,
 # --------------------------------------------------------------------------------------------- odeslání po kliknutí majitele
 class Odeslani:
     """spider.socialni během odesílání: ovládání počítače dostane pravidla PC_SEND / PC_POST."""
-    def __init__(self, pc_rules):
+    def __init__(self, pc_rules, prohlizec="safari"):
         self.pc_rules = pc_rules
+        self.prohlizec = prohlizec or "safari"
+        self.od = time.time()
+        self.majitel = False
+        self.varovani = False
 
 
 OK_RX = re.compile(r"\bODESL[AÁ]NO\b|\bZVE[RŘ]EJN[EĚ]NO\b")
@@ -1721,9 +1768,9 @@ def _rucne(x, spider, proc=""):
                        % (co.capitalize(), _t(x.get("text"), 300), _t(proc, 160) or "nešlo to")), "sources": []}
 
 
-def _pc(spider, client, task, policy, pc_rules, okno):
+def _pc(spider, client, task, policy, pc_rules, okno, prohlizec="safari"):
     """Jeden krok ovládání počítače s pravidly odeslání.  okno = (atribut politiky, sekundy)."""
-    spider.socialni = Odeslani(pc_rules)
+    spider.socialni = Odeslani(pc_rules, prohlizec)
     if policy is not None:
         policy.social_round = True
         setattr(policy, okno[0], time.time() + okno[1])
@@ -1755,13 +1802,19 @@ def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep,
     _fronta_set(x["id"], stav="odesila")
     ukaz(spider, "Odesílám %s…" % ("odpověď" if x.get("druh") == "odpoved" else "komentář"))
     try:
-        out = _pc(spider, client, _zadani_odeslani(x), policy, PC_SEND, ("social_send_until", 300.0))
+        out = _pc(spider, client, _zadani_odeslani(x), policy, PC_SEND, ("social_send_until", 300.0),
+                  x.get("prohlizec") or "safari")
     except Exception as e:
         if _is_stop(e):                         # Esc: zpátky k majiteli, nic se neodeslalo
             _fronta_set(x["id"], stav="ceka")
             ukaz(spider)
             raise
         out = "chyba ovládání: %s" % _t(e, 120)
+    if MAJITEL_MARK in out and not OK_RX.search(out):   # majitel začal pracovat: zkusí se znovu, až bude klid
+        _fronta_set(x["id"], stav="schvaleno")
+        ukaz(spider, "Pracuješ na Macu – odešlu, až pustíš myš.")
+        return {"answer": "Sociální sítě: pracuješ na Macu, odeslání jsem odložil – odešlu, až bude klid.",
+                "sources": []}
     if OK_RX.search(out):
         _sset(sit, posledni_komentar=time.time())
         z = zapis(x.get("druh") or "komentar", sit=sit, url=x.get("url"), autor=x.get("autor"), o_cem=x.get("o_cem"),
@@ -1818,6 +1871,13 @@ def zverejni(client, spider, policy=None, snimek=None, bod=None):
                 ukaz(spider)
                 raise
             out = "chyba ovládání: %s" % _t(e, 120)
+    if MAJITEL_MARK in out and not OK_RX.search(out):  # majitel začal pracovat: zpátky ke zveřejnění, až bude klid
+        prodej.odeslano(x["id"], False, "majitel pracoval na Macu")
+        prodej._set(x["id"], stav="schvaleno")
+        pokusy.pop(x["id"], None)
+        _set(pokusy=pokusy)
+        ukaz(spider, "Pracuješ na Macu – zveřejním, až pustíš myš.")
+        return {"answer": "Sociální sítě: pracuješ na Macu, zveřejnění jsem odložil.", "sources": []}
     if OK_RX.search(out):
         prodej.odeslano(x["id"], True)
         zapis("prispevek", sit="facebook", text=x.get("text"), autor=ucet(), qid=x.get("id"),

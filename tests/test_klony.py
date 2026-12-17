@@ -239,6 +239,14 @@ ex.text_stranky = lambda: ""
 KartaM.text = lambda self: "Tuto funkci teď nemůžete používat"
 KL.run_task_klona(rt0, chrome=True, system_klon=KL.ROLE_KLON)(None, SpM(), "x", extra=ex)
 ok(ex.text_stranky() == "Tuto funkci teď nemůžete používat", "varování sítě čte klon z textu své karty")
+ex = Ex()
+ex.vstup = lambda: time.time()
+KL.run_task_klona(rt0, chrome=True, system_klon=KL.ROLE_KLON)(None, SpM(), "x", extra=ex)
+ok(ex.vstup() == 0.0, "klon s vlastní myší pracuje vedle majitele (jeho klávesy a myš ho nezastaví)")
+ex = Ex()
+ex.vstup = lambda: 123.0
+KL.run_task_klona(rt0, chrome=False)(None, None, "x", extra=ex)
+ok(ex.vstup() == 123.0, "klon v Safari (skutečná myš) majiteli dál uhýbá")
 ok("obejd" not in KL.ROLE_KLON.lower() and "odmít" not in KL.ROLE_KLON.lower(),
    "role klona nic neobchází (žádné „když odmítne“)")
 

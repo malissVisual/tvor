@@ -193,6 +193,8 @@ def run_task_klona(run_task, chrome, system_klon=""):
                     extra.adresa = lambda: (sf.info() or ("",))[0]
                 if hasattr(extra, "text_stranky"):    # text vlastní karty: varování sítě klon pozná sám
                     extra.text_stranky = lambda: sf.text()[:200000]
+                if hasattr(extra, "vstup"):           # vlastní myš a klávesnice jen v kartě: majitelovi nepřekáží,
+                    extra.vstup = lambda: 0.0         # takže kvůli jeho práci nekončí (klon v Safari uhne dál)
         return run_task(client, spider, task, history=history, extra=extra) if history is not None else \
             run_task(client, spider, task, extra=extra)
     return rt
