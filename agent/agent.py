@@ -5132,7 +5132,10 @@ class App:
 
     def setup_otevri(self, note=None):
         """Ukáže průvodce v doupěti a začne hlídat, kdy majitel co zapnul."""
-        self._pv = {"open": True, "ceka": set(), "posledni": None, "note": note, "schovany": False}
+        self._pv = {"open": True, "ceka": set(), "posledni": None, "note": note,
+                    "schovany": "klony" if getattr(self, "_klony_prihlasuji", False) else False}
+        if self._pv["schovany"]:
+            self.overlay.status("Průvodce ukážu, až se přihlásíš v oknech klonů (Facebook, Instagram, TikTok).")
         self.setup_posli(force=True)
         if not getattr(self, "_pv_vlakno", None) or not self._pv_vlakno.is_alive():
             self._pv_vlakno = threading.Thread(target=self._setup_hlidej, daemon=True, name="pruvodce")
@@ -5483,6 +5486,7 @@ class App:
                 k.nastav("premysli")
 
         dlog("[klony] pouštím:", ", ".join("%s=%s" % (s_, kde.get(s_)) for s_ in site))
+        self._klony_prihlasuji = "prihlasit" in kde.values()
         if "prihlasit" in kde.values():            # přihlašování: průvodce i Doupě pryč z oken klonů
             pv = getattr(self, "_pv", None)
             if pv and pv.get("open") and not pv.get("schovany"):
@@ -5492,6 +5496,7 @@ class App:
         try:
             hejno.kolo(self.client, rt, site, kolo_klona, argumenty=argumenty, prohlizece=kde)
         finally:
+            self._klony_prihlasuji = False
             pv = getattr(self, "_pv", None)
             if pv and pv.get("schovany") == "klony":      # klony skončily → průvodce zpátky
                 pv["schovany"] = False
