@@ -20,7 +20,7 @@ host -> page   window.den.handle(msg)
     {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
 
 page -> host   window.webkit.messageHandlers.den.postMessage(obj)   (no host: pushed to window.__denOut)
-    {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {open:url}
+    {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {locker:true}  {open:url}
     {log:text}
 
 The host only trusts the den after both directions worked once: the page says {ready:true}, the host
@@ -369,6 +369,11 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
         <path d="M3 4.5h14v9H8.5L5 16.5v-3H3z"/><path d="m7.2 9 1.9 1.9 3.8-3.8"/>
       </svg>
       <span id="qbadge" class="qbadge" hidden>0</span>
+    </button>
+    <button id="skin" class="gear" type="button" aria-label="Šatna" title="Šatna – skiny (⌘K)">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 6.2a1.9 1.9 0 1 1 1.9-1.9c0 1-.8 1.4-1.9 2.1v.9l7 5.1c.7.5.4 1.6-.5 1.6H3.5c-.9 0-1.2-1.1-.5-1.6l7-5.1"/>
+      </svg>
     </button>
     <button id="gear" class="gear" type="button" aria-label="Nastavení" title="Nastavení">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
@@ -1041,6 +1046,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   });
   sendBtn.addEventListener('click', function () { if (canStop()) stop(); else submit(); });
   $('gear').addEventListener('click', function () { post({ settings: true }); });
+  $('skin').addEventListener('click', function () { post({ locker: true }); });
   $('shop').addEventListener('click', function () {
     if (S.biz && S.biz.box.parentNode) { feed.appendChild(S.biz.box); settle(true); }
     if (!S.busy) post({ biz: { open: true } });
@@ -1052,6 +1058,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && canStop()) { e.preventDefault(); stop(); }
     else if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); post({ settings: true }); }
+    else if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); post({ locker: true }); }
   });
   // nothing may ever replace the den: no dropped files/links, no "Reload" from the context menu
   document.addEventListener('dragover', function (e) { e.preventDefault(); });

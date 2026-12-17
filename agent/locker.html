@@ -1,0 +1,325 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'nonce-satna'; style-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>Šatna</title>
+<style>
+:root{
+  --ink:#07090b; --bone:#e8f1ec; --mist:#97a9a2; --dim:#5f6f69;
+  --accent:#5dff9e; --accent-rgb:93,255,158;
+  --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Inter","Segoe UI",Roboto,sans-serif;
+  --round:ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,system-ui,"Inter",sans-serif;
+  --ease:cubic-bezier(.2,.8,.2,1);
+  color-scheme:dark;
+}
+*{box-sizing:border-box}
+html,body{height:100%;margin:0;overflow:hidden;background:var(--ink)}
+body{color:var(--bone);font:13px/1.4 var(--sans);-webkit-font-smoothing:antialiased;
+  -webkit-user-select:none;user-select:none;cursor:default}
+button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-appearance:none;appearance:none}
+button:focus{outline:none}
+button:focus-visible{outline:2px solid rgba(var(--accent-rgb),.7);outline-offset:3px}
+
+.app{display:flex;flex-direction:column;height:100%}
+
+/* ------------------------------------------------------------ stage */
+.stage{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;
+  background:
+    radial-gradient(60% 70% at 50% 46%, rgba(var(--accent-rgb),.13), rgba(var(--accent-rgb),0) 70%),
+    radial-gradient(120% 90% at 50% 120%, rgba(var(--accent-rgb),.06), rgba(0,0,0,0) 60%),
+    linear-gradient(180deg,#0a0e11 0%,#07090b 100%);
+  transition:background .5s var(--ease)}
+.stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
+#ghost{opacity:0;transition:opacity .28s var(--ease)}
+#ghost.on{opacity:1;transition:none}
+.stage::after{content:"";position:absolute;inset:0;pointer-events:none;
+  background:radial-gradient(85% 85% at 50% 50%, rgba(7,9,11,0) 55%, rgba(7,9,11,.85) 100%)}
+
+.label{position:absolute;left:22px;bottom:18px;z-index:2;pointer-events:none}
+.kicker{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--mist);opacity:.8}
+.name{font:600 30px/1.1 var(--round);letter-spacing:-.01em;margin-top:4px}
+.tag{color:var(--mist);margin-top:3px}
+.label .swap{display:block;transition:transform .32s var(--ease),opacity .32s var(--ease)}
+.label.out .swap{transform:translateY(8px);opacity:0;transition:none}
+
+.equip{position:absolute;right:20px;bottom:20px;z-index:2;height:38px;padding:0 20px;border-radius:19px;
+  font-weight:600;letter-spacing:.01em;color:#06140c;background:var(--accent);
+  box-shadow:0 0 0 1px rgba(var(--accent-rgb),.5),0 6px 28px rgba(var(--accent-rgb),.28);
+  transition:background .4s var(--ease),box-shadow .4s var(--ease),color .2s,transform .15s var(--ease)}
+.equip:hover{transform:translateY(-1px)}
+.equip:active{transform:translateY(0) scale(.98)}
+.equip.on{background:rgba(255,255,255,.04);color:var(--mist);cursor:default;
+  box-shadow:0 0 0 1px rgba(255,255,255,.10)}
+.equip.on:hover{transform:none}
+.equip .ck{display:none;margin-right:6px;color:var(--accent)}
+.equip.on .ck{display:inline}
+
+.top{position:absolute;left:0;right:0;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
+  padding:14px 18px 0 22px;pointer-events:none}
+.title{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--mist)}
+.count{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
+
+/* ------------------------------------------------------------ the rack */
+.rack{flex:0 0 auto;display:flex;gap:10px;padding:14px 18px 18px;overflow-x:auto;scrollbar-width:none;
+  border-top:1px solid rgba(255,255,255,.05);background:#080b0d}
+.rack::-webkit-scrollbar{display:none}
+.card{position:relative;flex:0 0 auto;width:92px;border-radius:14px;padding:6px 6px 8px;text-align:center;
+  background:rgba(255,255,255,.025);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);
+  transition:background .25s var(--ease),box-shadow .25s var(--ease),transform .25s var(--ease)}
+.card:hover{background:rgba(255,255,255,.05);transform:translateY(-2px)}
+.card canvas{display:block;width:80px;height:58px;border-radius:9px;
+  background:radial-gradient(70% 80% at 50% 50%, rgba(var(--c),.16), rgba(var(--c),0) 72%)}
+.card .n{display:block;margin-top:5px;font-size:11.5px;color:var(--mist);transition:color .25s}
+.card.sel{background:rgba(var(--c),.07);box-shadow:inset 0 0 0 1.5px rgba(var(--c),.75),0 0 22px rgba(var(--c),.12)}
+.card.sel .n{color:var(--bone)}
+.card .dot{position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:50%;background:rgb(var(--c));
+  box-shadow:0 0 8px rgb(var(--c));opacity:0;transform:scale(.4);transition:opacity .3s,transform .3s var(--ease)}
+.card.eq .dot{opacity:1;transform:none}
+
+.hint{position:absolute;right:20px;top:14px;z-index:2;font-size:11px;color:var(--dim)}
+@media (prefers-reduced-motion:reduce){*{transition:none !important}}
+</style>
+</head>
+<body>
+<div class="app">
+  <div class="stage" id="stage">
+    <canvas id="cv"></canvas>
+    <canvas id="ghost"></canvas>
+    <div class="top"><span class="title">Šatna</span><span class="count" id="count"></span></div>
+    <div class="label" id="label">
+      <span class="swap kicker" id="kicker">Skin</span>
+      <span class="swap name" id="name">—</span>
+      <span class="swap tag" id="tag"></span>
+    </div>
+    <button class="equip" id="equip"><span class="ck">✓</span><span id="equipText">Nasadit</span></button>
+  </div>
+  <div class="rack" id="rack" role="listbox" aria-label="Skiny"></div>
+</div>
+<script nonce="satna">
+(function () {
+  'use strict';
+  var $ = function (id) { return document.getElementById(id); };
+  var cv = $('cv'), ghost = $('ghost'), ctx = cv.getContext('2d');
+  var S = { skins: [], equipped: null, sel: null, W: 520, H: 340, ops: null, cam: [0, 0], rgb: '93,255,158', zoom: 1, zoomTo: 1 };
+
+  function post(obj) {
+    try {
+      var h = window.webkit && window.webkit.messageHandlers && window.webkit.messageHandlers.locker;
+      if (h && typeof h.postMessage === 'function') { h.postMessage(obj); return; }
+    } catch (e) {}
+    (window.__lockerOut = window.__lockerOut || []).push(obj);
+  }
+
+  function hexRgb(h) {
+    var n = parseInt(h.slice(1), 16);
+    return ((n >> 16) & 255) + ',' + ((n >> 8) & 255) + ',' + (n & 255);
+  }
+  function col(c) {
+    return 'rgba(' + (c[0] * 255 | 0) + ',' + (c[1] * 255 | 0) + ',' + (c[2] * 255 | 0) + ',' + c[3] + ')';
+  }
+  function path(c, p) {
+    c.moveTo(p[0], p[1]);
+    for (var i = 2; i < p.length; i += 2) c.lineTo(p[i], p[i + 1]);
+  }
+  function grad(g, stops) {
+    for (var i = 0; i < stops.length; i++) g.addColorStop(Math.max(0, Math.min(1, stops[i][0])), col(stops[i][1]));
+    return g;
+  }
+
+  // the creature's draw ops (spider_core format, compacted by locker.compact)
+  function draw(c, ops) {
+    var depth = 0, i, o, k, j;
+    c.lineCap = 'round'; c.lineJoin = 'round';
+    for (i = 0; i < ops.length; i++) {
+      o = ops[i]; k = o[0];
+      try {
+        if (k === 'poly') { c.beginPath(); path(c, o[1]); c.closePath(); c.fillStyle = col(o[2]); c.fill(); }
+        else if (k === 'polys') {
+          c.beginPath();
+          for (j = 0; j < o[1].length; j++) { path(c, o[1][j]); c.closePath(); }
+          c.fillStyle = col(o[2]); c.fill();
+        }
+        else if (k === 'line') { c.beginPath(); path(c, o[1]); c.lineWidth = o[2]; c.strokeStyle = col(o[3]); c.stroke(); }
+        else if (k === 'circle') { if (o[3] > 0) { c.beginPath(); c.arc(o[1], o[2], o[3], 0, 6.2832); c.fillStyle = col(o[4]); c.fill(); } }
+        else if (k === 'ring') { if (o[3] > 0) { c.beginPath(); c.arc(o[1], o[2], o[3], 0, 6.2832); c.lineWidth = o[4]; c.strokeStyle = col(o[5]); c.stroke(); } }
+        else if (k === 'ellipse') {
+          if (o[3] > 0.01 && o[4] > 0.01) { c.beginPath(); c.ellipse(o[1], o[2], o[3], o[4], o[5], 0, 6.2832); c.fillStyle = col(o[6]); c.fill(); }
+        }
+        else if (k === 'rell') {
+          if (o[3] > 0.01 && o[4] > 0.01) {
+            c.save(); c.translate(o[1], o[2]); c.rotate(o[5]); c.scale(o[3], o[4]);
+            c.beginPath(); c.arc(0, 0, 1, 0, 6.2832);
+            c.fillStyle = grad(c.createRadialGradient(0, 0, 0, 0, 0, 1), o[6]); c.fill(); c.restore();
+          }
+        }
+        else if (k === 'radial') {
+          var p = o[1], x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+          for (j = 0; j < p.length; j += 2) { x0 = Math.min(x0, p[j]); x1 = Math.max(x1, p[j]); y0 = Math.min(y0, p[j + 1]); y1 = Math.max(y1, p[j + 1]); }
+          c.save(); c.beginPath(); path(c, p); c.closePath(); c.clip();
+          c.fillStyle = grad(c.createRadialGradient(o[2][0], o[2][1], o[2][2], o[3][0], o[3][1], o[3][2]), o[4]);
+          c.fillRect(x0 - 1, y0 - 1, x1 - x0 + 2, y1 - y0 + 2); c.restore();
+        }
+        else if (k === 'clip') { c.save(); depth++; c.beginPath(); path(c, o[1]); c.closePath(); c.clip(); }
+        else if (k === 'unclip') { if (depth > 0) { depth--; c.restore(); } }
+      } catch (e) {}
+    }
+    while (depth-- > 0) c.restore();
+  }
+
+  // ------------------------------------------------------------------ stage
+  var dpr = 1, cw = 0, ch = 0;
+  function fit() {
+    var r = $('stage').getBoundingClientRect();
+    dpr = Math.min(2, window.devicePixelRatio || 1);
+    cw = Math.max(1, r.width); ch = Math.max(1, r.height);
+    [cv, ghost].forEach(function (c) { c.width = Math.round(cw * dpr); c.height = Math.round(ch * dpr); });
+    paint();
+  }
+  function cy() { return (ch - 46) / 2; }
+  function base() { return Math.min(cw / S.W, (ch - 70) / S.H, 1.6); }
+  function scale() { return base() * S.zoom; }
+  function paint() {
+    S.zoom += (S.zoomTo - S.zoom) * 0.16;
+    if (Math.abs(S.zoomTo - S.zoom) < 0.002) S.zoom = S.zoomTo;
+    var c = ctx, k = scale();
+    c.setTransform(1, 0, 0, 1, 0, 0);
+    c.clearRect(0, 0, cv.width, cv.height);
+    c.setTransform(dpr * k, 0, 0, dpr * k, dpr * (cw / 2 - S.W * k / 2), dpr * (cy() - S.H * k / 2));
+    // the floor: a dot grid that slides with the camera (shows the creature walks while it stays centred)
+    var sp = 34, ox = -((S.cam[0] % sp) + sp) % sp, oy = -((S.cam[1] % sp) + sp) % sp;
+    var x0 = -(cw / k), x1 = S.W + cw / k, y0 = -(ch / k), y1 = S.H + ch / k;
+    c.fillStyle = 'rgba(' + S.rgb + ',0.13)';
+    c.beginPath();
+    for (var x = x0 - ((x0 - ox) % sp); x < x1; x += sp)
+      for (var y = y0 - ((y0 - oy) % sp); y < y1; y += sp) { c.moveTo(x + 1, y); c.arc(x, y, 1, 0, 6.2832); }
+    c.fill();
+    if (S.ops) draw(c, S.ops);
+  }
+
+  // ------------------------------------------------------------------ UI
+  var cards = {};
+  function info(id) { for (var i = 0; i < S.skins.length; i++) if (S.skins[i].id === id) return S.skins[i]; return null; }
+  function thumb(canvas, ops, zoom) {
+    var d = 2, w = 80, h = 58;
+    canvas.width = w * d; canvas.height = h * d;
+    var c = canvas.getContext('2d'), k = 0.3 * (zoom || 1);
+    c.setTransform(d * k, 0, 0, d * k, d * (w / 2 - S.W * k / 2), d * (h / 2 - S.H * k / 2 + 2));
+    draw(c, ops || []);
+  }
+  function build(thumbs) {
+    var rack = $('rack');
+    rack.textContent = '';
+    cards = {};
+    S.skins.forEach(function (s) {
+      var b = document.createElement('button');
+      b.className = 'card'; b.setAttribute('role', 'option');
+      b.style.setProperty('--c', hexRgb(s.accent));
+      var cnv = document.createElement('canvas');
+      var n = document.createElement('span'); n.className = 'n'; n.textContent = s.name;
+      var dot = document.createElement('span'); dot.className = 'dot';
+      b.appendChild(cnv); b.appendChild(n); b.appendChild(dot);
+      b.addEventListener('click', function () { select(s.id); });
+      b.addEventListener('dblclick', function () { select(s.id); equip(); });
+      rack.appendChild(b);
+      cards[s.id] = b;
+      thumb(cnv, thumbs && thumbs[s.id], s.zoom);
+    });
+  }
+  function refresh() {
+    Object.keys(cards).forEach(function (id) {
+      cards[id].classList.toggle('sel', id === S.sel);
+      cards[id].classList.toggle('eq', id === S.equipped);
+      cards[id].setAttribute('aria-selected', id === S.sel ? 'true' : 'false');
+    });
+    var on = S.sel === S.equipped;
+    $('equip').classList.toggle('on', on);
+    $('equipText').textContent = on ? 'Nasazeno' : 'Nasadit';
+    $('equip').disabled = on;
+    $('kicker').textContent = on ? 'Nosí právě' : 'Náhled';
+  }
+  function select(id, quiet) {
+    var s = info(id);
+    if (!s) return;
+    if (id !== S.sel) {
+      if (S.sel !== null && S.ops) {           // the old look fades out over the new one
+        var g = ghost.getContext('2d');
+        g.setTransform(1, 0, 0, 1, 0, 0); g.clearRect(0, 0, ghost.width, ghost.height); g.drawImage(cv, 0, 0);
+        ghost.classList.add('on'); void ghost.offsetWidth; ghost.classList.remove('on');
+      }
+      S.sel = id;
+      S.zoomTo = s.zoom || 1;
+      if (quiet) S.zoom = S.zoomTo;
+      S.rgb = hexRgb(s.accent);
+      document.documentElement.style.setProperty('--accent', s.accent);
+      document.documentElement.style.setProperty('--accent-rgb', S.rgb);
+      var lab = $('label');
+      lab.classList.add('out');
+      $('name').textContent = s.name; $('tag').textContent = s.tag;
+      void lab.offsetWidth; lab.classList.remove('out');
+      var i = S.skins.indexOf(s);
+      $('count').textContent = (i + 1) + ' / ' + S.skins.length;
+      cards[id] && cards[id].scrollIntoView({ block: 'nearest', inline: 'nearest', behavior: 'smooth' });
+      if (!quiet) post({ preview: id });
+    }
+    refresh();
+  }
+  function equip() {
+    if (!S.sel || S.sel === S.equipped) return;
+    S.equipped = S.sel;
+    refresh();
+    post({ equip: S.sel });
+  }
+  function step(d) {
+    var i = -1;
+    for (var j = 0; j < S.skins.length; j++) if (S.skins[j].id === S.sel) i = j;
+    var n = S.skins.length;
+    if (n) select(S.skins[(i + d + n) % n].id);
+  }
+
+  $('equip').addEventListener('click', equip);
+  document.addEventListener('keydown', function (e) {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') { e.preventDefault(); step(1); }
+    else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') { e.preventDefault(); step(-1); }
+    else if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); equip(); }
+    else if (e.key === 'Escape' || ((e.metaKey || e.ctrlKey) && e.key === 'w')) { e.preventDefault(); post({ close: true }); }
+  });
+  var lastMouse = 0;
+  $('stage').addEventListener('mousemove', function (e) {
+    var now = Date.now();
+    if (now - lastMouse < 33) return;
+    lastMouse = now;
+    var r = $('stage').getBoundingClientRect(), k = scale();
+    var x = (e.clientX - r.left - (cw / 2 - S.W * k / 2)) / k, y = (e.clientY - r.top - (cy() - S.H * k / 2)) / k;
+    post({ mouse: [Math.round(x), Math.round(y)] });
+  });
+  $('stage').addEventListener('mouseleave', function () { post({ mouse: null }); });
+  window.addEventListener('resize', fit);
+
+  window.locker = {
+    handle: function (m) {
+      if (!m || typeof m !== 'object') return;
+      if (m.cmd === 'init') {
+        S.skins = Array.isArray(m.skins) ? m.skins : [];
+        if (m.stage) { S.W = m.stage[0]; S.H = m.stage[1]; }
+        S.equipped = m.equipped;
+        S.sel = null;
+        build(m.thumbs || {});
+        select(m.equipped || (S.skins[0] && S.skins[0].id), true);
+        fit();
+      } else if (m.cmd === 'frame') {
+        if (m.id !== S.sel) return;              // a late frame of the previous skin
+        S.ops = m.ops; S.cam = m.cam || S.cam;
+        paint();
+      } else if (m.cmd === 'equipped') {
+        S.equipped = m.id; refresh();
+      }
+    }
+  };
+  fit();
+  post({ ready: true });
+})();
+</script>
+</body>
+</html>

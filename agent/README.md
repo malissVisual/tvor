@@ -66,6 +66,11 @@ místo doupěte), `SPIDER_DEN_TIMEOUT` (kolik sekund čekat na načtení doupět
 chapadel). Barvy: `trigon-zlato`, `trigon-obsidian`, `trigon-plazma`. Výchozí je `pavouk`. Skin mění jen vzhled,
 chůze, klikání, psaní, skrolování, nálady i spánek jsou pro všechny skiny stejné (`agent/skins.py`).
 
+**Šatna:** skin se nejpohodlněji vybírá v Šatně – ikona ramínka v hlavičce doupěte nebo `⌘K`. Nahoře živý
+náhled (tvor se prochází a kouká za myší), dole řada skinů; šipky přepínají, Enter / *Nasadit* skin rovnou
+nasadí tvorovi na ploše. Volba se uloží do `vzhled.json` a má přednost před `SPIDER_SKIN` (`agent/locker.py`,
+`agent/locker.html`).
+
 ## Testy (Linux/macOS, headless)
 `python3 -m pytest -q` – simulace tvora, overlay.py proti přísné náhražce AppKitu a WebKitu
 (`tests/appkit_stub.py`), stránka doupěte v headless Chromiu (`test_den_ui.py`, snímky do `preview/den_*.png`),

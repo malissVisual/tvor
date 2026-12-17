@@ -51,6 +51,7 @@ from Foundation import NSObject, NSRunLoop, NSRunLoopCommonModes, NSTimer, NSURL
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import spider_core as sc  # noqa: E402
 import skins  # noqa: E402
+import locker  # noqa: E402
 
 FPS = 60.0
 PANEL_W, PANEL_H = 400.0, 300.0
@@ -76,6 +77,8 @@ WINDOW_BUTTON_ZOOM = getattr(AK, "NSWindowZoomButton", 2)
 DIALOG_LEVEL = getattr(AK, "NSModalPanelWindowLevel", 8)
 STYLE_UTILITY = getattr(AK, "NSWindowStyleMaskUtilityWindow", 1 << 4)
 STYLE_NONACTIVATING = getattr(AK, "NSWindowStyleMaskNonactivatingPanel", 1 << 7)
+STYLE_FULL_CONTENT = getattr(AK, "NSWindowStyleMaskFullSizeContentView", 1 << 15)
+OCCLUSION_VISIBLE = getattr(AK, "NSWindowOcclusionStateVisible", 1 << 1)
 BTN_SWITCH = getattr(AK, "NSButtonTypeSwitch", 3)
 STATE_ON = getattr(AK, "NSControlStateValueOn", 1)
 STATE_OFF = getattr(AK, "NSControlStateValueOff", 0)
@@ -400,6 +403,12 @@ class PanelController(NSObject):
         except Exception:
             report("openSettings")
 
+    def openLocker_(self, sender):
+        try:
+            self.owner.open_locker()
+        except Exception:
+            report("openLocker")
+
     def saveSettings_(self, sender):
         try:
             self.owner.save_settings()
@@ -551,6 +560,7 @@ def build_main_menu(target):
     app_item = NSMenuItem.alloc().initWithTitle_action_keyEquivalent_("Web Spider", None, "")
     app_menu = NSMenu.alloc().initWithTitle_("Web Spider")
     item(app_menu, "Nastavení…", "openSettings:", ",", target)       # the den has no native button for it
+    item(app_menu, "Šatna (skiny)…", "openLocker:", "k", target)
     app_menu.addItem_(NSMenuItem.separatorItem())
     item(app_menu, "Ukončit pavouka", "quitApp:", "q", target)
     app_item.setSubmenu_(app_menu)
@@ -1268,6 +1278,9 @@ class Panel:
             self._retire(w)
 
     # --- Nastavení (generated from permissions.Policy.schema_cs()) ---------------------------------
+    def open_locker(self):
+        self.owner.open_locker()
+
     def open_settings(self):
         if self.settings_win is not None and self.settings_win.isVisible():
             self.activate()
@@ -1747,6 +1760,8 @@ class DenPanel(Panel):
             self.panel_stop()
         elif m.get("settings"):
             self.open_settings()
+        elif m.get("locker"):
+            self.open_locker()
         elif "open" in m:
             self.den_open(m.get("open"))
         elif "key" in m:
@@ -1796,6 +1811,163 @@ class DenPanel(Panel):
                 AK.NSWorkspace.sharedWorkspace().openURL_(u)
         except Exception:
             report("denOpen")
+
+
+class LockerPanel:
+    """The skin locker ("Šatna", locker.py + locker.html) in its own WKWebView window.
+
+    The page draws; this side runs a private preview creature (locker.Stage) and sends it one frame per
+    ~1/30 s while the window is on screen.  Equipping a skin swaps the painter of the real creature at once
+    and remembers the choice (locker.save_skin).  Without WebKit there is no locker (the menu item stays)."""
+
+    FPS = 30.0
+    W, H, MIN_W, MIN_H = 600.0, 520.0, 460.0, 420.0
+
+    def __init__(self, overlay):
+        import WebKit
+        import locker
+        if not locker.LOCKER_HTML:
+            raise RuntimeError("locker.html chybí")
+        self.ov = overlay
+        self.lk = locker
+        self.stage = locker.Stage(overlay.skin)
+        self.ready = False
+        self._last = 0.0
+        self._inflight = 0.0
+        self._errors = 0
+        self._track = True
+        Bridge, WebView = den_classes(WebKit)
+        cfg = WebKit.WKWebViewConfiguration.alloc().init()
+        ucc = cfg.userContentController()
+        self.bridge = Bridge.alloc().initWithOwner_(self)
+        ucc.addScriptMessageHandler_name_(self.bridge, "locker")
+        self.ucc = ucc
+        scr = NSScreen.screens()[0].visibleFrame()
+        w, h = min(self.W, scr.size.width - 40.0), min(self.H, scr.size.height - 60.0)
+        win = NSWindow.alloc().initWithContentRect_styleMask_backing_defer_(
+            NSMakeRect(scr.origin.x + (scr.size.width - w) / 2, scr.origin.y + (scr.size.height - h) / 2, w, h),
+            NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | STYLE_RESIZABLE | STYLE_FULL_CONTENT,
+            NSBackingStoreBuffered, False)
+        win.setReleasedWhenClosed_(False)
+        win.setTitle_("Šatna")
+        for fn, arg in ((win.setTitlebarAppearsTransparent_, True), (win.setTitleVisibility_, TITLE_HIDDEN),
+                        (win.setBackgroundColor_, rgba(DEN_BG)), (win.setContentMinSize_, (self.MIN_W, self.MIN_H))):
+            try:
+                fn(arg)
+            except Exception:
+                report("lockerChrome")
+        web = WebView.alloc().initWithFrame_configuration_(NSMakeRect(0, 0, w, h), cfg)
+        web.setAutoresizingMask_(VIEW_W_SIZABLE | VIEW_H_SIZABLE)
+        web.setNavigationDelegate_(self.bridge)
+        try:
+            web.setValue_forKey_(False, "drawsBackground")
+        except Exception:
+            pass
+        win.setContentView_(web)
+        self.win, self.web = win, web
+        web.loadHTMLString_baseURL_(locker.LOCKER_HTML, None)
+
+    def show(self):
+        try:
+            self.ov.app.activateIgnoringOtherApps_(True)
+        except Exception:
+            pass
+        self.win.makeKeyAndOrderFront_(None)
+
+    def close(self):
+        self.win.orderOut_(None)
+        self.stage.mouse = None
+
+    def visible(self):
+        try:
+            if not self.win.isVisible():
+                return False
+            return bool(self.win.occlusionState() & OCCLUSION_VISIBLE)
+        except Exception:
+            return bool(self.win.isVisible())
+
+    def send(self, m, track=False):
+        js = "window.locker&&window.locker.handle(%s)" % json.dumps(m, separators=(",", ":"))
+        if track and self._track:
+            def done(_result, _error):
+                self._inflight = 0.0
+            try:
+                self._inflight = time.perf_counter()
+                self.web.evaluateJavaScript_completionHandler_(js, done)
+                return
+            except Exception:                   # no block bridging: send without backpressure from now on
+                self._inflight = 0.0
+                self._track = False
+                report("lockerTrack")
+        try:
+            self.web.evaluateJavaScript_completionHandler_(js, None)
+        except Exception:
+            self._errors += 1
+            if self._errors <= 3:
+                report("lockerSend")
+
+    def tick(self, now):
+        """From the overlay's 60 fps loop: one stage frame per 1/FPS s, only while the window shows."""
+        if not self.ready or now - self._last < 1.0 / self.FPS - 0.004:
+            return
+        if self._inflight and now - self._inflight < 0.5:
+            return                              # the page has not drawn the last frame yet: skip, never pile up
+        if not self.visible():
+            self._last = now
+            return
+        dt = min(0.1, now - self._last) if self._last else 1.0 / self.FPS
+        self._last = now
+        ops, cam = self.stage.frame(dt)
+        self.send({"cmd": "frame", "id": self.stage.skin, "ops": ops, "cam": cam}, track=True)
+
+    # --- page -> host (the DenBridge calls these two) --------------------------------------------
+    def den_message(self, body):
+        if isinstance(body, str):
+            try:
+                body = json.loads(body)
+            except ValueError:
+                return
+        m = plain(body)
+        if not isinstance(m, dict):
+            return
+        try:
+            u = self.web.URL()
+            if u is not None and str(u.scheme() or "").lower() in ("http", "https", "file", "ftp", "data", "blob"):
+                return                          # only our own page may talk to us
+        except Exception:
+            pass
+        if m.get("ready"):
+            self.ready = True
+            self.send(self.lk.init_msg(self.ov.skin))
+            self.stage.set_skin(self.ov.skin)
+        elif "preview" in m:
+            if self.lk.valid(m.get("preview")):
+                self.stage.set_skin(str(m["preview"]).strip().lower())
+        elif "equip" in m:
+            name = m.get("equip")
+            if self.lk.valid(name):
+                self.ov.set_skin(str(name).strip().lower(), save=True)
+                self.send({"cmd": "equipped", "id": self.ov.skin})
+        elif "mouse" in m:
+            p = m.get("mouse")
+            if isinstance(p, (list, tuple)) and len(p) == 2:
+                try:
+                    self.stage.mouse = (float(p[0]), float(p[1]))
+                except (TypeError, ValueError):
+                    self.stage.mouse = None
+            else:
+                self.stage.mouse = None
+        elif m.get("close"):
+            self.close()
+
+    def den_fail(self, why):
+        sys.stderr.write("[overlay] šatna: %s\n" % why)
+        sys.stderr.flush()
+        self.ready = False
+        try:
+            self.web.loadHTMLString_baseURL_(self.lk.LOCKER_HTML, None)     # start over with a clean page
+        except Exception:
+            report("lockerReload")
 
 
 def make_panel(owner):
@@ -1862,7 +2034,9 @@ class Overlay:
         self._focus_at = [0.05, 0.6] if self.panel else []   # s after start: (re)activate + focus the panel
         self._t0 = time.perf_counter()
         self.sim = sc.SpiderSim(self.sw, self.sh, size=self.s, mode="rest" if self.panel else "follow")
-        self.paint = skins.painter(os.getenv("SPIDER_SKIN"))   # look only: the sim is the same for every skin
+        self.skin = locker.load_skin()                 # the locker's choice, else SPIDER_SKIN, else the spider
+        self.paint = skins.painter(self.skin)          # look only: the sim is the same for every skin
+        self.locker = None                             # the skin locker window (created on first use)
         if self.panel:
             pr = self.panel.perch(self.sh, self.s)
             if pr:
@@ -1940,6 +2114,34 @@ class Overlay:
     def request_quit(self, announce=False):
         self._announce_quit = self._announce_quit or announce
         self.want_quit = True
+
+    def open_locker(self):
+        if self.locker is None:
+            try:
+                self.locker = LockerPanel(self)
+            except Exception as e:                   # no pyobjc-framework-WebKit, no page…
+                sys.stderr.write("[overlay] šatna nejde otevřít: %s: %s\n" % (type(e).__name__, e))
+                sys.stderr.flush()
+                return
+        self.locker.show()
+
+    def set_skin(self, name, save=False):
+        """Put another skin on the creature at once (the sim and everything it does stay the same)."""
+        if not locker.valid(name):
+            return
+        name = name.strip().lower()
+        if name != self.skin:
+            self.skin = name
+            self.paint = skins.painter(name)
+            self._dirty = None                       # the new look may be bigger: repaint everything once
+            self.view.setNeedsDisplay_(True)
+            for a in self.sim.handle({"cmd": "mood", "mood": "happy"}):
+                self.emit(a)
+        if save:
+            try:
+                locker.save_skin(name)
+            except Exception:
+                report("saveSkin")
 
     def shutdown(self):
         if self.quitting:
@@ -2035,6 +2237,11 @@ class Overlay:
                 self.view.setNeedsDisplay_(True)
         geo = sim.geometry()
         self.view._ops = self.paint(geo)
+        if self.locker is not None:
+            try:
+                self.locker.tick(now)
+            except Exception:
+                report("locker.tick")
         self.view._bubble = geo["bubble"]
         self.invalidate(geo)
         if self.hit is not None:
