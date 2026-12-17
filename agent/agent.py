@@ -5207,7 +5207,7 @@ class App:
                 PV.ukaz_ve_finderu()
                 pv["note"] = "Přetáhni Tvor z okna Finderu do seznamu Plný přístup k disku a zapni ho."
             elif krok == "chrome":
-                self._setup_na_pozadi("chrome", self._klony_chrome)
+                self._setup_na_pozadi("chrome", self._setup_chrome)
             elif krok == "ucty":
                 self._setup_ucty()
             elif krok == "login":
@@ -5216,6 +5216,34 @@ class App:
                 except Exception as e:
                     pv["note"] = str(e)[:200]
         self.setup_posli(force=True)
+
+    def _setup_chrome(self):
+        """Průvodce → Chrome pro klony: pustí Tvorův Chrome a místo prázdné stránky v něm rovnou otevře přihlášení
+        sítí, kde ještě není přihlášený (jedna karta na síť).  Když je přihlášený všude, ukáže Facebook."""
+        p, sus = self._klony_chrome()
+        if p is None:
+            return
+        chybi = [s_ for s_ in KL.SITE if not KL.prihlasen(sus, s_)]
+        urls = [KL.LOGIN[s_] for s_ in chybi] or [KL.UVOD["facebook"]]
+        try:
+            prazdne = [t["targetId"] for t in p.stranky()
+                       if str(t.get("url") or "").startswith(("about:blank", "chrome://newtab", "chrome://new-tab"))]
+        except Exception:
+            prazdne = []
+        for i, url in enumerate(urls):
+            try:
+                if i < len(prazdne):
+                    k = p._karta(prazdne[i])
+                    k.open(url, timeout=10.0)
+                else:
+                    k = p.nove_okno(url)
+                if i == 0:
+                    k.dopredu()
+            except Exception as e:
+                dlog("[pruvodce] chrome:", url, repr(e)[:160])
+        if chybi and getattr(self, "_pv", None):
+            self._pv["note"] = ("V Tvorově Chromu jsem otevřel přihlášení: %s. Přihlas se (nebo ulož heslo v Účtech) "
+                                "– Tvor si to zapamatuje." % ", ".join(socialni.SIT_CS.get(s_, s_) for s_ in chybi))
 
     def _setup_ucty(self):
         """Účty: trezor v Klíčence (trezor.py – formulář je v doupěti, hesla jdou rovnou do Klíčenky, agent je nevidí).
