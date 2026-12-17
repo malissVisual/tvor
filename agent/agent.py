@@ -5241,6 +5241,7 @@ class App:
                     k.dopredu()
             except Exception as e:
                 dlog("[pruvodce] chrome:", url, repr(e)[:160])
+        dlog("[pruvodce] chrome: otevřeno", len(urls), "karet, prázdných bylo", len(prazdne), "| chybí", ",".join(chybi))
         if chybi and getattr(self, "_pv", None):
             self._pv["note"] = ("V Tvorově Chromu jsem otevřel přihlášení: %s. Přihlas se (nebo ulož heslo v Účtech) "
                                 "– Tvor si to zapamatuje." % ", ".join(socialni.SIT_CS.get(s_, s_) for s_ in chybi))
