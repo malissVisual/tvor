@@ -4064,7 +4064,13 @@ class Spider:
             biz = getattr(self, "obchod", None)        # sezení obchodníka: nic nevratného bez potvrzení majitele
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
             soc = getattr(self, "socialni", None)      # kolo Sociálních sítí: komentář ano, lajky/zprávy ne
-            _bez_mysi(vlastni_okno)                    # vlastní okno: myš majitele zůstává jemu; plocha: smí ji vzít
+            if JEN_OBRAZOVKA[0] and not vlastni_okno and karta is None:
+                # trénink v aplikaci Macu: tlačítka a menu mačkat přes Zpřístupnění, myš si vzít, až když to jinak nejde
+                ex.desktop_ax = True
+                ex.chci_mys_cb = lambda: _bez_mysi(False)
+                _bez_mysi(True)
+            else:
+                _bez_mysi(vlastni_okno)                # vlastní okno: myš majitele zůstává jemu; plocha: smí ji vzít
             if vlastni_okno and D.IS_MAC:
                 try:
                     self._pred_okno = D.get_desktop().frontmost_app()
