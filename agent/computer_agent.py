@@ -1193,6 +1193,17 @@ def _creator(client, mode):
 
 
 STEP_LOG = []          # časy kroků (model / akce) – pro měření rychlosti
+KROKY_LOG = "/tmp/tvor-kroky.log"
+
+
+def _zapis_krok(model, model_s, akce_s, uses):
+    """Jeden řádek na krok do /tmp/tvor-kroky.log – kde se ztrácí čas (model vs. akce)."""
+    try:
+        akce = ",".join(str((_ba(u, "input") or {}).get("action") or _ba(u, "name") or "?") for u in uses)
+        with open(KROKY_LOG, "a", encoding="utf-8") as f:
+            f.write("%s model=%s model_s=%.1f akce_s=%.1f %s\n" % (time.strftime("%H:%M:%S"), model, model_s, akce_s, akce[:120]))
+    except Exception:
+        pass
 STRONG_EVERY = 3
 
 
@@ -1293,6 +1304,7 @@ def _run_computer_task(client, model, task, executor, say_cb, max_steps, *, mode
         STEP_LOG.append({"model": use, "model_s": round(t_model, 2), "akce_s": round(time.monotonic() - t0, 2),
                          "akci": len(uses)})
         del STEP_LOG[:-200]
+        _zapis_krok(use, t_model, time.monotonic() - t0, uses)
         strong_next = any(isinstance(r, dict) and r.get("is_error") for r in results)
         messages.append({"role": "user", "content": results})
         if executor.stopped:
