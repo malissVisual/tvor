@@ -187,5 +187,20 @@ else:
 ok("action: 'oblast'" in h and "action: 'info'" in h, "Doupě posílá oblast a údaje")
 ok('a == "oblast"' in src_ov and 'a == "info"' in src_ov, "overlay je uloží")
 
+# „Teď dělám“: lidsky co dělá, poslední kroky, co dál
+import prace as PR
+_o = []
+PR.posli = _o.append
+PR.zacni("sítě kolo")
+ok("sociální sítě" in _o[-1]["ted"], "úkol sítě = lidská věta")
+PR.nastav(*PR.klony_veta([("facebook", "prihlasit"), ("tiktok", "ruce")]))
+ok("přihlásíš na Facebooku" in _o[-1]["ted"] and _o[-1]["dal"], "klony čekají na přihlášení = řekne to a co bude dál")
+PR.krok("Facebook: ◎ lajk: Jan")
+ok(_o[-1]["kroky"][-1] == "Facebook: lajk: Jan", "krok bez technických značek")
+PR.konec("Hotovo.\ndetail")
+ok(_o[-1]["ted"] == "" and _o[-1]["kroky"][-1] == "Hotovo: Hotovo.", "konec ukáže výsledek")
+PR.posli = None
+ok("case 'prace'" in h and '"prace"' in src_ov.split("DEN_CMDS")[1][:300], "Doupě kreslí Teď dělám")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

@@ -1385,6 +1385,12 @@ def ohlas(spider, druh, kdo=""):
     kdo = " ".join(str(kdo or "").split())[:60]
     text = "%s: %s" % (text, kdo) if kdo else text
     try:
+        try:
+            import prace
+            k_ = getattr(spider, "klon", None)
+            prace.krok(("%s: %s" % (str(k_.jmeno).capitalize(), text)) if k_ is not None else text)
+        except Exception:
+            pass
         if getattr(spider, "klon", None) is not None:
             spider.overlay.send("klon", ulovek=text)
         else:
