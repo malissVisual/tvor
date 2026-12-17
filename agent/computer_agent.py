@@ -957,8 +957,10 @@ class Executor:
                 self.settle_wait(min(dur, 3.0), min_s=min(dur, 0.3))
                 return ToolOutput([text_block(WAIT_AUTO_TEXT)] + (self.screenshot_blocks() if self.policy.can_see
                                                                   else []), kind=name)
-            self.settle_wait(dur, min_s=min(dur, 0.3))
-            return ToolOutput([text_block("OK – obrazovka se ustálila po %.1f s." % (time.monotonic() - t0))], kind=name)
+            # nejvýš WAIT_MAX_S: na obrazovce se pořád něco hýbe (Tvor, animace stránky), takže „ustálení“ by
+            # jinak čekalo do konce celé doby, kterou si model řekl – člověk taky nečeká 10 s po každém skrolu
+            self.settle_wait(min(dur, WAIT_MAX_S), min_s=min(dur, 0.3))
+            return ToolOutput([text_block("OK – počkal jsem %.1f s." % (time.monotonic() - t0))], kind=name)
         if name in ("left_click", "right_click", "middle_click", "double_click", "triple_click"):
             button = {"right_click": "right", "middle_click": "middle"}.get(name, "left")
             count = {"double_click": 2, "triple_click": 3}.get(name, 1)
@@ -1196,6 +1198,7 @@ def _creator(client, mode):
 
 STEP_LOG = []          # časy kroků (model / akce) – pro měření rychlosti
 KROKY_LOG = "/tmp/tvor-kroky.log"
+WAIT_MAX_S = float(os.getenv("TVOR_WAIT_MAX_S", "2.5") or 2.5)   # nejdelší „počkej“ jednoho kroku
 KRUH_VAROVANI, KRUH_STOP = 3, 5     # kolikrát stejný krok v posledních 8 krocích → upozornit / skončit
 KRUH_TEXT = ("POZOR: opakuješ pořád stejné akce a nic se tím nemění. Podívej se na snímek: když je cíl už splněný "
              "(to, co hledáš, je vidět / přečtené), nic dalšího nedělej a hned odpověz výsledkem. Jinak zkus jiný "
