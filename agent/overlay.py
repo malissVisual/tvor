@@ -884,10 +884,10 @@ class Panel:
     def perch(self, screen_h, s):
         si = getattr(self.owner, "status_item", None)
         if si is not None and (not self.win.isVisible() or self.win.isMiniaturized()):
-            # bublina schovaná: pavouk po práci odpočívá u ikony v liště (vpravo nahoře), ne přes okna
+            # bublina schovaná: pavouk si po práci lehne do pravého dolního rohu (nad Dock, ne přes okna)
             try:
-                b = si.button().window().frame()
-                return (b.origin.x + b.size.width / 2.0, 44.0 * s)
+                v = NSScreen.mainScreen().visibleFrame()
+                return (v.origin.x + v.size.width - 64.0 * s, screen_h - v.origin.y - 58.0 * s)
             except Exception:
                 return None
         if not self.win.isVisible() or self.win.isMiniaturized():
@@ -2762,7 +2762,8 @@ class Overlay:
             sim.set_hang(None, None)
             self._warp = None
             return
-        sim.set_hang(mx, my) if (user and sim.task is None and sim.sel is None) else sim.set_hang(None, None)
+        # na kurzoru visí jen při práci (majitel mu myš vzal); v klidu za myší nechodí, leží v rohu
+        sim.set_hang(mx, my) if (user and busy and sim.task is None and sim.sel is None) else sim.set_hang(None, None)
         leg = sim.holding_leg() if busy and not user else None
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)

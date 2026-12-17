@@ -37,6 +37,10 @@ SUBSTEP = 1.0 / 240.0          # fixed simulation step -> frame-rate independent
 MAX_FRAME_DT = 0.1
 
 # ----------------------------------------------------------------- look ----
+WEB_AFTER = 300.0                       # po 5 min klidu si začne plést malou pavučinu
+WEB_BUILD = 90.0                        # za jak dlouho je pavučina hotová
+WEB_R = 62.0
+
 PALETTE = {
     "ink":        (0.020, 0.024, 0.030, 1.0),    # glossy black liquid
     "ink_rim":    (0.06, 0.42, 0.24, 0.30),      # faint deep-green sheen around tendrils
@@ -369,6 +373,9 @@ class SpiderSim:
         self._blink = 2.0
         self._blink2 = False
         self.drops = []                     # [x, y, age, r] droplets left when a strand snaps
+        self.web_idle = 0.0                 # jak dlouho pavouk v klidu leží na místě (pavučina po WEB_AFTER s)
+        self.web_k = 0.0                    # 0..1 jak hotová je malá pavučina
+        self.web_at = None
         self.tosses = []                    # [x0, y0, x1, y1, t_start, dur, arc] findings flying home (x0 None = waiting)
         self._toss_next = 0.0
         # ---- alive layer
@@ -1667,7 +1674,7 @@ class SpiderSim:
             return
         a = self.gest
         kind = a["kind"] if a else None
-        if moving and d < FLINCH_R * s:
+        if moving and d < FLINCH_R * s and self.mode == "wander":     # v klidu v rohu neutíká, jen kouká
             if kind == "stretch" and a.get("wake"):
                 return                                  # finish waking up first
             if kind == "flinch" and a["ph"] == "run" and self.t - self._last_flinch < 0.6:
@@ -1676,7 +1683,7 @@ class SpiderSim:
             return
         if kind is None and self.goal is None and not self._cursor_recent(1.5) and self.t >= self._next_curious:
             if 170 * s < d < 480 * s:
-                rate = 0.10 if self.mode == "wander" else 0.05
+                rate = 0.10 if self.mode == "wander" else 0.0     # v klidu za myší nechodí
                 if self.rng.random() < rate * h:
                     self._start_act("curious")
 
@@ -2357,6 +2364,16 @@ class SpiderSim:
         rng = self.rng
         # ---- sleep (rest mode only)
         idle_rest = self.mode == "rest" and self.task is None and not self.queue
+        if idle_rest and self.goal is None and self.gest is None and self.perch is not None:
+            self.web_idle += h
+        elif not idle_rest or self.goal is not None:
+            self.web_idle = 0.0
+        if self.web_idle > WEB_AFTER:
+            if self.web_at is None or self.web_k <= 0.0:
+                self.web_at = (self.x + 10 * s, self.y + 4 * s)
+            self.web_k = min(1.0, self.web_k + h / WEB_BUILD)
+        elif self.web_k > 0.0 and self.web_idle == 0.0:
+            self.web_k = max(0.0, self.web_k - h * 1.5)          # odchází: pavučina rychle zmizí
         if idle_rest:
             self._quiet += h
         else:
@@ -2670,6 +2687,7 @@ class SpiderSim:
             "plan": plan,
             "sel": sel, "claws": claws,
             "kbd": kbd, "silk": silk,
+            "web": (self.web_at[0], self.web_at[1], WEB_R * s, self.web_k) if (self.web_k > 0 and self.web_at) else None,
             "size": s, "t": t,
             "veins": veins, "ao": ao, "strands": strands, "drops": drops, "tosses": tosses,
             "pulse": 0.75 + 0.25 * math.sin(t * 1.7),
@@ -2756,6 +2774,10 @@ class SpiderSim:
         for (cx_, cy_, _a) in claws:
             xs += [cx_ - 16 * s, cx_ + 16 * s]
             ys += [cy_ - 16 * s, cy_ + 16 * s]
+        if geo["web"]:
+            wx, wy, wr, _k = geo["web"]
+            xs += [wx - wr - 4, wx + wr + 4]
+            ys += [wy - wr - 4, wy + wr + 4]
         if silk:
             xs += [silk[0] - 6, silk[2] + 6, silk[0] + 6, silk[2] - 6]
             ys += [silk[1] - 6, silk[3] + 6, silk[1] + 6, silk[3] - 6]
@@ -3032,6 +3054,27 @@ def paint_ops(geo):
         x0, y0, x1, y1 = sk
         mx, my = (x0 + x1) / 2 + 4 * s * math.sin(t * 2.0), (y0 + y1) / 2
         ops.append(("line", [(x0, y0), (mx, my), (x1, y1)], 1.2 * s, (0.92, 0.95, 1.0, 0.75)))
+    # ---- malá pavučina, kterou si plete, když dlouho nic nedělá -----------------------
+    wb = geo.get("web")
+    if wb:
+        wx, wy, wr, k = wb
+        N = 9
+        spokes = min(N, int(k * N * 2.2) + 1)          # nejdřív paprsky, pak spirála
+        for i in range(spokes):
+            a = TAU * i / N + 0.3
+            r = wr * (0.82 + 0.18 * math.sin(i * 2.1))
+            ops.append(("line", [(wx, wy), (wx + r * math.cos(a), wy + r * math.sin(a))], 0.9 * s,
+                        (0.9, 0.95, 1.0, 0.42)))
+        turns = clamp((k - 0.4) / 0.6, 0.0, 1.0)
+        if turns > 0:
+            pts = []
+            steps = int(N * 5 * turns)
+            for j in range(steps + 1):
+                a = TAU * j / N + 0.3
+                r = wr * (0.16 + 0.8 * j / (N * 5.0))
+                pts.append((wx + r * math.cos(a), wy + r * math.sin(a)))
+            if len(pts) > 1:
+                ops.append(("line", pts, 0.8 * s, (0.9, 0.95, 1.0, 0.36)))
     # ---- ground: ripples, droplets, soft shadows -----------------------------------
     for rp in geo["ripples"]:
         x, y, age = rp[0], rp[1], rp[2]
