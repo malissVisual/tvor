@@ -196,6 +196,12 @@ S_JS = '''on run argv
     return x as text
   end tell
 end run'''
+S_FRONT = '''on run argv
+  tell application "Safari"
+    set index of window id ((item 1 of argv) as integer) to 1
+    activate
+  end tell
+end run'''
 S_BOUNDS = '''on run argv
   tell application "Safari"
     set b to bounds of window id ((item 1 of argv) as integer)
@@ -355,6 +361,18 @@ class Safari:
 
     def scroll(self, dy):
         return self.js("window.scrollBy({top: %d, behavior: 'smooth'}); 1" % int(dy)) is not None
+
+    def dopredu(self):
+        """Okno dopředu a Safari aktivní – klon bez vlastní myši si ji právě půjčil (klávesy jdou do předního okna)."""
+        if self.win is None:
+            return False
+        try:
+            self.run(S_FRONT, self.win)
+            return True
+        except NotAllowed:
+            raise
+        except SafariError:
+            return False
 
 
 # --------------------------------------------------------------------------------------- výsledky hledání

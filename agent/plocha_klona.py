@@ -1,0 +1,221 @@
+# -*- coding: utf-8 -*-
+"""
+plocha_klona.py – „obrazovka“ klona pro computer use: jen obsah jeho okna Chrome a jeho vlastní myš a klávesnice.
+
+computer_agent.Executor normálně pracuje se skutečnou plochou Macu (desktop.MacDesktop).  Klon místo ní dostane
+PlochaKarty: snímek je jen jeho okno (i když je zrovna za jiným), kliky a úhozy jdou přes cdp.Karta rovnou do
+okna (isTrusted, souběžně s ostatními klony) a majitelova myš se nehne.  Pravidla platí stejná: Executor se
+před každým klikem ptá Policy s popisem prvku pod kurzorem (cdp.Karta.prvek_na dává stejné údaje jako
+přístupnost macOS) – lajky, zprávy, sdílení a sledování bez schválení kódem projdou stejně málo jako u Tvora.
+
+Každý klon má vlastní kopii Policy (politika_klona): sdílí nastavení majitele, ale příznaky kola (social_round,
+social_follow_until, social_post_until) má svoje – schválení jednoho klona nikdy nepustí klik jiného.
+"""
+import copy
+import urllib.parse
+
+import computer_agent as CA
+import permissions as P
+
+POLE_POLITIKY = (("social_round", False), ("social_follow_until", 0.0), ("social_post_until", 0.0))
+CHROME = {"name": "Google Chrome", "bundle_id": "com.google.Chrome", "pid": None, "own": False}
+MOD_BITY = {"alt": 1, "ctrl": 2, "cmd": 4, "shift": 8}
+SCROLL_KLIK = 100.0                     # px na jedno „cvaknutí“ kolečka
+
+OTEVRI_TOOL = {
+    "name": "otevri_adresu",
+    "description": ("Otevře adresu (URL) ve tvém okně Chrome. Adresní řádek na snímku nevidíš a psát do něj nejde – "
+                    "na jinou stránku přejdi tímhle (nebo kliknutím na odkaz)."),
+    "input_schema": {"type": "object", "properties": {"url": {"type": "string", "description": "https://…"}},
+                     "required": ["url"]},
+}
+
+SYSTEM_KLON = ("\n\nJSI KLON TVORA: pracuješ souběžně s dalšími klony (každý jinou síť) a máš vlastní okno Chrome "
+               "s vlastní myší a klávesnicí. Snímek ukazuje jen obsah tvého okna (bez adresního řádku a záložek). "
+               "Pracuj jen v něm: jiné aplikace, okna ani karty neotvírej, nic nezavírej. Na jinou stránku jdi "
+               "nástrojem otevri_adresu.")
+
+
+def politika_klona(zaklad):
+    """Kopie Policy pro jednoho klona: nastavení majitele sdílí (obnov), příznaky kola má vlastní."""
+    p = copy.copy(zaklad)
+    p._zaklad = zaklad
+    for k, v in POLE_POLITIKY:
+        setattr(p, k, v)
+    p.publish_task, p.task_text = False, ""        # odeslat smí jen to, co majitel odklikl v K odeslání
+    return p
+
+
+def obnov(p):
+    """Před každým krokem: aktuální nastavení majitele (mohl ho mezitím změnit v panelu)."""
+    z = getattr(p, "_zaklad", None)
+    if z is not None:
+        p.data = z.data
+    return p
+
+
+def _mods(mods):
+    out = 0
+    for m in mods or ():
+        out |= MOD_BITY.get(str(m).lower(), 0)
+    return out
+
+
+class PlochaKarty:
+    """Rozhraní desktop.MacDesktop nad oknem klona (souřadnice = CSS px obsahu okna)."""
+
+    def __init__(self, karta, aplikace=None):
+        self.k = karta
+        self.app = dict(aplikace or CHROME)
+        self._left_down = False
+
+    # --- co je vidět -------------------------------------------------------------------------------
+    def screen_size(self):
+        return self.k.viewport()
+
+    def permission_problems(self, need_screen=True, need_control=True):
+        return []
+
+    def windows(self):
+        return []
+
+    def screenshot(self, width, height):
+        return self.k.snimek(width, height)
+
+    def zoom(self, x0, y0, x1, y1, width, height):
+        return self.k.snimek(width, height, clip=(x0, y0, x1, y1))
+
+    def frontmost_app(self):
+        return dict(self.app, window_title=self._titulek())
+
+    def app_at(self, x, y):
+        return dict(self.app, window_title=self._titulek())
+
+    def _titulek(self):
+        try:
+            return self.window_title()
+        except Exception:
+            return ""
+
+    def window_at(self, x, y):
+        return None
+
+    def element_at(self, x, y):
+        return self.k.prvek_na(x, y)
+
+    def focused_element(self):
+        return self.k.fokus()
+
+    def window_title(self, pid=None):
+        url, title = self.k.info()
+        host = urllib.parse.urlsplit(url).hostname or ""
+        return ("%s – %s" % (title, host)).strip(" –")
+
+    def cursor_position(self):
+        if self.k.mys is not None:
+            return self.k.mys
+        w, h = self.k.viewport()
+        return (w / 2.0, h / 2.0)
+
+    def snap_to_control(self, x, y, radius=14.0):
+        return None
+
+    def dialog_info(self, max_nodes=500):
+        return None
+
+    # --- vlastní myš a klávesnice ------------------------------------------------------------------
+    def move(self, x, y, glide=True, flags=0):
+        self.k.presun(x, y)
+
+    def click(self, x, y, button="left", count=1, mods=()):
+        self.k.klik(x, y, button=button, count=count, mods=_mods(mods))
+
+    def mouse_down(self, mods=()):
+        self.k.mys_dolu(_mods(mods))
+        self._left_down = True
+
+    def mouse_up(self, mods=()):
+        self.k.mys_nahoru(_mods(mods))
+        self._left_down = False
+
+    def drag(self, x0, y0, x1, y1, mods=(), duration=0.5, stop=None):
+        self.k.tah(x0, y0, x1, y1, mods=_mods(mods), ms=max(150.0, float(duration) * 1000.0))
+
+    def scroll(self, x, y, direction, amount, mods=(), stop=None):
+        n = max(1, min(int(amount or 3), 50)) * SCROLL_KLIK
+        dx = {"left": -n, "right": n}.get(direction, 0.0)
+        dy = {"up": -n, "down": n}.get(direction, 0.0)
+        self.k.kolecko(x, y, dx, dy, stop=stop)
+
+    def key(self, combo, repeat=1, stop=None):
+        self.k.klavesa(combo, repeat=repeat, stop=stop)
+
+    def hold_key(self, combo, duration, stop=None):
+        self.k.klavesa(combo, stop=stop)
+
+    def type_text(self, text, stop=None):
+        self.k.pis(text, stop=stop)
+
+    def activate(self, app):
+        return None
+
+    def open_app(self, name):
+        return "Klon pracuje jen ve svém okně Chrome – aplikace neotvírá."
+
+
+class ExecutorKlona(CA.Executor):
+    """Executor nad PlochaKarty: místo otevírání aplikací umí jen otevřít adresu ve svém okně."""
+
+    def __init__(self, policy, *a, karta=None, **kw):
+        super().__init__(obnov(policy), *a, **kw)
+        self.karta = karta
+
+    def custom_tools(self):
+        return [OTEVRI_TOOL]
+
+    def run_custom(self, name, inp, screenshot_after=True):
+        if name != "otevri_adresu":
+            return CA._err("Error: klon má jen nástroj otevri_adresu.", kind=name)
+        url = str((inp or {}).get("url") or "").strip()
+        try:
+            self._check_stop()
+            if not url.lower().startswith(("http://", "https://")):
+                return CA._err("Error: otevri_adresu potřebuje celou adresu https://…", kind=name)
+            dcs, why = self.policy.check({"kind": "web", "url": url})
+            self._note({"action": "otevri_adresu", "url": url, "decision": dcs})
+            if dcs == P.DENY:
+                return CA._err("Zamítnuto: %s" % why, kind=name)
+            self.karta.open(url)
+            out = CA.ToolOutput([CA.text_block("Otevřeno: %s" % url)], changed=True, kind=name)
+            if screenshot_after and self.policy.can_see:
+                out.content += self.screenshot_blocks()
+            return out
+        except CA.StopRequested as e:
+            return CA._err(str(e) or CA.STOP_TEXT, kind=name)
+        except Exception as e:
+            return CA._err("Error: %s" % str(e)[:300], kind=name)
+
+
+def visual_na_obrazovku(visual, karta):
+    """visual_cb Executoru dostává body v okně klona → overlay potřebuje body obrazovky (+ poloha obsahu okna)."""
+    if visual is None:
+        return None
+
+    def vis(kind, x, y, to=None, direction=None, amount=None, text=None, rect=None):
+        try:
+            ox, oy, _, _ = karta.obsah()
+        except Exception:
+            ox = oy = 0.0
+        kw = {}
+        if to is not None:
+            kw["to"] = (float(to[0]) + ox, float(to[1]) + oy)
+        if rect is not None:
+            kw["rect"] = (float(rect[0]) + ox, float(rect[1]) + oy, float(rect[2]), float(rect[3]))
+        if direction is not None:
+            kw["direction"] = direction
+        if amount is not None:
+            kw["amount"] = amount
+        if text is not None:
+            kw["text"] = text
+        return visual(kind, float(x) + ox, float(y) + oy, **kw)
+    return vis
