@@ -17,6 +17,7 @@ host -> page   window.locker.handle(msg)
 page -> host   window.webkit.messageHandlers.locker.postMessage(obj)   (no host: window.__lockerOut)
     {ready:true}  {preview:id}  {equip:id}  {mouse:[x,y]|null}  {close:true}
 """
+import functools
 import json
 import math
 import os
@@ -39,6 +40,58 @@ SKIN_INFO = {
     "trigon-zlato":    {"name": "Zlato",    "tag": "Trigon v teplém zlatě",        "accent": "#ffd98a", "zoom": 1.55},
     "trigon-obsidian": {"name": "Obsidián", "tag": "Trigon v černém skle",         "accent": "#d9dbe6", "zoom": 1.55},
     "trigon-plazma":   {"name": "Plazma",   "tag": "Trigon v magentové plazmě",    "accent": "#ff88de", "zoom": 1.55},
+    "widow":            {"name": "Widow",            "tag": "Černá vdova s rudými přesýpacími hodinami", "accent": "#ff4d57", "zoom": 0.8},
+    "widow-bone":       {"name": "Widow Bone",       "tag": "Vdova v barvě kosti",                 "accent": "#e9e2d2", "zoom": 0.8},
+    "widow-gold":       {"name": "Widow Gold",       "tag": "Vdova ve zlatě",                      "accent": "#ffc861", "zoom": 0.8},
+    "jumper":           {"name": "Jumper",           "tag": "Skákavka s velkýma očima",            "accent": "#cfe0ff", "zoom": 0.8},
+    "jumper-jewel":     {"name": "Jumper Jewel",     "tag": "Skákavka s tyrkysovými pruhy",        "accent": "#5ef2d6", "zoom": 0.8},
+    "jumper-gold":      {"name": "Jumper Gold",      "tag": "Skákavka se zlatými pruhy",           "accent": "#ffc657", "zoom": 0.8},
+    "tarantula":        {"name": "Tarantula",        "tag": "Chlupatá, s oranžovými koleny",       "accent": "#ff7a1a", "zoom": 0.8},
+    "tarantula-cobalt": {"name": "Tarantula Cobalt", "tag": "Kobaltově modrá tarantule",           "accent": "#5290ff", "zoom": 0.8},
+    "tarantula-pink":   {"name": "Tarantula Pink",   "tag": "Tarantule s růžovými koleny",         "accent": "#ff73b3", "zoom": 0.8},
+    "crystal":          {"name": "Crystal",          "tag": "Pavouk z křemene, svítí v kloubech",  "accent": "#5ef2d6", "zoom": 0.8},
+    "crystal-amethyst": {"name": "Crystal Amethyst", "tag": "Ametystový krystal",                  "accent": "#b36bff", "zoom": 0.8},
+    "crystal-ruby":     {"name": "Crystal Ruby",     "tag": "Rubínový krystal",                    "accent": "#ff4050", "zoom": 0.8},
+    "mask":             {"name": "Mask",             "tag": "Porcelánová maska, pod ní rudé oko",  "accent": "#ff4d3d", "zoom": 0.8},
+    "mask-kintsugi":    {"name": "Mask Kintsugi",    "tag": "Maska slepená zlatem",                "accent": "#ffc84d", "zoom": 0.8},
+    "mask-blood":       {"name": "Mask Blood",       "tag": "Maska, která pláče krví",             "accent": "#ff2a22", "zoom": 0.8},
+    "mask-night":       {"name": "Mask Night",       "tag": "Černá maska s rudýma očima",          "accent": "#ff3b30", "zoom": 0.8},
+    "sunny":                 {"name": "Sunny",                 "tag": "Žlutá ochotná koule, úsměv nikdy nezmizí",    "accent": "#ffc61a", "zoom": 1.5},
+    "sunny-pale":            {"name": "Sunny Pale",            "tag": "Bledá koule s černýma očima",                 "accent": "#f4ead0", "zoom": 1.5},
+    "sunny-terminal":        {"name": "Sunny Terminal",        "tag": "Černá koule, zelená tvář jako terminál",      "accent": "#3dff8a", "zoom": 1.5},
+    "sunny-blood":           {"name": "Sunny Blood",           "tag": "Rudá koule, pořád se usmívá",                 "accent": "#ff3a3a", "zoom": 1.5},
+    "ophan":                 {"name": "Ophan",                 "tag": "Zlaté prstence plné očí",                     "accent": "#ffb43a", "zoom": 1.3},
+    "ophan-trigon":          {"name": "Ophan Trigon",          "tag": "Prstence očí v barvách Trigonu",              "accent": "#5ef2d6", "zoom": 1.3},
+    "ophan-marble":          {"name": "Ophan Marble",          "tag": "Mramorové prstence, černé oči",               "accent": "#cfd8e8", "zoom": 1.3},
+    "ophan-blood":           {"name": "Ophan Blood",           "tag": "Rudé prstence, zlaté oči",                    "accent": "#ff2a2a", "zoom": 1.3},
+    "singularity":           {"name": "Singularity",           "tag": "Černá díra, všechno k ní padá",               "accent": "#ffb46a", "zoom": 1.2},
+    "singularity-trigon":    {"name": "Singularity Trigon",    "tag": "Černá díra s tyrkysovým diskem",              "accent": "#5ef2d6", "zoom": 1.2},
+    "singularity-redshift":  {"name": "Singularity Redshift",  "tag": "Černá díra v rudém posuvu",                   "accent": "#ff3a1a", "zoom": 1.2},
+    "singularity-violet":    {"name": "Singularity Violet",    "tag": "Černá díra s fialovým diskem",                "accent": "#9a6aff", "zoom": 1.2},
+    "eclipse":               {"name": "Eclipse",               "tag": "Slunce, které se rozhodlo nesvítit",          "accent": "#cfe0ff", "zoom": 1.3},
+    "eclipse-blood":         {"name": "Eclipse Blood",         "tag": "Krvavé zatmění",                              "accent": "#ff3a1a", "zoom": 1.3},
+    "eclipse-green":         {"name": "Eclipse Green Flash",   "tag": "Zatmění se zeleným zábleskem",                "accent": "#3dff8a", "zoom": 1.3},
+    "eclipse-gold":          {"name": "Eclipse Gold",          "tag": "Zlatá koróna",                                "accent": "#ffb43a", "zoom": 1.3},
+    "obelisk":               {"name": "Obelisk",               "tag": "Nechodí. Objeví se.",                         "accent": "#ffb43a", "zoom": 1.1},
+    "obelisk-sandstone":     {"name": "Obelisk Sandstone",     "tag": "Pískovcový obelisk",                          "accent": "#ff8a3a", "zoom": 1.1},
+    "obelisk-mercury":       {"name": "Obelisk Mercury",       "tag": "Obelisk z tekutého kovu",                     "accent": "#9fd8ff", "zoom": 1.1},
+    "obelisk-trigon":        {"name": "Obelisk Trigon",        "tag": "Tmavý obelisk s tyrkysovými znaky",           "accent": "#5ef2d6", "zoom": 1.1},
+    "conclave":              {"name": "Conclave",              "tag": "Tři kápě, jeden hlas",                        "accent": "#ffb43a", "zoom": 1.3},
+    "conclave-white":        {"name": "Conclave White",        "tag": "Bílé kápě, rudé oči",                         "accent": "#cfd8e8", "zoom": 1.3},
+    "conclave-black":        {"name": "Conclave Black",        "tag": "Černé kápě se zlatem",                        "accent": "#ffc857", "zoom": 1.3},
+    "conclave-trigon":       {"name": "Conclave Trigon",       "tag": "Kápě v barvách Trigonu",                      "accent": "#5ef2d6", "zoom": 1.3},
+    "seal":                  {"name": "Seal",                  "tag": "Co orazítkuje, to platí",                     "accent": "#ff3a3a", "zoom": 1.4},
+    "seal-black":            {"name": "Seal Black",            "tag": "Černý vosk, rudá stuha",                      "accent": "#cfd8e8", "zoom": 1.4},
+    "seal-gold":             {"name": "Seal Gold",             "tag": "Zlatá pečeť",                                 "accent": "#ffb43a", "zoom": 1.4},
+    "seal-trigon":           {"name": "Seal Trigon",           "tag": "Tyrkysový vosk",                              "accent": "#5ef2d6", "zoom": 1.4},
+    "pendulum":              {"name": "Pendulum",              "tag": "Visí z horního okraje a tiká",                "accent": "#ffb43a", "zoom": 1.2},
+    "pendulum-crystal":      {"name": "Pendulum Crystal",      "tag": "Křišťálové kyvadlo",                          "accent": "#5ef2d6", "zoom": 1.2},
+    "pendulum-lead":         {"name": "Pendulum Lead",         "tag": "Olověné kyvadlo",                             "accent": "#ffc857", "zoom": 1.2},
+    "pendulum-amethyst":     {"name": "Pendulum Amethyst",     "tag": "Ametystové kyvadlo",                          "accent": "#b06aff", "zoom": 1.2},
+    "swarm":                 {"name": "Swarm",                 "tag": "Stovky kuliček, jedna vůle",                  "accent": "#5ef2d6", "zoom": 1.4},
+    "swarm-honey":           {"name": "Swarm Honey",           "tag": "Medově zlatý roj",                            "accent": "#ffb43a", "zoom": 1.4},
+    "swarm-ash":             {"name": "Swarm Ash",             "tag": "Popelavý roj s rudými jádry",                 "accent": "#ff3a1a", "zoom": 1.4},
+    "swarm-trigon":          {"name": "Swarm Trigon",          "tag": "Roj v barvách Trigonu",                       "accent": "#7a5cff", "zoom": 1.4},
 }
 
 
@@ -206,8 +259,10 @@ class Stage:
         return compact(ops, ox, oy), [round(self.cam[0], 1), round(self.cam[1], 1)]
 
 
+@functools.lru_cache(maxsize=None)
 def thumb_ops(name, warm=1.5):
-    """A still of the skin, standing in the middle of a STAGE_W x STAGE_H box."""
+    """A still of the skin, standing in the middle of a STAGE_W x STAGE_H box.  Cached: with dozens of
+    skins the stills take a few seconds, so the locker pays for them only the first time it opens."""
     st = Stage(name, seed=11)
     st.next_act = 1e9                                   # just stand there and breathe
     ops = None

@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-trezor.py – přihlašovací údaje k sítím, které majitel zadal v Tvorovi (SÍTĚ → Účty).
+trezor.py – přihlašovací údaje k sítím, které majitel zadal v Tvorovi (menu Účty).
 
 Ukládají se jen do Klíčenky macOS (položka „Tvor – účty“, účet = síť), nikdy do souboru, do repozitáře ani do logu.
 Tvor je potřebuje jen v okamžiku, kdy klon píše přihlášení do svého okna Chrome (klony.prihlas_sam).  Hesla
@@ -16,7 +16,22 @@ import sys
 import threading
 
 SLUZBA = "Tvor – účty"
-SITE = ("facebook", "instagram", "tiktok")
+SITE = ("facebook", "instagram", "tiktok")         # sítě, kam se klony umí přihlásit samy
+# Účty a propojení: co si majitel může do Tvora uložit.  (id, název, skupina, přihlašovací stránka, nápověda k jménu)
+KATALOG = (
+    ("facebook", "Facebook", "site", "https://www.facebook.com/login/", "e-mail nebo telefon"),
+    ("instagram", "Instagram", "site", "https://www.instagram.com/accounts/login/", "uživatel nebo e-mail"),
+    ("tiktok", "TikTok", "site", "https://www.tiktok.com/login", "e-mail nebo uživatel"),
+    ("x", "X", "site", "https://x.com/i/flow/login", "uživatel nebo e-mail"),
+    ("linkedin", "LinkedIn", "site", "https://www.linkedin.com/login", "e-mail"),
+    ("youtube", "YouTube", "site", "https://accounts.google.com/ServiceLogin?service=youtube", "účet Google"),
+    ("pinterest", "Pinterest", "site", "https://www.pinterest.com/login/", "e-mail"),
+    ("gmail", "Gmail", "posta", "https://accounts.google.com/ServiceLogin?service=mail", "adresa @gmail.com"),
+    ("seznam", "Seznam Email", "posta", "https://login.szn.cz/", "adresa @seznam.cz"),
+    ("outlook", "Outlook", "posta", "https://login.live.com/", "e-mail"),
+    ("icloud", "iCloud", "posta", "https://www.icloud.com/", "Apple ID"),
+)
+SKUPINY = (("site", "Sociální sítě"), ("posta", "E-mail"), ("jine", "Další weby a aplikace"))
 MAX_LOGIN, MAX_HESLO = 200, 200
 _LOCK = threading.Lock()
 
@@ -127,8 +142,33 @@ def _uloziste():
     return ULOZISTE
 
 
+# vlastní weby (Shopify, Canva…) – jen název a adresa, žádná tajemství – drží propojeni.py (soubor), ne trezor
+from propojeni import vlastni, pridej_web, odeber_web, MAX_VLASTNICH  # noqa: E402,F401
+
+
+def katalog():
+    """[{id, nazev, skupina, url, napoveda}] – všechny účty, které jde uložit (vestavěné + vlastní weby)."""
+    out = [{"id": i, "nazev": n, "skupina": g, "url": u, "napoveda": h} for i, n, g, u, h in KATALOG]
+    out += [{"id": v["id"], "nazev": v["nazev"], "skupina": "jine", "url": v["url"], "napoveda": "jméno nebo e-mail"}
+            for v in vlastni()]
+    return out
+
+
+def zname(uid):
+    return any(k["id"] == uid for k in katalog())
+
+
+def nazev(uid):
+    return next((k["nazev"] for k in katalog() if k["id"] == uid), str(uid or ""))
+
+
+def login_url(uid):
+    """Přihlašovací stránka účtu (tlačítko „Přihlásit v okně“).  None = neznámý účet."""
+    return next((k["url"] for k in katalog() if k["id"] == uid), None)
+
+
 def _cist(sit):
-    if sit not in SITE:
+    if not zname(sit):
         return None
     with _LOCK:
         raw = _uloziste().cti(sit)
@@ -145,8 +185,8 @@ def uloz(sit, login, heslo):
     """Uloží (nebo přepíše) přihlášení k síti.  → None, nebo věta s důvodem, proč ne."""
     login = " ".join(str(login or "").split())[:MAX_LOGIN]
     heslo = str(heslo or "")
-    if sit not in SITE:
-        return "Neznámá síť."
+    if not zname(sit):
+        return "Neznámý účet."
     if not login or not heslo:
         return "Chybí jméno nebo heslo."
     if len(heslo) > MAX_HESLO or "\n" in heslo or "\r" in heslo:
@@ -189,7 +229,7 @@ def udaje(sit):
 def prehled():
     """{síť: login} – co má majitel v Účtech uložené (hesla ne).  Pro kartu v Doupěti."""
     out = {}
-    for s in SITE:
+    for s in [k["id"] for k in katalog()]:
         lg = login(s)
         if lg:
             out[s] = lg

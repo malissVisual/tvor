@@ -514,8 +514,10 @@ def vypni(proc="vypnul jsi to"):
         return st
 
 
-def cinnosti():
-    """Co majitel na kartě SÍTĚ zapnul (komentovat, sledovat, odpovidat, prispevky, facebook, instagram)."""
+def cinnosti(sit=None):
+    """Co majitel na kartě SÍTĚ zapnul (komentovat, sledovat, odpovidat, prispevky, facebook, instagram).
+    sit = síť: činnosti platí, jak je majitel nastavil v KLONY pro tuhle síť (každý klon zvlášť); co tam nenastavil,
+    bere z obecného nastavení.  Výsledek se sit jen čti – neukládej ho přes _set(cinnosti=…)."""
     c = dict(VYCHOZI)
     st = stav()
     raw = st.get("cinnosti")
@@ -524,14 +526,33 @@ def cinnosti():
         if not st.get("odp_zapnuto_2"):        # majitel o odpovědi na reakce a zprávy požádal (17. 12.) → jednou
             c["odpovidat"] = True              # zapnout; dál platí jen jeho přepínač na kartě
             _set(cinnosti=c, odp_zapnuto_2=True)
+    if sit in SITE:
+        vlastni = (st.get("cinnosti_site") or {}).get(sit)
+        if isinstance(vlastni, dict):
+            c.update({k: bool(v) for k, v in vlastni.items() if k in CINNOSTI})
     return c
 
 
-def nastav_cinnost(co, on):
-    """Přepínač z karty SÍTĚ.  → věta pro kartu, nebo None, když takový přepínač není."""
+def cinnosti_site():
+    """{síť: {činnost: bool}} – co dělá klon každé sítě (pro kartu KLONY)."""
+    return {s: {a: bool(cinnosti(s).get(a)) for a in CINNOSTI} for s in SITE}
+
+
+def nastav_cinnost(co, on, sit=None):
+    """Přepínač z karty SÍTĚ (nebo KLONY, když přijde sit).  → věta pro kartu, nebo None, když takový přepínač není."""
     co = str(co or "")
     if co not in VYCHOZI:
         return None
+    if sit in SITE and co in CINNOSTI:          # jen tenhle klon (síť), ostatní se nemění
+        with LOCK:
+            vse = dict(stav().get("cinnosti_site") or {})
+        jedna = {a: bool(cinnosti(sit).get(a)) for a in CINNOSTI}
+        jedna[co] = bool(on)
+        vse[sit] = jedna
+        _set(cinnosti_site=vse)
+        if on:
+            _sset(sit, dalsi=0, fails=0)
+        return "%s · %s: %s" % (SIT_CS[sit], CINNOSTI_CS.get(co, co), "zapnuto" if on else "vypnuto")
     c = cinnosti()
     c[co] = bool(on)
     _set(cinnosti=c, odp_zapnuto_2=True)         # přepínač majitele platí (jednorázové zapnutí odpovídání už ne)
@@ -1063,7 +1084,7 @@ def zastav_varovani(sit, co, spider=None):
 def plan_kola(sit, t=None):
     """Co má Tvor v příštím kole na téhle síti dělat (jen zapnuté činnosti s volným limitem)."""
     t = t or time.time()
-    c = cinnosti()
+    c = cinnosti(sit)
     if sit not in SITE or not c.get(sit):
         return []
     out = []
@@ -1084,7 +1105,7 @@ def plan_kola(sit, t=None):
 
 def hotovo_dnes(sit):
     """Na téhle síti je pro dnešek všechno s denním limitem vyčerpané (nebo nic takového není zapnuté)."""
-    c = cinnosti()
+    c = cinnosti(sit)
     if not c.get(sit):
         return True
     return not ((c["komentovat"] and _kom_dnes(sit) < LIMIT_DEN) or
@@ -1238,7 +1259,7 @@ def karta(note=""):
             "varovani": (stav().get("varovani") or {}).get("co", "") if not st.get("zapnuto") else "",
             "ceka": sum(1 for v in navrhy.values() if v == "ceka"),
             "k_odeslani": [_k_odeslani_karta(x) for x in reversed(fronta()) if x.get("stav") in ZIVE][:30],
-            "cinnosti": c, "site": site, "klony": _klony(),
+            "cinnosti": c, "site": site, "klony": _klony(), "klony_nast": _klony_nast(),
             "uctu": sum(1 for z in vse if z.get("druh") in ("ucet", "sledovani")),
             "lajku": sum(1 for z in vse if z.get("druh") == "lajk"),
             "nalezu": sum(1 for z in vse if z.get("druh") == "nalez"),
@@ -1247,6 +1268,26 @@ def karta(note=""):
             "posledni": max(((sst(s).get("posledni_kolo") or {}) for s in SITE),
                             key=lambda p: p.get("t") or 0).get("veta", ""),
             "note": _t(note, 300), "items": items}
+
+
+def _klony_nast():
+    """Karta KLONY: pro každou síť co klon dělá, jakého má panáčka a jaký účet (jen zakrytý login, nikdy heslo)."""
+    out = {"site": {}, "skiny": []}
+    per = cinnosti_site()
+    try:
+        import klony
+        sk = klony.skiny_site()
+        out["skiny"] = klony.skiny_nabidka()
+    except Exception:
+        sk = {}
+    try:
+        import trezor
+        ucty = {s: trezor.zakryj(lg) for s, lg in trezor.prehled().items()}
+    except Exception:
+        ucty = {}
+    for s in SITE:
+        out["site"][s] = {"cinnosti": per[s], "skin": sk.get(s, ""), "ucet": ucty.get(s, "")}
+    return out
 
 
 def _klony():
@@ -1394,7 +1435,7 @@ class Extra:
                  prohlizec="safari"):
         self.sit = sit if sit in SITE else "facebook"
         self.prohlizec = prohlizec or "safari"
-        c = cinnosti()
+        c = cinnosti(self.sit)
         self.plan = [a for a in CINNOSTI if a in plan] if plan is not None else [a for a in CINNOSTI if c.get(a)]
         self.tools = [t for t in TOOLS if TOOL_CINNOST[t["name"]] in (None,) + tuple(self.plan)]
         self.names = tuple(t["name"] for t in self.tools)
@@ -2394,7 +2435,15 @@ def z_okna(m, spider):
         ukaz(spider, "Vypnuto. Historie zůstává.")
         return None
     if a == "cinnost":
-        veta = nastav_cinnost(m.get("co"), bool(m.get("on")))
+        veta = nastav_cinnost(m.get("co"), bool(m.get("on")), sit=m.get("sit"))
+        ukaz(spider, veta or "")
+        return None
+    if a == "klon_skin":                          # KLONY: panáček pro klona téhle sítě
+        try:
+            import klony
+            veta = klony.nastav_skin(m.get("sit"), m.get("skin"))
+        except Exception:
+            veta = None
         ukaz(spider, veta or "")
         return None
     x = polozka(m.get("id")) if a in ("odeslat", "zahodit", "hotovo", "kopirovat") else None

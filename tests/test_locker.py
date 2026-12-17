@@ -90,7 +90,9 @@ def test_save_and_load(tmp_path, monkeypatch):
 def test_init_message_is_json_and_page_is_offline():
     m = locker.init_msg("trigon")
     assert m["equipped"] == "trigon" and set(m["thumbs"]) == set(skins.SKINS)
-    assert len(json.dumps(m)) < 400_000
+    # the message grows with the number of skins: every card's still stays small
+    assert all(len(json.dumps(ops)) < 60_000 for ops in m["thumbs"].values())
+    assert len(json.dumps(m)) < 60_000 * len(skins.SKINS)
     html = locker.LOCKER_HTML
     assert "default-src 'none'" in html and "window.locker" in html
     assert "http://" not in html and "https://" not in html

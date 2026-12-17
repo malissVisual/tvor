@@ -73,3 +73,101 @@ def test_trigon_shards_reach_the_task_tip_and_move_smoothly():
     assert reached > 30
     # px per frame at 60 fps: the free shards glide behind the body, never jump (scales with the walk speed)
     assert worst < 20.0 * sc.WALK_SPEED / 650.0, worst
+
+
+def _inside(name, ops, geo, pad=0.0):
+    x0, y0, x1, y1 = geo["bbox"]
+    for op in ops:
+        for x, y, r in _extent(op):
+            assert math.isfinite(x) and math.isfinite(y) and math.isfinite(r), (name, op)
+            assert x - r >= x0 - 1 - pad and x + r <= x1 + 1 + pad and y - r >= y0 - 1 - pad and y + r <= y1 + 1 + pad, \
+                (name, op[0])
+
+
+def test_every_listed_skin_has_its_own_painter():
+    for name in skins.SKINS:
+        p = skins.painter(name)
+        if name == "pavouk":
+            assert p is sc.paint_ops
+        else:
+            assert p is not sc.paint_ops, name
+    assert isinstance(skins.painter("Widow-Gold "), skins.Spider)
+    assert isinstance(skins.painter("mask-night"), skins.Mask)
+    assert skins.painter("liquid") is sc.paint_ops          # the ink spider's English name
+
+
+def test_spider_species_ops_finite_and_inside_bbox():
+    for name in skins.SPIDER_KINDS + ("widow-gold", "jumper-jewel", "tarantula-cobalt", "crystal-ruby"):
+        n = 0
+        for _t, _sim, geo, _p, ops in _run(name, seconds=20.0):
+            assert ops
+            _inside(name, ops, geo)
+            n += 1
+        assert n > 1000
+
+
+def test_spider_legs_stand_on_the_sim_feet_and_knees_never_jump():
+    paint, worst = None, 0.0
+    prev = None
+    for _t, _sim, geo, paint, _ops in _run("tarantula", seconds=40.0):
+        for i, (pts, td) in enumerate(zip(paint.paths, geo["tendrils"])):
+            assert pts[0] == geo["legs"][i][0]                 # hip
+            assert pts[-1] == td["tip"]                        # foot = the tip that clicks, types and scrolls
+        if prev is not None:
+            for (h0, k0, f0), pts in zip(prev, paint.paths):
+                dh = math.hypot(pts[0][0] - h0[0], pts[0][1] - h0[1])
+                dk = math.hypot(pts[1][0] - k0[0], pts[1][1] - k0[1])
+                df = math.hypot(pts[-1][0] - f0[0], pts[-1][1] - f0[1])
+                worst = max(worst, dk - max(dh, df))
+        prev = [(pts[0], pts[1], pts[-1]) for pts in paint.paths]
+    assert worst < 20.0, worst          # px per frame at 60 fps beyond what the hip or the foot moves
+
+
+def test_mask_ops_finite_and_inside_the_dirty_rect():
+    for name in ("mask", "mask-kintsugi", "mask-blood", "mask-night"):
+        for _t, _sim, geo, _p, ops in _run(name, seconds=20.0):
+            assert ops
+            # the ink spider underneath is drawn by spider_core.paint_ops, which counts on the
+            # overlay's 28 px dirty-rect padding; everything the mask adds is inside the bbox
+            _inside(name, ops, geo, pad=28.0 * geo["size"])
+
+
+def test_mask_slips_now_and_then_and_shows_the_red_eye():
+    red = skins.MASK_PALETTES["mask"]["under"]
+    shown = hidden = 0
+    for t, _sim, geo, _p, ops in _run("mask", seconds=30.0):
+        eye = any(op[0] == "ellipse" and op[6][:3] == red for op in ops)
+        ph = t % skins.SLIP_EVERY
+        if 0.4 < ph < skins.SLIP_FOR - 0.4 and geo["face"]["sleep"] < 0.5:
+            assert eye
+            shown += 1
+        elif ph > skins.SLIP_FOR + 0.1:
+            assert not eye
+            hidden += 1
+    assert shown > 60 and hidden > 1000
+
+
+def test_aura_skins_ops_finite_and_inside_bbox():
+    for cls in skins.AURA_SKINS:
+        for name in list(cls.PALETTES)[:2]:
+            n = 0
+            for _t, _sim, geo, _p, ops in _run(name, seconds=20.0):
+                assert ops
+                _inside(name, ops, geo)
+                n += 1
+            assert n > 1000
+
+
+def test_aura_skins_reach_the_working_tip():
+    """Leg-less skins still show where they click: something is drawn at every working tip."""
+    for cls in skins.AURA_SKINS:
+        name = next(iter(cls.PALETTES))
+        seen = 0
+        for _t, _sim, geo, _p, ops in _run(name, seconds=16.0):
+            for td in geo["tendrils"]:
+                if td["work"] > 0.9:
+                    tx, ty = td["tip"]
+                    assert any(op[0] in ("radial_ellipse", "circle", "ring") and abs(op[1] - tx) < 1.0 and abs(op[2] - ty) < 1.0
+                               for op in ops), name
+                    seen += 1
+        assert seen > 30, name

@@ -42,7 +42,7 @@ def _run(sim, seconds, dt=1 / 60):
 
 
 def test_highlight_is_drawn_inside_bbox_for_every_skin():
-    for name in ("pavouk", "trigon"):
+    for name in ("pavouk", "trigon", "widow", "mask"):
         sim = _sim()
         paint = skins.painter(name)
         assert sim.handle({"cmd": "highlight", "x": 900, "y": 600, "w": 300, "h": 160, "for": 2}) == []

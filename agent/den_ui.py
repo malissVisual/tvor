@@ -18,12 +18,14 @@ host -> page   window.den.handle(msg)
     {cmd:"queue",items,summary[,note]}     drafts waiting for the owner (approve / edit / drop)
     {cmd:"social",on,running,dnes,limit,sled,odp,ceka,cinnosti,site,dalsi,ucet,nalezu,komentaru,note,items}
                                            the SÍTĚ card: the social-network loop and what it found and wrote
+    {cmd:"setup",kroky,note | close}       průvodce prvním spuštěním (překryje doupě)
     {cmd:"focus"}                          put the caret into the input
     {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
 
 page -> host   window.webkit.messageHandlers.den.postMessage(obj)   (no host: pushed to window.__denOut)
     {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {locker:true}  {open:url}
     {social:{action:"start"|"stop"|"refresh"|"snimek"[,id]}}
+    {setup:{action:"krok"|"preskocit"|"hotovo"|"pozdeji"[,krok]}}   průvodce prvním spuštěním
     {log:text}
 
 The host only trusts the den after both directions worked once: the page says {ready:true}, the host
@@ -552,6 +554,104 @@ section.live .mark{border-radius:7px}
 .site-qr .lnk{margin-left:auto;font:400 10.5px/1.4 var(--mono);color:var(--bone);cursor:pointer;text-decoration:underline;
   text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px}
 .abadge.hot{background:#000;color:#fff;box-shadow:inset 0 0 0 1.5px #fff}
+
+/* ---------------------------------------------------------------- průvodce prvním spuštěním (černobílý, mono) */
+.pv{position:fixed;inset:0;z-index:50;display:flex;flex-direction:column;background:#0a0a0a;color:#ececec;
+  font:13px/1.45 var(--mono);-webkit-user-select:none;user-select:none}
+.pv-top{padding:16px 16px 10px;border-bottom:1px solid #222}
+.pv-h{margin:0;font:700 12px/1.2 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:#fff}
+.pv-s{margin:6px 0 0;color:#8a8a8a;font-size:12px}
+.pv-bar{height:3px;margin-top:10px;background:#222;border-radius:2px;overflow:hidden}
+.pv-bar>i{display:block;height:100%;width:0;background:#fff;transition:width .4s var(--ease)}
+.pv-l{flex:1 1 auto;overflow:auto;padding:8px 10px}
+.pv-k{display:flex;align-items:flex-start;gap:8px;margin:6px 0;padding:10px 11px;border-radius:10px;background:#141414;
+  box-shadow:inset 0 0 0 1px #222}
+.pv-k.ok{opacity:.62}
+.pv-k.cur{box-shadow:inset 0 0 0 1px #fff}
+.pv-m{flex:0 0 auto;width:28px;white-space:nowrap;color:#666}
+.pv-a{display:flex;gap:6px;margin-top:7px}
+.pv-k.ok .pv-m{color:#fff}
+.pv-k.cur .pv-m{color:#fff;animation:pvblink 1s steps(2) infinite}
+@keyframes pvblink{50%{opacity:.2}}
+.pv-t{flex:1 1 auto;min-width:0}
+.pv-n{color:#fff;font-weight:600}
+.pv-n small{margin-left:6px;color:#666;font-weight:400;font-size:11px}
+.pv-d{color:#8a8a8a;font-size:11.5px}
+.pv-b{flex:0 0 auto;height:28px;padding:0 11px;border-radius:7px;background:#fff;color:#000;font:600 12px var(--mono)}
+.pv-b.g{background:#1e1e1e;color:#ececec;box-shadow:inset 0 0 0 1px #333}
+.pv-b:disabled{opacity:.4;cursor:default}
+.pv-foot{display:flex;gap:8px;padding:10px 12px 14px;border-top:1px solid #222}
+.pv-go{flex:1 1 auto;height:36px;border-radius:9px;background:#fff;color:#000;font:700 13px var(--mono);letter-spacing:.04em}
+.pv-go:disabled{background:#2a2a2a;color:#777}
+.pv-later{flex:0 0 auto;height:36px;padding:0 14px;border-radius:9px;color:#aaa;box-shadow:inset 0 0 0 1px #333;font:12px var(--mono)}
+
+/* ================= menu v1 (17. 12.): stav · příkazová řádka · jedno menu · jeden panel ================= */
+.den{position:relative}
+.actions.quick{position:absolute;top:10px;right:10px;display:flex !important;gap:4px;padding:0 !important;z-index:4}
+.actions.quick .act{flex-direction:row !important;gap:5px;height:24px;padding:0 8px !important;border-radius:5px !important;
+  font:600 9.5px/24px var(--mono) !important;letter-spacing:.08em;text-transform:uppercase}
+.actions.quick .act .ic{width:12px !important;height:12px !important}
+.actions.quick .act .ic svg{width:12px;height:12px}
+.actions.quick .act.stop:not(:disabled){background:#fff !important;color:#000 !important}
+.actions.quick .act.stop:not(:disabled) .ic{color:#000 !important}
+.actions.quick .act.stop:disabled{display:none}
+section.live{padding-right:150px !important;cursor:default}
+.den.has-feed section.live{cursor:pointer}
+.den .bar,.den:not(.open-chat) .bar{display:block !important;padding:6px 10px 2px !important}
+.field{border-radius:6px !important;padding:3px 3px 3px 10px !important}
+.field::before{content:">";align-self:center;margin-right:7px;color:var(--dim);font:600 12px/1 var(--mono)}
+#input{height:30px;padding:6px 6px 6px 0;font-size:12.5px !important}
+.send{width:28px !important;height:28px !important;border-radius:5px !important}
+.menu{display:flex;gap:2px;padding:8px 10px 8px !important;border-bottom:1px solid rgba(255,255,255,.07)}
+.menu .tab{position:relative;flex:1 1 0;padding:7px 2px !important;border-radius:5px !important;font-size:9.5px !important}
+.menu .tab .abadge{top:-5px;right:-2px}
+.den:not(.open-klony) .klony,.den:not(.open-ucty) .ucty{display:none !important}
+.den.open-klony .site:not(.klony),.den.open-ucty .site:not(.ucty){display:none !important}
+.presets,.prefs,.site{margin-top:8px !important}
+.den.has-feed .presets{display:block}
+.den.open-chat .presets{display:none !important}
+.qa-row{display:flex;gap:5px;margin:2px 0 8px}
+.qa{flex:1 1 0;height:30px;border-radius:6px !important;background:rgba(255,255,255,.06) !important;color:#fff;
+  font:600 10px/30px var(--mono) !important;letter-spacing:.08em;text-transform:uppercase;padding:0 6px !important;
+  display:block !important;text-align:center}
+.qa:hover{background:rgba(255,255,255,.12) !important}
+.qa:disabled{opacity:.35}
+.qa-chat{background:#fff !important;color:#000 !important}
+.qa[hidden]{display:none !important}
+.den:not(.admin) .qa[data-act=learn]{display:none !important}
+#siteC,#siteW{display:none !important}
+.site-sum{margin:0 0 9px;padding:7px 9px;border-radius:6px;background:rgba(255,255,255,.05);font:500 10.5px/1.45 var(--mono);color:var(--mist);cursor:pointer}
+.site-sum:hover{color:#fff;background:rgba(255,255,255,.09)}
+.site-sum b{color:#fff;font-weight:600}
+.site-top .site-tg.kl-all{margin-left:auto;text-transform:none;letter-spacing:0}
+.kl{padding:9px 0 10px;border-top:1px solid rgba(255,255,255,.08)}
+.kl:first-child{border-top:0}
+.kl.off .kl-b{opacity:.4}
+.kl-h{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.kl-n{font:700 11px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#fff}
+.kl-a{flex:1;min-width:0;font:400 10.5px/1.3 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.kl-a.lnk{cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px;color:var(--mist)}
+.kl-sw{flex:0 0 auto}
+.kl .site-c{margin:0 0 5px}
+.kl .site-cl{width:52px}
+.kl-sel{flex:1 1 auto;min-width:0;height:26px;padding:0 8px;border:0;border-radius:6px;background:rgba(255,255,255,.08);color:#fff;
+  font:500 11px/26px var(--mono);box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);cursor:pointer}
+.kl-sel:focus{outline:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.6)}
+.ucty .site-ur b{width:96px}
+.uc-g{margin:10px 0 2px;font:600 9.5px/1.3 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim)}
+.uc-g:first-child{margin-top:2px}
+.ucty .site-u{margin-top:10px}
+.uc-dop{margin:2px 0 10px;padding:9px 10px 6px;border-radius:7px;box-shadow:inset 0 0 0 1px rgba(255,255,255,.22)}
+.uc-dh{display:flex;align-items:center;gap:8px;margin-bottom:6px}
+.uc-dt{font:700 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#fff;white-space:nowrap}
+.uc-ds{height:24px;font-size:10.5px}
+.uc-dn{font:600 10.5px/1 var(--mono);color:var(--mist)}
+.uc-di{display:flex;align-items:center;gap:8px;padding:5px 0;border-top:1px solid rgba(255,255,255,.07);font:400 11.5px/1.35 var(--mono);color:#fff}
+.uc-di i{font-style:normal;width:12px;color:var(--dim)}
+.uc-di span{flex:1;min-width:0}
+.uc-di.ok{color:var(--dim)}
+.uc-di.ok i{color:#fff}
+.den.open-klony .klony,.den.open-ucty .ucty{display:block !important}
 </style>
 </head>
 <body>
@@ -600,22 +700,36 @@ section.live .mark{border-radius:7px}
     <div class="live-t" id="liveT">Čekám na úkol.</div>
     <button id="clr" class="clr" type="button" hidden>Zpět na menu</button>
   </section>
-  <nav class="actions" aria-label="Akce">
-    <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit</button>
-    <button class="act" type="button" data-act="learn"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6 8 3l6.5 3L8 9z"/><path d="M4.5 7.5v3.2c1.9 1.6 5.1 1.6 7 0V7.5"/></svg></span>Uč se</button>
-    <button class="act stop" type="button" data-act="stop"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span>Zastavit</button>
-    <button class="act" type="button" data-act="site" aria-expanded="false" title="Sociální sítě – Tvor sám pracuje na Facebooku a Instagramu"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="3.6" r="1.9"/><circle cx="3.4" cy="12" r="1.9"/><circle cx="12.6" cy="12" r="1.9"/><path d="M7 5.3 4.4 10.3M9 5.3l2.6 5M5.3 12h5.4"/></svg></span>Sítě<span id="siteBadge" class="abadge" hidden>0</span></button>
-    <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat</span></button>
+  <nav class="actions quick" aria-label="Rychlé ovládání">
+    <button class="act stop" type="button" data-act="stop" title="Zastavit (Esc)" aria-label="Zastavit"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span><span class="al">Stop</span></button>
+    <button class="act" type="button" data-act="spider" title="Schovat / ukázat Tvora na ploše"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span class="al" id="spiderLbl">Schovat</span></button>
   </nav>
 
-  <nav class="tabs" aria-label="Rozbalit">
-    <button class="tab" type="button" data-open="presets" aria-expanded="false">Úkoly</button>
-    <button class="tab" type="button" data-open="prefs" aria-expanded="false">Nastavení</button>
-    <button class="tab" type="button" data-open="chat" aria-expanded="false">Chat</button>
-    <button class="tab" type="button" id="skinTab" title="Šatna – skiny pavouka (⌘K)">Šatna</button>
+  <footer class="bar">
+    <div id="field" class="field">
+      <textarea id="input" rows="1" maxlength="4000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Zpráva pro tvora" placeholder="Co mám najít nebo udělat?"></textarea>
+      <button id="send" class="send" type="button" aria-label="Poslat" title="Poslat (Enter)" disabled>
+        <svg class="i-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.8 7.4 8 3.2l4.2 4.2"/></svg>
+        <svg class="i-stop" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg>
+      </button>
+    </div>
+    <p id="hint" class="hint" hidden></p>
+  </footer>
+
+  <nav class="tabs menu" aria-label="Menu">
+    <button class="tab" type="button" data-open="presets" aria-expanded="false" title="Rychlé úkoly a konverzace">Úkoly</button>
+    <button class="tab" type="button" data-open="site" aria-expanded="false" title="Sociální sítě – co Tvor našel a co čeká na tvoje Odeslat">Sítě<span id="siteBadge" class="abadge" hidden>0</span></button>
+    <button class="tab" type="button" data-open="klony" aria-expanded="false" title="Klony – pro každou síť panáček a co tam dělá">Klony</button>
+    <button class="tab" type="button" data-open="ucty" aria-expanded="false" title="Účty a propojení – sítě, e-mail, další weby (hesla jen v Klíčence)">Účty<span id="ucBadge" class="abadge" hidden>0</span></button>
+    <button class="tab" type="button" data-open="prefs" aria-expanded="false" title="Nastavení a co Tvor smí">Nastavení</button>
   </nav>
 
   <section class="presets" aria-label="Předvolby">
+    <div class="qa-row">
+      <button class="act qa" type="button" data-act="uklid">Uklidit plochu</button>
+      <button class="act qa" type="button" data-act="learn">Uč se</button>
+      <button class="qa qa-chat" type="button" id="openChat" hidden>Konverzace ›</button>
+    </div>
     <div class="sec-h">Rychlé úkoly</div>
     <div class="chips">
       <button class="chip" type="button" data-task="Shrň mi nejdůležitější zprávy dne v Česku (5 bodů se zdroji).">Zprávy dne</button>
@@ -626,7 +740,6 @@ section.live .mark{border-radius:7px}
       <button class="chip" type="button" data-fill="Najdi na webu ">Najdi na webu…</button>
       <button class="chip" type="button" data-fill="Podle videa: ">Podle videa…</button>
       <button class="chip" type="button" data-link="shop">Obchod</button>
-      <button class="chip" type="button" data-link="site">Sociální sítě</button>
     </div>
   </section>
 
@@ -635,7 +748,7 @@ section.live .mark{border-radius:7px}
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
-    <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – skiny pavouka…</span><i class="go">›</i></div>
+    <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – vzhled hlavního Tvora…<small>klony mají panáčky v Klonech</small></span><i class="go">›</i></div>
   </section>
 
   <section class="prefs prefs2" aria-label="Co tvor smí">
@@ -662,20 +775,11 @@ section.live .mark{border-radius:7px}
 
   <button id="jump" class="jump" type="button" hidden>Nové zprávy dole</button>
 
-  <footer class="bar">
-    <div id="field" class="field">
-      <textarea id="input" rows="1" maxlength="4000" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" aria-label="Zpráva pro tvora" placeholder="Co mám najít nebo udělat?"></textarea>
-      <button id="send" class="send" type="button" aria-label="Poslat" title="Poslat (Enter)" disabled>
-        <svg class="i-send" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 13V3.5M3.8 7.4 8 3.2l4.2 4.2"/></svg>
-        <svg class="i-stop" viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg>
-      </button>
-    </div>
-    <p id="hint" class="hint" hidden></p>
-  </footer>
 
   <section class="site" aria-label="Sociální sítě">
     <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
     <p id="siteN" class="site-n">Tvor projde sítě a připraví komentáře a odpovědi. Ven jdou až po tvém Odeslat. Esc ho zastaví.</p>
+    <p id="siteSum" class="site-sum" role="button" tabindex="0" title="Upravit v Klonech"></p>
     <div id="siteC" class="site-c" role="group" aria-label="Co Tvor na sítích dělá">
       <span class="site-cl">dělá</span>
       <button class="site-tg" type="button" data-co="komentovat" aria-pressed="false" title="Komentuje cizí příspěvky z oboru">Komentuje</button>
@@ -689,14 +793,7 @@ section.live .mark{border-radius:7px}
       <button class="site-tg" type="button" data-co="facebook" aria-pressed="false">Facebook</button>
       <button class="site-tg" type="button" data-co="instagram" aria-pressed="false">Instagram</button>
       <button class="site-tg" type="button" data-co="tiktok" aria-pressed="false">TikTok</button>
-      <button id="siteKlony" class="site-tg" type="button" aria-pressed="false" hidden title="Každá síť ve vlastním okně najednou">Klony (sítě najednou)</button>
     </div>
-    <details id="siteU" class="site-u">
-      <summary>Účty · přihlášení <span id="siteUs"></span></summary>
-      <p class="site-w">Tvor se na sítě přihlásí sám. Jméno a heslo se uloží jen do Klíčenky tohoto Macu (ne do souboru ani do prohlížeče). Hesla z prohlížečů Tvor nikdy nečte. Když síť chce kód z SMS nebo captchu, řekne ti.</p>
-      <div id="siteUL"></div>
-      <p id="siteUn" class="site-w" role="status"></p>
-    </details>
     <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
     <div id="siteQ" class="site-q" hidden>
       <div class="sec-h site-h"><span>K odeslání</span><span id="siteQn"></span></div>
@@ -705,6 +802,29 @@ section.live .mark{border-radius:7px}
     <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
     <div id="siteL" class="site-l" role="log" aria-live="polite"></div>
     <p id="siteE" class="site-e">Zatím nic. Co najde a napíše, se bude skládat sem.</p>
+  </section>
+
+  <section class="site klony" aria-label="Klony">
+    <div class="site-top"><span>Klony</span><button id="siteKlony" class="site-tg kl-all" type="button" aria-pressed="false" title="Každá síť ve vlastním okně Chromu najednou">Najednou ve vlastních oknech</button></div>
+    <p class="site-n">Každá síť má svého klona: vlastní okno, vlastního panáčka a vlastní práci. Ven nic nejde bez tvého Odeslat.</p>
+    <div id="klL"></div>
+    <p id="klE" class="site-e">Načítám…</p>
+  </section>
+
+  <section class="site ucty" aria-label="Účty a propojení">
+    <div class="site-top"><span>Účty a propojení</span><span id="siteUs" class="site-acc"></span></div>
+    <p class="site-n">Hesla jen v Klíčence tohoto Macu. Hesla z prohlížečů Tvor nikdy nečte. Google, banky a kódy z SMS: „Přihlásit v okně“ – přihlásíš se sám v Tvorově Chromu a on si to zapamatuje.</p>
+    <div id="ucDop" class="uc-dop" hidden></div>
+    <div id="siteUL"></div>
+    <details id="ucAdd" class="site-u">
+      <summary>+ Přidat web nebo aplikaci</summary>
+      <div class="site-ur">
+        <input id="ucNazev" class="site-ui" type="text" placeholder="název (např. Shopify)" autocomplete="off" spellcheck="false">
+        <input id="ucUrl" class="site-ui" type="text" placeholder="adresa přihlášení (https://…)" autocomplete="off" spellcheck="false">
+        <button id="ucPridat" class="site-tg" type="button">Přidat</button>
+      </div>
+    </details>
+    <p id="siteUn" class="site-w" role="status"></p>
   </section>
 </div>
 
@@ -1278,6 +1398,64 @@ section.live .mark{border-radius:7px}
     if (links.firstChild) row.appendChild(links);
     return row;
   }
+
+  // ------------------------------------------------------------------ průvodce prvním spuštěním
+  function setupCard(m) {
+    var kroky = Array.isArray(m.kroky) ? m.kroky : [], b = S.pv, i, k, row, mark, t, btn, hot = 0, cur = null, zbyva = 0;
+    if (m.close) { if (b) { b.box.remove(); S.pv = null; } return; }
+    if (!b) {
+      b = { box: el('section', 'pv') };
+      b.box.setAttribute('role', 'dialog'); b.box.setAttribute('aria-label', 'První spuštění');
+      var top = el('div', 'pv-top');
+      top.appendChild(el('h2', 'pv-h', '> První spuštění'));
+      b.sub = el('p', 'pv-s'); top.appendChild(b.sub);
+      b.bar = el('div', 'pv-bar'); b.fill = el('i'); b.bar.appendChild(b.fill); top.appendChild(b.bar);
+      b.list = el('div', 'pv-l');
+      var foot = el('div', 'pv-foot');
+      b.later = el('button', 'pv-later', 'Později'); b.later.type = 'button';
+      b.go = el('button', 'pv-go', 'Hotovo – začít'); b.go.type = 'button';
+      b.later.addEventListener('click', function () { post({ setup: { action: 'pozdeji' } }); });
+      b.go.addEventListener('click', function () { if (!b.go.disabled) post({ setup: { action: 'hotovo' } }); });
+      foot.appendChild(b.later); foot.appendChild(b.go);
+      b.box.appendChild(top); b.box.appendChild(b.list); b.box.appendChild(foot);
+      document.body.appendChild(b.box);
+      S.pv = b;
+    }
+    b.list.textContent = '';
+    for (i = 0; i < kroky.length; i++) {
+      k = kroky[i] || {};
+      var ok = k.hotovo === true || k.preskoceno;
+      if (ok) hot++;
+      if (k.nutny && k.hotovo === false) zbyva++;
+      row = el('div', 'pv-k' + (ok ? ' ok' : ''));
+      if (!ok && !cur && k.hotovo === false) { cur = row; row.classList.add('cur'); }
+      mark = el('span', 'pv-m', k.hotovo === true ? '[x]' : k.preskoceno ? '[-]' : k.hotovo === false ? '[ ]' : '[?]');
+      t = el('div', 'pv-t');
+      var n = el('div', 'pv-n', oneLine(k.nazev, 60));
+      if (!k.nutny) n.appendChild(el('small', null, 'volitelné'));
+      t.appendChild(n);
+      t.appendChild(el('div', 'pv-d', oneLine(k.stav_text || k.popis, 200)));
+      row.appendChild(mark); row.appendChild(t);
+      if (k.hotovo !== true && k.akce) {
+        btn = el('button', 'pv-b' + (cur === row ? '' : ' g'), oneLine(k.akce, 30)); btn.type = 'button';
+        btn.disabled = !!k.ceka;
+        (function (id, bt) { bt.addEventListener('click', function () { bt.disabled = true; post({ setup: { action: 'krok', krok: id } }); }); })(String(k.id || ''), btn);
+        var acts = el('div', 'pv-a'); acts.appendChild(btn); t.appendChild(acts);
+        if (!k.nutny && !k.preskoceno) {
+          var sk = el('button', 'pv-b g', 'Přeskočit'); sk.type = 'button';
+          (function (id) { sk.addEventListener('click', function () { post({ setup: { action: 'preskocit', krok: id } }); }); })(String(k.id || ''));
+          acts.appendChild(sk);
+        }
+      }
+      b.list.appendChild(row);
+    }
+    b.sub.textContent = oneLine(m.note || (zbyva ? 'Apple chce, abys oprávnění zapnul sám. Tvor otevře správné místo a sám pozná, že je hotovo.' :
+      'Všechno důležité je hotové.'), 240);
+    b.fill.style.width = (kroky.length ? Math.round(100 * hot / kroky.length) : 0) + '%';
+    b.go.disabled = zbyva > 0;
+    b.go.textContent = zbyva ? 'Zbývá ' + zbyva + ' ' + plural(zbyva, 'krok', 'kroky', 'kroků') : 'Hotovo – začít';
+  }
+
   function socialCard(m) {
     var on = !!m.on, run = !!m.running, items = Array.isArray(m.items) ? m.items : [], list = $('siteL'), seen = {}, i, row, go = $('siteGo');
     S.soc = m;
@@ -1299,6 +1477,7 @@ section.live .mark{border-radius:7px}
     });
     var kl = $('siteKlony');
     kl.hidden = typeof m.klony !== 'boolean'; kl.setAttribute('aria-pressed', m.klony ? 'true' : 'false'); kl.disabled = false;
+    klonyCard(m);
     siteQueue(Array.isArray(m.k_odeslani) ? m.k_odeslani : []);
     go.textContent = on ? '■ Zastavit' : '▶ Spustit'; go.classList.toggle('on', on); go.disabled = false;
     list.textContent = '';
@@ -1323,45 +1502,160 @@ section.live .mark{border-radius:7px}
     n = Math.max(0, Math.floor(Number(n) || 0));
     return n + ' ' + (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
   }
-  var UCTY = [['facebook', 'Facebook', 'e-mail nebo telefon'], ['instagram', 'Instagram', 'uživatel nebo e-mail'],
-              ['tiktok', 'TikTok', 'e-mail nebo uživatel']];
+  var UCTY_G = [['site', 'Sociální sítě'], ['posta', 'E-mail'], ['jine', 'Další weby a aplikace']];
   function uctyCard(m) {
-    var p = (m && m.prehled) || {}, list = $('siteUL'), n = 0;
+    var p = (m && m.prehled) || {}, list = $('siteUL'), n = 0,
+        kat = (m && Array.isArray(m.katalog) && m.katalog.length) ? m.katalog : [
+          { id: 'facebook', nazev: 'Facebook', skupina: 'site', napoveda: 'e-mail nebo telefon' },
+          { id: 'instagram', nazev: 'Instagram', skupina: 'site', napoveda: 'uživatel nebo e-mail' },
+          { id: 'tiktok', nazev: 'TikTok', skupina: 'site', napoveda: 'e-mail nebo uživatel' }],
+        grp = (m && Array.isArray(m.skupiny) && m.skupiny.length) ? m.skupiny : UCTY_G;
+    S.ucty = p; S.ucForm = {};
     list.textContent = '';
-    UCTY.forEach(function (u) {
-      var row = el('div', 'site-ur'), sit = u[0], login, heslo, b;
-      row.appendChild(el('b', '', u[1]));
-      function btn(label, cls, fn) { var e = el('button', 'site-tg' + (cls ? ' ' + cls : ''), label); e.type = 'button'; e.addEventListener('click', fn); row.appendChild(e); return e; }
-      function form() {
-        row.textContent = ''; row.appendChild(el('b', '', u[1]));
-        login = el('input', 'site-ui'); login.type = 'text'; login.placeholder = u[2]; login.autocomplete = 'off';
-        login.setAttribute('autocapitalize', 'off'); login.setAttribute('spellcheck', 'false'); login.setAttribute('aria-label', u[1] + ': ' + u[2]);
-        heslo = el('input', 'site-ui'); heslo.type = 'password'; heslo.placeholder = 'heslo'; heslo.autocomplete = 'new-password';
-        heslo.setAttribute('aria-label', u[1] + ': heslo');
-        row.appendChild(login); row.appendChild(heslo);
-        b = btn('Uložit', '', function () {
-          if (!trim(login.value) || !heslo.value) { $('siteUn').textContent = 'Vyplň jméno i heslo.'; return; }
-          b.disabled = true;
-          post({ ucty: { action: 'ulozit', sit: sit, login: trim(login.value), heslo: heslo.value } });
-          heslo.value = '';
-        });
-        heslo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); b.click(); } });
-      }
-      if (p[sit]) {
-        n++;
-        row.appendChild(el('span', 'ok', '✓ ' + oneLine(p[sit], 40)));
-        btn('Změnit', '', form);
-        btn('Smazat', '', function () { this.disabled = true; post({ ucty: { action: 'smazat', sit: sit } }); });
-      } else {
-        form();
-      }
-      list.appendChild(row);
+    grp.forEach(function (g) {
+      var xs = kat.filter(function (k) { return k && k.skupina === g[0]; });
+      if (!xs.length) return;
+      list.appendChild(el('div', 'uc-g', g[1]));
+      xs.forEach(function (u) {
+        var row = el('div', 'site-ur'), sit = String(u.id), name = oneLine(u.nazev, 30), login, heslo, b;
+        row.appendChild(el('b', '', name));
+        function btn(label, cls, fn) { var e = el('button', 'site-tg' + (cls ? ' ' + cls : ''), label); e.type = 'button'; e.addEventListener('click', fn); row.appendChild(e); return e; }
+        function okno() { btn('Přihlásit v okně', '', function () { this.disabled = true; post({ ucty: { action: 'okno', sit: sit } }); }); }
+        function form() {
+          row.textContent = ''; row.appendChild(el('b', '', name));
+          login = el('input', 'site-ui'); login.type = 'text'; login.placeholder = oneLine(u.napoveda, 40) || 'jméno'; login.autocomplete = 'off';
+          login.setAttribute('autocapitalize', 'off'); login.setAttribute('spellcheck', 'false'); login.setAttribute('aria-label', name + ': ' + login.placeholder);
+          heslo = el('input', 'site-ui'); heslo.type = 'password'; heslo.placeholder = 'heslo'; heslo.autocomplete = 'new-password';
+          heslo.setAttribute('aria-label', name + ': heslo');
+          row.appendChild(login); row.appendChild(heslo);
+          b = btn('Uložit', '', function () {
+            if (!trim(login.value) || !heslo.value) { $('siteUn').textContent = 'Vyplň jméno i heslo.'; return; }
+            b.disabled = true;
+            post({ ucty: { action: 'ulozit', sit: sit, login: trim(login.value), heslo: heslo.value } });
+            heslo.value = '';
+          });
+          heslo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); b.click(); } });
+          try { login.focus(); } catch (e) {}
+        }
+        S.ucForm[sit] = function () { form(); try { row.scrollIntoView({ block: 'center' }); } catch (e) {} };
+        if (p[sit]) {
+          n++;
+          row.appendChild(el('span', 'ok', '✓ ' + oneLine(p[sit], 40)));
+          btn('Změnit', '', form);
+          btn('Smazat', '', function () { this.disabled = true; post({ ucty: { action: 'smazat', sit: sit } }); });
+        } else {
+          row.appendChild(el('span', 'ok', '–'));
+          btn('Heslo…', '', form);
+          okno();
+        }
+        if (u.skupina === 'jine') btn('Odebrat', '', function () { this.disabled = true; post({ ucty: { action: 'odebrat', sit: sit } }); });
+        list.appendChild(row);
+      });
     });
-    $('siteUs').textContent = n ? n + '/3 uloženo' : 'nic uloženo';
+    $('siteUs').textContent = n ? n + ' ' + plural(n, 'uložený', 'uložené', 'uložených') : 'nic uloženo';
+    dopCard(m && m.doporuceni);
     $('siteUn').textContent = oneLine(m && m.note, 200);
-    if (m && m.otevri) { openPart('site', true); $('siteU').open = true; }
+    if (m && m.otevri) openPart('ucty', true);
+    if (S.soc) klonyCard(S.soc);
     sizeUp();
   }
+  function dopCard(d) {                  // Co ještě chybí pro tenhle typ podnikání (Tvor to ví sám)
+    var box = $('ucDop'), badge = $('ucBadge');
+    box.textContent = '';
+    if (!d || !Array.isArray(d.polozky)) { box.hidden = true; badge.hidden = true; return; }
+    box.hidden = false;
+    var h = el('div', 'uc-dh');
+    h.appendChild(el('span', 'uc-dt', d.hotovo >= d.celkem ? 'Máš všechno' : 'Co ještě chybí'));
+    var sel = el('select', 'kl-sel uc-ds');
+    sel.setAttribute('aria-label', 'Typ podnikání');
+    var oa = el('option', '', 'Podle popisu: ' + oneLine(d.nazev, 40)); oa.value = 'auto'; if (d.auto) oa.selected = true; sel.appendChild(oa);
+    (d.typy || []).forEach(function (t) { var o = el('option', '', oneLine(t[1], 40)); o.value = t[0]; if (!d.auto && t[0] === d.typ) o.selected = true; sel.appendChild(o); });
+    sel.addEventListener('change', function () { post({ ucty: { action: 'typ', typ: sel.value } }); });
+    h.appendChild(sel);
+    h.appendChild(el('span', 'uc-dn', d.hotovo + '/' + d.celkem));
+    box.appendChild(h);
+    d.polozky.forEach(function (it) {
+      var r = el('div', 'uc-di' + (it.hotovo ? ' ok' : ''));
+      r.appendChild(el('i', '', it.hotovo ? '✓' : '○'));
+      r.appendChild(el('span', '', oneLine(it.text, 80)));
+      if (!it.hotovo && it.akce) {
+        var a = it.akce, b = el('button', 'site-tg', a.open === 'klony' ? 'Zapnout' : a.open === 'obchod' ? 'Vyplnit' : 'Připojit');
+        b.type = 'button';
+        b.addEventListener('click', function () {
+          if (a.ucet && S.ucForm && S.ucForm[a.ucet]) S.ucForm[a.ucet]();
+          else if (a.web) { b.disabled = true; post({ ucty: { action: 'pridat', nazev: a.web[0], url: a.web[1] } }); }
+          else if (a.open === 'klony') openPart('klony', true);
+          else if (a.open === 'obchod') { openPart('chat', true); $('shop').click(); }
+        });
+        r.appendChild(b);
+      }
+      box.appendChild(r);
+    });
+    var miss = d.celkem - d.hotovo;
+    badge.textContent = String(miss); badge.hidden = !miss; badge.title = 'Pro tvůj typ podnikání ještě chybí ' + miss;
+  }
+  $('ucPridat').addEventListener('click', function () {
+    var nz = trim($('ucNazev').value), u = trim($('ucUrl').value);
+    if (!nz || !u) { $('siteUn').textContent = 'Vyplň název i adresu.'; return; }
+    post({ ucty: { action: 'pridat', nazev: nz, url: u } });
+    $('ucNazev').value = ''; $('ucUrl').value = ''; $('ucAdd').open = false;
+  });
+
+  // ------------------------------------------------------------------ KLONY: každá síť svůj klon
+  var SIT_N = { facebook: 'Facebook', instagram: 'Instagram', tiktok: 'TikTok' };
+  var CIN = [['komentovat', 'Komentuje'], ['sledovat', 'Sleduje'], ['lajkovat', 'Lajkuje'], ['odpovidat', 'Odpovídá'], ['prispevky', 'Příspěvky']];
+  function klonyCard(m) {
+    var kn = m.klony_nast || {}, site = kn.site || {}, skiny = Array.isArray(kn.skiny) ? kn.skiny : [], c = m.cinnosti || {},
+        list = $('klL'), sum = [];
+    list.textContent = '';
+    Object.keys(SIT_N).forEach(function (sit) {
+      var k = site[sit] || {}, on = !!c[sit], cin = k.cinnosti || {}, box = el('div', 'kl' + (on ? '' : ' off'));
+      var h = el('div', 'kl-h'), sw = el('button', 'site-tg kl-sw', on ? 'Zapnuto' : 'Vypnuto');
+      h.appendChild(el('span', 'kl-n', SIT_N[sit]));
+      var ucet = (S.ucty && S.ucty[sit]) || k.ucet;
+      var a = el('span', 'kl-a' + (ucet ? '' : ' lnk'), ucet ? oneLine(ucet, 40) : 'bez účtu – přidat v Účtech');
+      if (!ucet) a.addEventListener('click', function () { openPart('ucty', true); });
+      h.appendChild(a);
+      sw.type = 'button'; sw.setAttribute('aria-pressed', on ? 'true' : 'false');
+      sw.addEventListener('click', function () { sw.disabled = true; post({ social: { action: 'cinnost', co: sit, on: !on } }); });
+      h.appendChild(sw); box.appendChild(h);
+      var body = el('div', 'kl-b');
+      if (skiny.length) {                 // panáček: jeden rozbalovací seznam, druhy po skupinách (barvy uvnitř)
+        var r1 = el('div', 'site-c'); r1.appendChild(el('span', 'site-cl', 'panáček'));
+        var sel = el('select', 'kl-sel'), groups = {}, order = [];
+        sel.setAttribute('aria-label', SIT_N[sit] + ': panáček');
+        skiny.forEach(function (sk) {
+          var fam = String(sk.id).split('-')[0];
+          if (!groups[fam]) { groups[fam] = el('optgroup'); groups[fam].label = oneLine(fam.charAt(0).toUpperCase() + fam.slice(1), 20); order.push(fam); }
+          var o = el('option', '', oneLine(sk.name, 30)); o.value = sk.id; if (k.skin === sk.id) o.selected = true;
+          groups[fam].appendChild(o);
+        });
+        order.forEach(function (f) { sel.appendChild(groups[f]); });
+        sel.addEventListener('change', function () { post({ social: { action: 'klon_skin', sit: sit, skin: sel.value } }); });
+        r1.appendChild(sel);
+        body.appendChild(r1);
+      }
+      var r2 = el('div', 'site-c'); r2.appendChild(el('span', 'site-cl', 'dělá'));
+      CIN.forEach(function (ci) {
+        if (ci[0] === 'prispevky' && sit !== 'facebook') return;
+        var t = el('button', 'site-tg', ci[1]), v = !!cin[ci[0]]; t.type = 'button';
+        t.setAttribute('aria-pressed', v ? 'true' : 'false');
+        t.addEventListener('click', function () { t.disabled = true; post({ social: { action: 'cinnost', co: ci[0], on: !v, sit: sit } }); });
+        r2.appendChild(t);
+      });
+      body.appendChild(r2);
+      box.appendChild(body);
+      list.appendChild(box);
+      var skn = (skiny.filter(function (x) { return x.id === k.skin; })[0] || {}).name;
+      if (on) sum.push(SIT_N[sit] + (skn ? ' (' + skn + ')' : ''));
+    });
+    $('klE').hidden = true;
+    var ss = $('siteSum'); ss.textContent = '';
+    ss.appendChild(el('b', '', sum.length ? sum.join(' · ') : 'Žádná síť není zapnutá'));
+    ss.appendChild(txt(m.klony ? ' · klony najednou' : ' · jeden Tvor postupně'));
+    ss.appendChild(txt('  › upravit v Klonech'));
+  }
+  $('siteSum').addEventListener('click', function () { openPart('klony', true); });
   function siteQueue(xs) {
     var box = $('siteQ'), list = $('siteQL'), i, live = 0;
     list.textContent = '';
@@ -1460,6 +1754,7 @@ section.live .mark{border-radius:7px}
     Array.prototype.forEach.call(document.querySelectorAll('.chip[data-task]'), function (c) { c.disabled = busyNow || S.keyMode; });
     liveL.textContent = S.ask ? 'Ptám se' : S.computer ? 'Ovládám počítač' : busyNow ? 'Právě dělám' : 'Připraven';
     if (!busyNow && !S.ask && !trim(liveT.textContent)) liveT.textContent = 'Čekám na úkol.';
+    openChatBtn();
   }
   function setBusy(on) {
     S.busy = !!on;
@@ -1578,11 +1873,14 @@ section.live .mark{border-radius:7px}
   function openPart(name, on) {
     var cls = 'open-' + name, tab = document.querySelector('.tab[data-open=' + name + ']');
     if (on == null) on = !den.classList.contains(cls);
-    if (on) { den.classList.remove('open-presets'); den.classList.remove('open-prefs'); den.classList.remove('open-site'); if (name !== 'chat') den.classList.remove('open-chat'); }
+    if (on) { ['presets', 'prefs', 'site', 'klony', 'ucty'].forEach(function (p) { if (p !== name) den.classList.remove('open-' + p); }); if (name !== 'chat') den.classList.remove('open-chat'); }
     den.classList.toggle(cls, on);
+    if (on && name === 'chat') den.classList.remove('open-presets');
     var sa = document.querySelector('.act[data-act=site]');
     if (sa) sa.setAttribute('aria-expanded', den.classList.contains('open-site') ? 'true' : 'false');
-    if (on && name === 'site') post({ social: { action: 'refresh' } });
+    if (on && (name === 'site' || name === 'klony')) post({ social: { action: 'refresh' } });
+    if (on && name === 'ucty') post({ ucty: { action: 'nacti' } });
+    openChatBtn();
     Array.prototype.forEach.call(document.querySelectorAll('.tab[data-open]'), function (b) {
       b.setAttribute('aria-expanded', den.classList.contains('open-' + b.getAttribute('data-open')) ? 'true' : 'false');
     });
@@ -1590,6 +1888,15 @@ section.live .mark{border-radius:7px}
     sizeUp();
   }
   S.openPart = openPart;
+  function openChatBtn() {
+    var b = $('openChat'); if (!b) return;
+    b.hidden = !feed.firstChild || den.classList.contains('open-chat');
+  }
+  $('openChat').addEventListener('click', function () { openPart('chat', true); });
+  document.querySelector('section.live').addEventListener('click', function (e) {
+    if (e.target.closest('button')) return;
+    if (feed.firstChild || S.busy || S.ask) openPart('chat');
+  });
   Array.prototype.forEach.call(document.querySelectorAll('.tab[data-open]'), function (b) {
     b.addEventListener('click', function () { openPart(b.getAttribute('data-open')); });
   });
@@ -1622,6 +1929,7 @@ section.live .mark{border-radius:7px}
       addMe(text);
       S.busy = true;                       // until the host says busy=false (no double sends)
       post({ task: text });
+      openPart('chat', true);              // výsledek hned pod příkazovou řádkou
     }
     input.value = ''; say(''); grow(); render(); focusInput();
   }
@@ -1652,6 +1960,7 @@ section.live .mark{border-radius:7px}
         case 'queue': queueCard(m); break;
         case 'social': socialCard(m); break;
         case 'ucty': uctyCard(m); break;
+        case 'setup': setupCard(m); break;
         case 'ask': if (S.openPart) S.openPart('chat', true); ask(m); break;
         case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
         case 'focus': focusInput(); break;
@@ -1673,7 +1982,6 @@ section.live .mark{border-radius:7px}
   sendBtn.addEventListener('click', function () { if (canStop()) stop(); else submit(); });
   $('gear').addEventListener('click', function () { post({ settings: true }); });
   $('skin').addEventListener('click', function () { post({ locker: true }); });
-  $('skinTab').addEventListener('click', function () { post({ locker: true }); });
   $('shop').addEventListener('click', function () {
     if (S.biz && S.biz.box.parentNode) { feed.appendChild(S.biz.box); settle(true); }
     if (!S.busy) post({ biz: { open: true } });
