@@ -150,5 +150,13 @@ ok(len(dosly) == 2, "boční vlákno vyřídí kliky hned (hlavní smyčka můž
 ok(ov_.inbox.qsize() == 1, "co boční vlákno nevyřídí, jde do hlavní fronty")
 ok("setupCard({ close: true })" in h, "průvodce jde zavřít vždy hned (Později / Hotovo)")
 
+# záznam 17. 12.: tvor pod kurzorem chytal klik na cookie tlačítko, rámečky klonů dělaly čáry, průvodce ležel přes okna
+ok("_prisel_pod_mys()" in src_ov and "def _prisel_pod_mys" in src_ov, "tvor, který přijde pod myš, klik propustí")
+ok("box = [(x, y), (x + w, y)" not in src_ov and "rohy = (" in src_ov, "klon má jen rohy, žádné čáry přes okna")
+ok("r[1] - 22.0 * s" in src_ov, "maskot klona sedí nad oknem, ne přes karty")
+src_ag = open(os.path.join(os.path.dirname(den_ui.__file__), "agent.py"), encoding="utf-8").read()
+ok('pv["schovany"] = "klony"' in src_ag and 'self.overlay.send("uhni")' in src_ag, "při přihlašování průvodce i Doupě uhnou")
+ok('"uhni"' in src_ov.split("PANEL_CMDS")[1][:400], "overlay zná povel uhni")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
