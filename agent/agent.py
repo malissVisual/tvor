@@ -1582,6 +1582,12 @@ class Overlay:
 
     def status(self, text):
         self.send("status", text=str(text)[:300])
+        if getattr(self, "task_active", False):
+            try:
+                import prace
+                prace.krok(text)
+            except Exception:
+                pass
 
     def answer(self, text, sources=None):
         self.send("answer", text=text, sources=list(sources or []))
@@ -5493,9 +5499,23 @@ class App:
                 pv["schovany"] = "klony"
                 self.overlay.send("setup", close=True)
             self.overlay.send("uhni")
+        import prace
+        konec_hlidace = threading.Event()
+
+        def hlidej_klony():                        # „Teď dělám“ v Doupěti podle stavu klonů
+            while not konec_hlidace.wait(2.0):
+                try:
+                    stavy = [(k.sit, "prihlasit" if (k.prihlasit and k.stav in ("start", "prihlasit")) else k.stav)
+                             for k in list(hejno.klony)]
+                    if stavy:
+                        prace.nastav(*prace.klony_veta(stavy))
+                except Exception as e:
+                    dlog("[prace]", repr(e)[:120])
+        threading.Thread(target=hlidej_klony, daemon=True, name="prace-klony").start()
         try:
             hejno.kolo(self.client, rt, site, kolo_klona, argumenty=argumenty, prohlizece=kde)
         finally:
+            konec_hlidace.set()
             self._klony_prihlasuji = False
             pv = getattr(self, "_pv", None)
             if pv and pv.get("schovany") == "klony":      # klony skončily → průvodce zpátky
@@ -5852,6 +5872,10 @@ class App:
         self.spider.mood("focused")
         plain = False                              # běžný úkol (ne příkaz) → paměť rozpracovaného úkolu
         self._task_t0 = time.monotonic()
+        import prace
+        if prace.posli is None:
+            prace.posli = lambda d: self.overlay.send("prace", **d)
+        prace.zacni(task)
         try:
             try:
                 kl = KL.prikaz(task)               # „klony“, „klony stop“, „klony zpráva“
@@ -5948,6 +5972,10 @@ class App:
             if CA.STOP.is_set():
                 self.overlay.send("stop")          # zrušit zbylé animace chapadel
             CA.clear_stop()
+        try:
+            prace.konec((self.answer or {}).get("answer") if self.answer else (self.error or "zastaveno"))
+        except Exception:
+            pass
         self.spider.mood("happy" if self.answer else ("neutral" if self.stopped else "confused"))
         self._mood_reset = time.monotonic() + MOOD_HOLD
         self.tasks_done += 1

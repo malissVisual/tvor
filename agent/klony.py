@@ -860,6 +860,11 @@ def ohlas_klona(klon, text):
         klon.spider.overlay.send("klon", ulovek=str(text)[:90])
     except Exception:
         pass
+    try:
+        import prace
+        prace.krok("%s: %s" % ((getattr(klon, "jmeno", "") or "Klon").capitalize(), text))
+    except Exception:
+        pass
 
 
 def jeste_kolo(socialni, sit, do, trvalo, t=None, ted=None):

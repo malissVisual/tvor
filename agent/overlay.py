@@ -58,10 +58,10 @@ FPS = 60.0
 PANEL_W, PANEL_H = 400.0, 300.0
 PANEL_CMDS = ("need_key", "status", "answer", "busy", "panel",
               "confirm", "confirm_close", "computer", "permissions", "settings", "ask", "ask_close", "biz",
-              "note", "user", "queue", "social", "ucty", "setup", "uhni")
+              "note", "user", "queue", "social", "ucty", "setup", "uhni", "prace")
 # the den (DenPanel): commands the HTML page renders itself ("status" reaches it through set_status)
 DEN_CMDS = ("answer", "busy", "need_key", "ask", "ask_close", "computer", "note", "user", "biz", "queue", "social",
-            "setup")
+            "setup", "prace")
 DEN_W, DEN_H = 440.0, 620.0
 DEN_MIN_W, DEN_MIN_H = 340.0, 420.0
 DEN_BG = (0.027, 0.035, 0.043, 1.0)             # the page's own background (#07090b): no white flash
@@ -955,6 +955,9 @@ class Panel:
                 self.win.orderBack_(None)
             except Exception:
                 pass
+            return
+        if c == "prace":                      # „Teď dělám“ – kreslí jen doupě, tady se jen pamatuje
+            self.prace_msg = m
             return
         if c == "setup":                      # průvodce prvním spuštěním: kreslí ho jen doupě (bez WebKitu nativní okno)
             self.setup_msg = None if m.get("close") else m
@@ -1895,6 +1898,8 @@ class DenPanel(Panel):
             self.den_send(self.social)
         if getattr(self, "setup_msg", None):     # (ne self.setup – to je metoda Panel.setup)
             self.den_send(self.setup_msg)
+        if getattr(self, "prace_msg", None):     # „Teď dělám“ po znovunačtení stránky
+            self.den_send(self.prace_msg)
 
     # --- page -> agent ------------------------------------------------------------------------------
     def den_trusted(self):

@@ -624,6 +624,13 @@ section.live{padding-right:150px !important;cursor:default}
 .uc-de{display:flex;gap:6px;margin:0 0 6px 22px}
 .uc-de input{flex:1 1 auto;min-width:0;padding:5px 8px;border-radius:6px;border:0;outline:0;background:rgba(255,255,255,.07);color:var(--bone);font:400 12px/1.3 var(--mono)}
 .uc-de input:focus{box-shadow:0 0 0 1px rgba(255,255,255,.6)}
+section.live .live-k,section.live .live-d{grid-column:1 / -1;margin-right:-140px}
+.den.prace-on .live-t{-webkit-line-clamp:3;max-height:4.1em}
+.live-k{list-style:none;margin:8px 0 0;padding:0;font:400 11px/1.45 var(--mono);color:var(--mist)}
+.live-k li{position:relative;padding-left:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.live-k li::before{content:'✓';position:absolute;left:0;color:#fff}
+.live-k[hidden],.live-d[hidden]{display:none}
+.live-d{margin-top:6px;font:400 11px/1.4 var(--mono);color:var(--dim)}
 .qa[hidden]{display:none !important}
 .qa{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:30px !important;padding:0 8px !important;min-width:0}
 .actions.quick .act[hidden]{display:none !important}
@@ -738,6 +745,8 @@ details.grp .site-ur:first-of-type{border-top:0}
 
     <div class="live-l"><i></i><span id="liveL">Připraven</span></div>
     <div class="live-t" id="liveT">Čekám na úkol.</div>
+    <ul class="live-k" id="liveK" hidden></ul>
+    <div class="live-d" id="liveD" hidden></div>
     <button id="clr" class="clr" type="button" hidden>Zpět na menu</button>
   </section>
   <nav class="actions quick" aria-label="Rychlé ovládání">
@@ -1698,6 +1707,19 @@ details.grp .site-ur:first-of-type{border-top:0}
     document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !xm.hidden) zavri(); });
     $('probudit').addEventListener('click', function () { post({ action: 'probudit' }); });
   })();
+  function pracePanel(m) {                // „Teď dělám“: jedna lidská věta, poslední hotové kroky, co bude dál
+    S.prace = m || null;
+    den.classList.toggle('prace-on', !!(m && m.ted));
+    var k = $('liveK'), d = $('liveD');
+    k.textContent = '';
+    if (m && m.ted) liveT.textContent = m.ted;
+    var kroky = (m && Array.isArray(m.kroky)) ? m.kroky.slice(-4) : [];
+    kroky.forEach(function (t) { k.appendChild(el('li', '', oneLine(t, 110))); });
+    k.hidden = !kroky.length;
+    d.textContent = (m && m.dal) ? 'Dál: ' + oneLine(m.dal, 140) : '';
+    d.hidden = !(m && m.dal);
+    sizeUp();
+  }
   function ztlumeno(on) {
     den.classList.toggle('ztlumeno', !!on);
     $('probudit').hidden = !on;
@@ -2056,7 +2078,10 @@ details.grp .site-ur:first-of-type{border-top:0}
       switch (m.cmd) {
         case 'status': var st = oneLine(String(m.text == null ? '' : m.text).replace(/\*\*|__|`|^#+\s*/g, '').replace(/\s*[:：]\s*$/, ''), 300);
           var cut = st.search(/[a-zá-ž)][.!?](\s|$)/i); if (cut > 20 && cut < st.length - 2) st = st.slice(0, cut + 2);
-          st = oneLine(st, 120); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
+          st = oneLine(st, 120); statusText.textContent = st; statusText.title = st;
+          if (!(S.prace && S.prace.ted)) liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.');
+          break;
+        case 'prace': pracePanel(m); break;
         case 'settings': setPrefs(m.values); if (m.policy) setPolicy(m.policy); break;
         case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat' : 'Schovat'; break;
         case 'user': if (S.openPart) S.openPart('chat', true);
