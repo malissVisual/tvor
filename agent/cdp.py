@@ -306,13 +306,24 @@ class NeniZapnuto(CDPError):
     """Majitelův Chrome neběží, nebo v něm není zapnuté vzdálené ladění."""
 
 
+PORT_CHYBA = [""]          # proč se DevToolsActivePort nepřečetl (do logu a majiteli)
+
+
 def _port_soubor(slozka):
     """DevToolsActivePort: 1. řádek port, 2. řádek cesta WebSocketu prohlížeče."""
+    PORT_CHYBA[0] = ""
     try:
         with open(os.path.join(slozka, "DevToolsActivePort"), encoding="utf-8") as f:
             radky = [r.strip() for r in f.read().splitlines()]
         return int(radky[0]), (radky[1] if len(radky) > 1 and radky[1].startswith("/") else None)
-    except (OSError, ValueError, IndexError):
+    except PermissionError as e:              # macOS soukromí: Tvor nesmí číst data Chromu
+        PORT_CHYBA[0] = "nesmím číst data Chromu (%s)" % e
+        return None, None
+    except FileNotFoundError:
+        PORT_CHYBA[0] = "ladění v Chromu není zapnuté (DevToolsActivePort chybí)"
+        return None, None
+    except (OSError, ValueError, IndexError) as e:
+        PORT_CHYBA[0] = "DevToolsActivePort: %s" % e
         return None, None
 
 
@@ -369,6 +380,8 @@ class Prohlizec:
         port, cesta = _port_soubor(self.profil)
         if port and self._pripoj(port, cesta):
             return self
+        if self.majitel and port is None and PORT_CHYBA[0].startswith("nesmím") and self._pripoj(9222, None):
+            return self                       # soubor nejde číst, ale ladění běží na výchozím portu
         if self.majitel:
             raise NeniZapnuto("Chrome neběží, nebo v něm není zapnuté vzdálené ladění. " + NAVOD)
         exe = self.exe or najdi_chrome()

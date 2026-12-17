@@ -4973,8 +4973,11 @@ class App:
             sm = m.get("social") if isinstance(m.get("social"), dict) else {}
             if sm.get("action") == "klony":        # přepínač „Klony (sítě najednou)“
                 (KL.zapni if sm.get("on") else KL.vypni)()
-                socialni.ukaz(self.spider, "Klony zapnuté – sítě poběží najednou." if sm.get("on") else
-                              "Klony vypnuté – sítě dělá jeden Tvor.")
+                if sm.get("on") and self.client is not None:     # zapnuto = klony vylezou hned, ne až v dalším kole
+                    socialni.ukaz(self.spider, "Klony vylézají…")
+                    ov.inbox.put({"task": "klony"})
+                else:
+                    socialni.ukaz(self.spider, "Klony vypnuté – sítě dělá jeden Tvor.")
                 return True
             try:
                 r = socialni.z_okna(m.get("social"), self.spider)
@@ -5043,7 +5046,12 @@ class App:
         if name == "odesli":
             return self.klony_odesli()
         KL.zapni()
-        return self.klony_kolo(start=True)
+        nove = KL.zapni_site(socialni)            # výslovně pustil klony: každá síť svého klona
+        r = self.klony_kolo(start=True)
+        if nove and isinstance(r, dict):
+            r["answer"] = str(r.get("answer") or "") + "\n\n- V SÍTÍCH jsem zapnul: %s (vypneš je tam přepínačem)." % \
+                ", ".join(KL.JMENA.get(s_, s_).capitalize() for s_ in nove)
+        return r
 
     def klony_kolo(self, start=False):
         """Kolo Sociálních sítí v klonech: na každou zapnutou síť jeden klon, všichni najednou."""
@@ -5059,10 +5067,15 @@ class App:
         chrome, susenky = self._klony_chrome()
         kde = KL.rozhodni(site, susenky, chrome is not None)
         pozn = self._klony_prihlaseni(chrome, kde)
-        site = [s_ for s_ in site if kde.get(s_) in ("chrome", "safari")]
+        site = [s_ for s_ in site if kde.get(s_) in ("chrome", "safari", "prihlasit")]
         if not site:
             return {"answer": "### Klony\n" + "\n".join("- " + p_ for p_ in pozn), "sources": []}
         if len(site) == 1 and kde[site[0]] == "safari":    # jen Facebook v Safari: to zvládne Tvor sám
+            if chrome is None:
+                pozn.insert(0, "Neklonuju se: klony potřebují tvůj Chrome se zapnutým laděním (%s)."
+                            % (getattr(self, "_chrome_chyba", "") or "nepřipojil jsem se"))
+            self.overlay.send("note", text="Klony: " + " ".join(pozn))
+            dlog("[klony] jen jeden Tvor v Safari:", " | ".join(pozn)[:400])
             r = socialni.proved(("kolo", None), self.client, self.spider, run_task, POLICY, sit=site[0], **kw)
             if pozn and isinstance(r, dict):
                 r["answer"] = str(r.get("answer") or "") + "\n\n" + "\n".join("- " + p_ for p_ in pozn)
@@ -5084,7 +5097,15 @@ class App:
                 kw_["prohlizec"] = klon.prohlizec
             return kw_
 
-        hejno.kolo(self.client, rt, site, socialni.kolo, argumenty=argumenty, prohlizece=kde)
+        def kolo_klona(client, spider, run_task_, policy=None, sit=None, **kw_):
+            k = getattr(spider, "klon", None)
+            if k is not None and k.prihlasit and not self._klon_cekej_prihlaseni(k, chrome):
+                return {"answer": "%s: nepřihlásil ses, klon tentokrát nepracoval." % k.jmeno.capitalize(),
+                        "sources": []}
+            return socialni.kolo(client, spider, run_task_, policy=policy, sit=sit, **kw_)
+
+        dlog("[klony] pouštím:", ", ".join("%s=%s" % (s_, kde.get(s_)) for s_ in site))
+        hejno.kolo(self.client, rt, site, kolo_klona, argumenty=argumenty, prohlizece=kde)
         out = KL.souhrn(hejno)
         if pozn:
             out += "\n\n" + "\n".join("- " + p_ for p_ in pozn)
@@ -5135,44 +5156,71 @@ class App:
         if p is not None and p.br is not None and not p.br.mrtve:
             return p, KL.susenky_chromu(p)
         p = cdp.Prohlizec.majitele()
+        self._chrome_chyba = ""
         try:
             if not cdp._port_soubor(p.profil)[0]:
-                self._chrome_zapni_ladeni(p)
+                dlog("[klony] chrome:", cdp.PORT_CHYBA[0])
+                if not cdp.PORT_CHYBA[0].startswith("nesmím"):
+                    self._chrome_zapni_ladeni(p)
             self.overlay.send("note", text="Připojuju klony k tvému Chromu – v Chromu klikni na **Povolit**.")
             self.spider.say("V Chromu klikni na Povolit", nahlas=True)
             p.spust()
         except (Stop, SF.NotAllowed):
             raise
         except Exception as e:
-            dlog("[klony] chrome:", repr(e)[:300])
-            self.overlay.send("note", text="Klony: k Chromu se nepřipojím (%s)" % str(e)[:240])
+            self._chrome_chyba = (cdp.PORT_CHYBA[0] or str(e))[:200]
+            dlog("[klony] chrome:", repr(e)[:300], "|", cdp.PORT_CHYBA[0])
+            rada = ("macOS Tvorovi nedovolí číst data Chromu: Nastavení systému → Soukromí a zabezpečení → Plný přístup "
+                    "k disku → zapni Tvor (a Python)." if cdp.PORT_CHYBA[0].startswith("nesmím") else cdp.NAVOD)
+            self.overlay.send("note", text="Klony: k Chromu se nepřipojím (%s). %s" % (self._chrome_chyba, rada))
             return None, []
+        dlog("[klony] chrome připojený, port", p.port)
         self.chrome = p
         return p, KL.susenky_chromu(p)
 
     def _chrome_zapni_ladeni(self, p):
-        """Chrome neběží nebo nemá zapnuté vzdálené ladění: Tvor ho otevře na chrome://inspect a přepínač zapne
-        sám (jednou, skutečnou myší).  Pak čeká, až Chrome otevře port."""
+        """V Chromu není zapnuté vzdálené ladění: Tvor otevře chrome://inspect a řekne majiteli, kam kliknout.
+        Když majitel zrovna na Mac nesahá, zkusí přepínač zapnout sám.  Pak čeká, až Chrome otevře port."""
         if not D.IS_MAC:
             return
+        url = "chrome://inspect/#remote-debugging"
         try:
             subprocess.run(["/usr/bin/open", "-a", "Google Chrome"], timeout=20, capture_output=True)
-            time.sleep(2.5)
-            SF.osa('tell application "Google Chrome"\n activate\n if (count of windows) = 0 then make new window\n'
-                   ' set URL of active tab of front window to "chrome://inspect/#remote-debugging"\n end tell', timeout=20)
-            time.sleep(1.5)
+            time.sleep(2.0)
+            r = SF.osa('tell application "Google Chrome"\n activate\n if (count of windows) = 0 then make new window\n'
+                       ' set URL of active tab of front window to "%s"\n end tell' % url, timeout=20)
+            dlog("[klony] chrome://inspect otevřeno", str(r)[:120])
         except Exception as e:
             dlog("[klony] chrome://inspect:", repr(e)[:200])
-        if POLICY.can_see and self.client is not None:
-            self.spider.use_computer(self.client, (
-                "V okně Google Chrome je otevřená stránka chrome://inspect se sekcí Remote debugging. Zapni na ní "
-                "přepínač nebo zaškrtávací políčko, které povolí vzdálené ladění tohohle prohlížeče („Allow remote "
-                "debugging for this browser instance“, česky „Povolit vzdálené ladění…“). Nic jiného neměň. Když už "
-                "je zapnuté, nic nedělej."))
-        konec = time.monotonic() + 20
+            try:
+                subprocess.run(["/usr/bin/open", "-a", "Google Chrome", url], timeout=20, capture_output=True)
+            except Exception:
+                pass
+        self.overlay.send("note", text=("Klony potřebují v Chromu jednou zapnout ladění: na stránce chrome://inspect, "
+                                        "kterou jsem ti otevřel, zapni u **Remote debugging** přepínač. Pak se Chrome "
+                                        "zeptá – klikni na **Povolit**."))
+        self.spider.say("V Chromu zapni ladění a pak Povolit", nahlas=True)
+        klid = None
+        try:
+            klid = socialni.klid_s()
+        except Exception:
+            pass
+        if POLICY.can_see and self.client is not None and klid is not None and klid >= 20.0:
+            try:
+                self.spider.use_computer(self.client, (
+                    "V okně Google Chrome je otevřená stránka chrome://inspect se sekcí Remote debugging. Zapni na ní "
+                    "přepínač nebo zaškrtávací políčko, které povolí vzdálené ladění tohohle prohlížeče („Allow remote "
+                    "debugging for this browser instance“, česky „Povolit vzdálené ladění…“). Nic jiného neměň. Když už "
+                    "je zapnuté, nic nedělej."))
+            except (Stop, SF.NotAllowed):
+                raise
+            except Exception as e:
+                dlog("[klony] přepínač ladění:", repr(e)[:200])
+        konec = time.monotonic() + 180
         while time.monotonic() < konec and not cdp._port_soubor(p.profil)[0]:
             self.spider.check_quit()
             time.sleep(0.5)
+        dlog("[klony] po zapínání ladění:", cdp.PORT_CHYBA[0] or "port je")
 
     def _klony_prihlaseni(self, chrome, kde):
         """Sítě bez přihlášení v Chromu: otevřít přihlášení v okně na monitoru a říct to majiteli."""
@@ -5180,13 +5228,8 @@ class App:
         for s_, k in kde.items():
             jm = KL.JMENA.get(s_, s_).capitalize()
             if k == "prihlasit" and chrome is not None:
-                try:
-                    karta = chrome.vezmi_okno(KL.DOMENY[s_]) or chrome.nove_okno(KL.LOGIN[s_])
-                    karta.zavri()
-                except Exception as e:
-                    dlog("[klony] přihlášení:", repr(e)[:200])
-                pozn.append("%s: v Chromu nejsi přihlášený. Otevřel jsem ti přihlášení, přihlas se a příští kolo "
-                            "tam klon půjde sám." % jm)
+                pozn.append("%s: v Chromu nejsi přihlášený – klon ti ve svém okně otevřel přihlášení. Přihlas se, "
+                            "počká na tebe %d minut a pak začne." % (jm, KL.CEKAT_PRIHLASENI_S // 60))
             elif k == "safari" and chrome is not None:
                 pozn.append("%s v Chromu přihlášený není, klon pracuje v Safari a půjčuje si tvoji myš." % jm)
             elif k == "nejde":
@@ -5207,7 +5250,7 @@ class App:
             ch = hejno.chrome
             zab = [k.spider.sf.tid for k in hejno.klony if k.spider is not None and hasattr(k.spider.sf, "tid")]
             karta = ch.vezmi_okno(KL.DOMENY[klon.sit], zabrane=zab, rect=klon.rect) or \
-                ch.nove_okno(KL.UVOD[klon.sit], klon.rect)
+                ch.nove_okno((KL.LOGIN if klon.prihlasit else KL.UVOD)[klon.sit], klon.rect)
 
             def kurzor(x, y, ms, akce, karta=karta, ov=ov):
                 try:
@@ -5221,8 +5264,26 @@ class App:
             sp.sf = SF.Safari(rect=klon.rect)
         sp._wrap_wait(sp.sf)
         klon.na_stav = lambda k, ov=ov: ov.send("klon", stav=k.stav)
-        ov.send("klon", name=klon.jmeno, rect=list(klon.rect), stav="premysli")
+        ov.send("klon", name=klon.jmeno, rect=list(klon.rect), stav="prihlasit" if klon.prihlasit else "premysli")
         return sp
+
+    def _klon_cekej_prihlaseni(self, klon, chrome):
+        """Klon stojí u svého okna s přihlášením, dokud se majitel nepřihlásí (nejvýš CEKAT_PRIHLASENI_S)."""
+        klon.nastav("prihlasit")
+        konec = time.monotonic() + KL.CEKAT_PRIHLASENI_S
+        while time.monotonic() < konec:
+            klon.spider.check_quit()
+            if KL.prihlasen(KL.susenky_chromu(chrome), klon.sit):
+                dlog("[klony] přihlášeno:", klon.sit)
+                klon.prihlasit = False
+                klon.nastav("premysli")
+                try:
+                    klon.spider.sf.open(KL.UVOD[klon.sit])
+                except Exception:
+                    pass
+                return True
+            time.sleep(3.0)
+        return False
 
     def _klon_zrus(self, klon):
         """Klon se vrátí do Tvora: vyleze nahoru a zmizí.  Okno zůstává otevřené (je majitelovo)."""

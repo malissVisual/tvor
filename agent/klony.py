@@ -32,10 +32,11 @@ SITE = ("facebook", "instagram", "tiktok")
 JMENA = {"facebook": "FACEBOOK", "instagram": "INSTAGRAM", "tiktok": "TIKTOK"}
 DOMENY = {"facebook": "facebook.com", "instagram": "instagram.com", "tiktok": "tiktok.com"}
 MAX_KLONU = 3
+CEKAT_PRIHLASENI_S = 600          # klon u přihlášení počká na majitele nejvýš 10 minut
 POLE_POLITIKY = (("social_round", False), ("social_follow_until", 0.0), ("social_post_until", 0.0),
                  ("social_send_until", 0.0))
 STAVY = {"start": "vylézá", "premysli": "přemýšlí", "ceka": "čeká na myš", "ruce": "má myš",
-         "hotovo": "hotovo", "chyba": "chyba", "konec": "zastaveno"}
+         "hotovo": "hotovo", "chyba": "chyba", "konec": "zastaveno", "prihlasit": "přihlas se"}
 STOP_NAMES = ("TaskStopped", "UserQuit", "BrowserClosed", "StopRequested")
 
 
@@ -143,6 +144,24 @@ def susenky_chromu(prohlizec):
         return prohlizec.br.call("Storage.getCookies", timeout=15).get("cookies") or []
     except Exception:
         return []
+
+
+def zapni_site(socialni):
+    """Majitel pustil klony výslovně („klony“, přepínač): každá síť, kterou Sítě umí, dostane klona – zapne
+    síť na kartě SÍTĚ (co na ní klon dělá, dál rozhodují přepínače činností).  → nově zapnuté sítě"""
+    out = []
+    try:
+        cin = socialni.cinnosti()
+    except Exception:
+        return out
+    for s in umi_site(socialni)[:MAX_KLONU]:
+        if s in cin and not cin.get(s):
+            try:
+                socialni.nastav_cinnost(s, True)
+                out.append(s)
+            except Exception:
+                pass
+    return out
 
 
 def rozhodni(site, susenky, chrome_ok):
@@ -372,6 +391,7 @@ class Klon:
         self.jmeno = JMENA.get(sit, str(sit).upper())
         self.politika = KlonPolitika()
         self.prohlizec = "chrome"         # chrome = vlastní myš ve svém okně Chromu, safari = půjčuje si skutečnou
+        self.prihlasit = False            # síť v Chromu nemá přihlášení: klon otevře přihlášení a počká na majitele
         self.spider = None                # agent.Spider s vlastním overlayem a svým oknem
         self.stav = "start"
         self.vysledek = None
@@ -466,6 +486,8 @@ class Hejno:
         self.klony = [Klon(s, r, i) for i, (s, r) in enumerate(zip(site, rects))]
         for k in self.klony:
             k.prohlizec = (prohlizece or {}).get(k.sit, "chrome")
+            if k.prohlizec == "prihlasit":         # okno s přihlášením v Chromu, klon počká, až se majitel přihlásí
+                k.prohlizec, k.prihlasit = "chrome", True
             if self.politika is not None:
                 try:
                     import plocha_klona

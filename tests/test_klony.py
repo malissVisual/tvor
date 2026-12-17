@@ -146,6 +146,12 @@ ok("**FACEBOOK** – Tvor našel 2 příspěvky." in txt and "**TIKTOK**" in txt
    "souhrn: každá síť jednou, patička jednou")
 ok(KL.vlastni_pidy() == [], "po kole žádné běžící hejno")
 
+h = KL.Hejno(postav, zrus=zrus)
+kl = h.kolo(None, None, ["facebook", "instagram"], lambda c, sp, rt, policy=None, sit=None, **kw: {"answer": "ok"},
+            prohlizece={"facebook": "safari", "instagram": "prihlasit"})
+ok([(k.prohlizec, k.prihlasit) for k in kl] == [("safari", False), ("chrome", True)],
+   "síť bez přihlášení v Chromu dostane klona taky (okno s přihlášením, počká na majitele)")
+
 def kolo_chyba(client, spider, run_task, policy=None, sit=None, **kw):
     if sit == "instagram":
         raise RuntimeError("Instagram spadl")
@@ -258,6 +264,12 @@ ok(KL.zapnute_site(SO) == ["facebook", "instagram"], "zapnuté sítě z karty S�
 ok(KL.site_na_rade(SO, start=True) == ["facebook", "instagram"], "Spustit: obě sítě najednou")
 SO.nastav_cinnost("instagram", False)
 ok(KL.zapnute_site(SO) == ["facebook"], "vypnutý Instagram → bez klona")
+nove = KL.zapni_site(SO)
+ok(set(nove) == {"instagram", "tiktok"} and KL.zapnute_site(SO) == ["facebook", "instagram", "tiktok"],
+   "„klony“ výslovně: každá síť dostane klona (zapne Instagram a TikTok na kartě SÍTĚ)")
+ok(KL.zapni_site(SO) == [], "podruhé nic nového")
+SO.nastav_cinnost("instagram", False)
+SO.nastav_cinnost("tiktok", False)
 
 # ------------------------------------------------------------------------------- K odeslání: texty z klonů
 ok(KL.prikaz("klony odešli") == ("odesli", None), "„klony odešli“ = odeslat odkliknutý text v okně klona")
