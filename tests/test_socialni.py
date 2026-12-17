@@ -941,8 +941,6 @@ SO.zapni()
 HQ = "https://www.facebook.com/search/posts/?q=chov%20skotu"
 x = SO.pripravit("komentar", "facebook", HQ, "Deset robotů a jediný člověk na dojírně, to je změna.", autor="Zemědělec.cz",
                  o_cem="farma v Senožatech")
-kq = [q for q in SO.karta()["k_odeslani"] if q["id"] == x["id"]][0]
-ok("nevede přímo na příspěvek" in kq.get("proc", ""), "karta u staré položky upozorní, že odkaz nevede na příspěvek")
 sp = FakeSpider()
 SCHRANKA.clear(); OTEVRENO.clear()
 ok(SO.z_okna({"action": "odeslat", "id": x["id"]}, sp) == "odesli", "Odeslat jde kliknout")
@@ -953,6 +951,15 @@ ok(SO.polozka(x["id"])["stav"] == "rucne" and SCHRANKA[-1].startswith("Deset rob
 ok("Zemědělec" in SO.polozka(x["id"]).get("proc", ""), "u položky je napsané, čí příspěvek hledat")
 y = SO.pripravit("komentar", "facebook", "https://www.facebook.com/zemedelec.cz/posts/pfbid0X", "Krásná práce.")
 ok(not [q for q in SO.karta()["k_odeslani"] if q["id"] == y["id"]][0].get("proc"), "s pořádným odkazem žádné upozornění")
+z = SO.pripravit("komentar", "facebook", HQ, "Dojírna jak z budoucnosti.", autor="Zemědělec.cz")
+w = SO.pripravit("zprava", "facebook", "https://www.facebook.com/messages/t/", "Dobrý den, ozveme se.", autor="Jan")
+k = SO.karta()["k_odeslani"]
+ok(z["id"] not in [q["id"] for q in k] and SO.polozka(z["id"])["stav"] == "zahozeno",
+   "čekající komentář s odkazem na hledání Tvor sám zahodí – v K odeslání nemate")
+ok(w["id"] not in [q["id"] for q in k], "zpráva bez konkrétní konverzace taky pryč")
+ok(y["id"] in [q["id"] for q in k] and SO.polozka(x["id"])["stav"] == "rucne",
+   "pořádný komentář i ten, co už majitel posílá ručně, zůstanou")
+ok(SO.uklid_fronty() == 0, "úklid podruhé nic nemění")
 
 
 # ------------------------------------------------------------------------------- vymyšlené zážitky a adresy
@@ -1071,9 +1078,9 @@ P9 = "https://www.facebook.com/statek/posts/pfbid0Z"
 for t in ("U nás je to úplně stejné, bláto všude.", "Taky jsme to letos zažili."):
     ok(ex.smim(P9, t).startswith("NE"), "vymyšlený zážitek: " + t)
 ok(ex.smim(P9, "To znamená, že jaro je blízko. Krásné fotky!").startswith("ANO"), "„To znamená“ není zážitek")
-y = SO.pripravit("komentar", "facebook", "https://www.facebook.com/statekradihost", "Hnědá parta, to znám.")
+y = SO.pripravit("komentar", "facebook", "https://www.facebook.com/statekradihost/posts/pfbid0Q", "Hnědá parta, to znám.")
 kq = [q for q in SO.karta()["k_odeslani"] if q["id"] == y["id"]][0]
-ok("nevede přímo na příspěvek" in kq["proc"] and "to znam" in kq["proc"], "karta varuje u odhadnuté stránky i u zážitku")
+ok("to znam" in kq["proc"] and len(kq["proc"]) < 80, "karta krátce varuje u vymyšleného zážitku")
 ex = SO.Extra(cekej=lambda s: None)
 ex.adresa = lambda: "https://www.facebook.com/search/pages/?q=x"
 ex.text_stranky = lambda: ""

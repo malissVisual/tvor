@@ -663,7 +663,7 @@ section.live .mark{border-radius:7px}
 
   <section class="site" aria-label="Sociální sítě">
     <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
-    <p id="siteN" class="site-n">Tvor sám prochází sítě za tvůj účet. Co přesně dělá a kde, rozhoduješ ty přepínači níž. Komentáře a odpovědi jen připraví, ven jdou až po tvém Odeslat. Vlastní příspěvky jen navrhne do Ke schválení. Každá síť má denní limity a pauzy. Zastavíš ho tady nebo Esc.</p>
+    <p id="siteN" class="site-n">Tvor projde sítě a připraví komentáře a odpovědi. Ven jdou až po tvém Odeslat. Esc ho zastaví.</p>
     <div id="siteC" class="site-c" role="group" aria-label="Co Tvor na sítích dělá">
       <span class="site-cl">dělá</span>
       <button class="site-tg" type="button" data-co="komentovat" aria-pressed="false" title="Komentuje cizí příspěvky z oboru">Komentuje</button>
@@ -681,7 +681,6 @@ section.live .mark{border-radius:7px}
     <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
     <div id="siteQ" class="site-q" hidden>
       <div class="sec-h site-h"><span>K odeslání</span><span id="siteQn"></span></div>
-      <p class="site-w">Tvor komentáře a odpovědi jen připraví. Přečti, případně uprav a pošli.</p>
       <div id="siteQL"></div>
     </div>
     <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
@@ -1264,16 +1263,16 @@ section.live .mark{border-radius:7px}
     S.soc = m;
     $('siteDot').className = 'site-dot' + (run ? ' run' : on ? ' on' : '');
     $('siteSt').textContent = run ? 'Právě loví' : on ? 'Běží' : m.varovani ? oneLine('Zastaveno – varování: ' + m.varovani, 90) : 'Vypnuto';
-    var c = m.cinnosti || {}, site = Array.isArray(m.site) ? m.site : [], parts = ['dnes'];
+    var c = m.cinnosti || {}, site = Array.isArray(m.site) ? m.site : [], parts = [];
     $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + (site.length ? site.join(' + ') : 'žádná síť'), 60);
-    if (c.komentovat) parts.push((m.dnes || 0) + '/' + (m.limit || 10) + ' kom.');
-    if (c.sledovat) parts.push((m.sled || 0) + (m.limit_sled ? '/' + m.limit_sled : '') + ' sled.');
-    if (c.odpovidat) parts.push((m.odp || 0) + ' odp.');
-    if (m.ceka) parts.push(m.ceka + ' ke schválení');
+    if (c.komentovat) parts.push(pocet(m.dnes, 'komentář', 'komentáře', 'komentářů'));
+    if (c.sledovat) parts.push((m.sled || 0) + ' sledování');
+    if (c.odpovidat) parts.push(pocet(m.odp, 'odpověď', 'odpovědi', 'odpovědí'));
+    if (m.ceka) parts.push(pocet(m.ceka, 'návrh', 'návrhy', 'návrhů') + ' ke schválení');
     var cq = (Array.isArray(m.k_odeslani) ? m.k_odeslani : []).filter(function (x) { return x && (x.stav === 'ceka' || x.stav === 'rucne'); }).length;
-    if (cq) parts.push(cq + ' k odeslání');
-    $('siteN').textContent = oneLine((parts.length > 1 ? parts[0] + ' ' + parts.slice(1).join(' · ') + ' · ' : '') +
-      oneLine(m.dalsi, 80) + (m.note ? ' · ' + m.note : ''), 300);
+    parts = (parts.length ? ['Dnes: ' + parts.join(' · ')] : []).concat([oneLine(m.dalsi, 80).replace(/^další kolo v /, 'další kolo ')]);
+    if (m.note) parts.push(oneLine(m.note, 120));
+    $('siteN').textContent = oneLine(parts.filter(Boolean).join(' · '), 300);
     Array.prototype.forEach.call(document.querySelectorAll('.site-tg[data-co]'), function (t) {
       t.setAttribute('aria-pressed', c[t.getAttribute('data-co')] ? 'true' : 'false'); t.disabled = false;
     });
@@ -1291,12 +1290,17 @@ section.live .mark{border-radius:7px}
     }
     S.socIds = seen;
     $('siteE').hidden = items.length > 0;
-    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi) ? (m.komentaru || 0) + ' kom. · ' +
-      (m.odpovedi ? m.odpovedi + ' odp. · ' : '') + (m.nalezu || 0) + ' nál. · ' + (m.uctu || 0) + ' účtů' : '';
+    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi) ? [
+      pocet(m.komentaru, 'komentář', 'komentáře', 'komentářů'), m.odpovedi ? pocet(m.odpovedi, 'odpověď', 'odpovědi', 'odpovědí') : '',
+      m.nalezu ? pocet(m.nalezu, 'nález', 'nálezy', 'nálezů') : '', pocet(m.uctu, 'účet', 'účty', 'účtů')].filter(Boolean).join(' · ') : '';
     var badge = $('siteBadge'), n = cq || ((m.dnes || 0) + (m.sled || 0) + (m.odp || 0));
     badge.textContent = String(n); badge.hidden = !(on || n); badge.classList.toggle('hot', !!cq);
     badge.title = cq ? 'Čeká na tvoje Odeslat' : 'Dnešní práce';
     sizeUp();
+  }
+  function pocet(n, a, b, c) {           // 1 komentář · 2 komentáře · 5 komentářů
+    n = Math.max(0, Math.floor(Number(n) || 0));
+    return n + ' ' + (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
   }
   function siteQueue(xs) {
     var box = $('siteQ'), list = $('siteQL'), i, live = 0;
@@ -1311,9 +1315,10 @@ section.live .mark{border-radius:7px}
   }
   function siteQItem(x) {
     var row = el('div', 'site-qi'), head = el('p', 'site-m'), id = oneLine(x.id, 24), orig = oneLine(x.text, 1500), t, r, b, u,
-        KIND = { komentar: '✎ komentář', odpoved: '↩ odpověď', zprava: '✉ zpráva', prispevek: '▲ příspěvek' };
-    head.appendChild(el('span', 'site-k', KIND[x.druh] || '✎ komentář'));
-    head.appendChild(txt('  ' + (x.sit === 'instagram' ? 'IG · ' : x.sit === 'tiktok' ? 'TikTok · ' : '') + oneLine(x.autor || 'příspěvek', 70)));
+        KIND = { komentar: 'Komentář', odpoved: 'Odpověď', zprava: 'Zpráva', prispevek: 'Příspěvek' },
+        kde = [x.sit === 'instagram' ? 'Instagram' : x.sit === 'tiktok' ? 'TikTok' : '', oneLine(x.autor, 70)].filter(Boolean).join(' · ');
+    head.appendChild(el('span', 'site-k', KIND[x.druh] || 'Komentář'));
+    if (kde) head.appendChild(txt(' · ' + kde));
     row.appendChild(head);
     if (x.o_cem) row.appendChild(el('p', 'site-o sel', (x.druh === 'odpoved' || x.druh === 'zprava' ? 'na: „' : '') + oneLine(x.o_cem, 240) + (x.druh === 'odpoved' || x.druh === 'zprava' ? '“' : '')));
     t = el('textarea', 'site-qt'); t.value = orig; t.setAttribute('aria-label', 'Text ' + id); t.setAttribute('spellcheck', 'true');
