@@ -411,6 +411,15 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 
 #skin{display:none !important}
 .tab{white-space:nowrap;font-size:10.5px;gap:3px;padding:6px 2px}
+
+.prefs2{margin-top:0}
+.prefs2 .sec-h{margin:6px 2px 2px}
+.pref.pin{cursor:default}
+.pref.pin input{flex:1 1 auto;min-width:0;max-width:60%;padding:5px 8px;border-radius:8px;border:0;outline:0;
+  background:rgba(255,255,255,.07);color:var(--bone);font:500 12px/1.2 var(--round)}
+.pref.pin input:focus{box-shadow:0 0 0 1px rgba(46,196,170,.6)}
+.hard{margin:2px 2px 6px;font:400 10.5px/1.35 var(--round);color:var(--dim)}
+.den:not(.open-prefs) .prefs2{display:none !important}
 </style>
 </head>
 <body>
@@ -492,7 +501,17 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
     <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – skiny pavouka…</span><i class="go">›</i></div>
-    <div class="pref link" role="button" tabindex="0" data-link="settings"><span>Oprávnění a pokročilé…</span><i class="go">›</i></div>
+  </section>
+
+  <section class="prefs prefs2" aria-label="Co tvor smí">
+    <div class="sec-h">Co smí</div>
+    <div class="pref" role="switch" tabindex="0" data-pol="web" aria-checked="true"><span>🌐 Internet</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="apps_files" aria-checked="true"><span>📂 Aplikace a soubory</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="control" aria-checked="true"><span>🖱️ Ovládat Mac<small>myš a klávesnice · Esc ho zastaví</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="ask" aria-checked="false"><span>✋ Ptát se před každou akcí</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="publish_own" aria-checked="false"><span>📣 Zveřejňovat bez ptaní<small>jen na mých účtech, když o to požádám</small></span><i class="sw"></i></div>
+    <label class="pref pin"><span>🚫 Nesahej na</span><input id="polBlocked" type="text" placeholder="např. Terminál, Klíčenka" autocomplete="off" spellcheck="false"></label>
+    <p id="polHard" class="hard"></p>
   </section>
 
   <main id="talk" class="talk">
@@ -1153,6 +1172,31 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
     });
   });
+  function setPolicy(p) {
+    Array.prototype.forEach.call(document.querySelectorAll('.pref[data-pol]'), function (el) {
+      var k = el.getAttribute('data-pol');
+      if (k in p) el.setAttribute('aria-checked', p[k] ? 'true' : 'false');
+    });
+    var b = $('polBlocked');
+    if (b && document.activeElement !== b && p.blocked_apps) b.value = (p.blocked_apps || []).join(', ');
+    if (p.hard != null) $('polHard').textContent = p.hard;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.pref[data-pol]'), function (el) {
+    function flip() {
+      var on = el.getAttribute('aria-checked') !== 'true';
+      el.setAttribute('aria-checked', on ? 'true' : 'false');
+      post({ policy: { key: el.getAttribute('data-pol'), value: on } });
+    }
+    el.addEventListener('click', flip);
+    el.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
+  });
+  (function () {
+    var b = $('polBlocked'), last = null;
+    function save() { if (b.value !== last) { last = b.value; post({ policy: { key: 'blocked_apps', value: b.value } }); } }
+    b.addEventListener('change', save);
+    b.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); b.blur(); } });
+    b.addEventListener('focus', function () { if (last === null) last = b.value; });
+  })();
   function setPrefs(v) {
     Array.prototype.forEach.call(document.querySelectorAll('.pref'), function (p) {
       var k = p.getAttribute('data-key');
@@ -1231,7 +1275,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
         case 'status': var st = oneLine(String(m.text == null ? '' : m.text).replace(/\*\*|__|`|^#+\s*/g, '').replace(/\s*[:：]\s*$/, ''), 300);
           var cut = st.search(/[a-zá-ž)][.!?](\s|$)/i); if (cut > 20 && cut < st.length - 2) st = st.slice(0, cut + 2);
           st = oneLine(st, 120); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
-        case 'settings': setPrefs(m.values); break;
+        case 'settings': setPrefs(m.values); if (m.policy) setPolicy(m.policy); break;
         case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat' : 'Schovat'; break;
         case 'user': if (S.openPart) S.openPart('chat', true);
           var u = trim(clean(m.text, 4000));

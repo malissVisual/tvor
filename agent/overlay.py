@@ -1929,7 +1929,26 @@ class DenPanel(Panel):
                     pass
             self.den_send({"cmd": "settings", "values": nastaveni_vse()})
         elif m.get("action") == "settings":
-            self.den_send({"cmd": "settings", "values": nastaveni_vse()})
+            self.den_send({"cmd": "settings", "values": nastaveni_vse(), "policy": self.den_policy()})
+        elif isinstance(m.get("policy"), dict):          # „Co smí“ v záložce Nastavení (místo velkého okna)
+            k = str(m["policy"].get("key") or "")
+            v = m["policy"].get("value")
+            if k in ("web", "apps_files", "control", "ask", "publish_own") or k in ("blocked_apps", "default_targets"):
+                import permissions
+                try:
+                    if k in ("blocked_apps", "default_targets"):
+                        v = [x.strip() for x in re.split(r"[,;\n]", str(v or "")) if x.strip()][:40]
+                    else:
+                        v = bool(v)
+                    pol = permissions.Policy.load(SETTINGS_PATH)
+                    pol.update({k: v})
+                    pol.save()
+                    self.owner.emit({"settings_saved": True})
+                    self.set_status("Uloženo ✓")
+                except Exception:
+                    report("denPolicy")
+                    self.set_status("Uložení selhalo")
+            self.den_send({"cmd": "settings", "values": nastaveni_vse(), "policy": self.den_policy()})
         elif m.get("action") == "uklid":
             self.owner.uklid_plochy()
         elif m.get("action") == "spider":
@@ -1937,6 +1956,17 @@ class DenPanel(Panel):
             if mb is not None:
                 mb.toggleSpider_(None)
             self.den_send({"cmd": "spider", "visible": bool(self.owner.win.isVisible())})
+
+    def den_policy(self):
+        try:
+            import permissions
+            sch = permissions.Policy.load(SETTINGS_PATH).schema_cs()
+            out = {f["key"]: f["value"] for f in sch.get("fields", [])}
+            out["hard"] = " ".join(sch.get("hard_rules") or [])
+            return out
+        except Exception:
+            report("denPolicyRead")
+            return {}
 
     def den_open(self, url):
         """A link / source chip / finding clicked in the den: open it in the owner's default browser."""
