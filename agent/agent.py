@@ -3673,6 +3673,8 @@ class Spider:
             return "Chyba: use_computer potřebuje konkrétní úkol."
         if getattr(getattr(self, "socialni", None), "varovani", False):     # síť ukázala varování → konec práce
             return socialni.STOP_VAROVANI
+        if getattr(getattr(self, "socialni", None), "majitel", False):      # majitel pracuje → konec, nepřekážet
+            return socialni.STOP_MAJITEL
         reload_policy()
         if not POLICY.can_see:
             self.mood("confused")
@@ -3693,6 +3695,24 @@ class Spider:
                          settle=COMPUTER_SETTLE, pause_cb=lambda: PAUSER.hold(ov, say=self.say))
         PAUSER.desk = ex._desktop
         PAUSER.own_pids |= set(own)
+        soc_mode = getattr(self, "socialni", None)
+        if soc_mode is not None:                     # automatika SÍTĚ: uhnout majiteli, klikat jen do prohlížeče
+            ex.yield_owner = True
+            ex.target_app = socialni.CILOVA_APP.get(getattr(soc_mode, "prohlizec", "safari") or "safari",
+                                                    socialni.CILOVA_APP["safari"])
+            ex._act_t = float(getattr(soc_mode, "od", 0.0) or time.time())
+            ex._remember_cursor()
+            if D.OWNER_INPUT[0] > ex._act_t:
+                soc_mode.majitel = True
+                return socialni.STOP_MAJITEL
+            front = ex._safe(ex.desktop.frontmost_app)
+            if D.IS_MAC and not ex._is_target(front):   # prohlížeč dopředu (majitel teď nepracuje – ověřeno výš)
+                try:
+                    subprocess.run(["/usr/bin/open", "-a", ex.target_app[0]], timeout=5, check=False)
+                    time.sleep(0.6)
+                except Exception:
+                    pass
+                ex._remember_cursor()
         # v režimu SÍTĚ žádné naučené postupy z jiných webů (přimíchal se tam kurzovní lístek z cnb.cz)
         skills = "" if getattr(self, "socialni", None) is not None else dovednosti.prompt_text(task)
         if skills:
@@ -3721,6 +3741,11 @@ class Spider:
             self.mood("confused")
             return f"Chyba: {e}"
         finally:
+            if soc_mode is not None:
+                if ex.owner_busy:
+                    soc_mode.majitel = True
+                    dlog("SÍTĚ: majitel pracuje –", ex.stop_reason)
+                soc_mode.od = max(float(getattr(soc_mode, "od", 0.0) or 0.0), ex._act_t)
             for demo in ex.demos:                    # co majitel během pauzy ukázal → příště to udělám stejně
                 try:
                     if dovednosti.add(task, demo.get("steps"), demo.get("note")):
@@ -3736,6 +3761,12 @@ class Spider:
         return hit[0] if hit else None
 
     def _computer_log(self, entry):
+        try:                                         # každá akce ovládání do logu (co, kam, rozhodnutí)
+            if entry.get("action") not in ("screenshot", "zoom", "cursor_position"):
+                dlog("pc:", {k: entry.get(k) for k in ("action", "decision", "desc", "point", "why", "app")
+                             if entry.get(k) is not None})
+        except Exception:
+            pass
         if entry.get("decision") in (permissions.DENY, "owner_no"):
             self.mood("confused")
             console.print(f"[yellow]   ✋ {entry.get('desc') or entry.get('action')}: "

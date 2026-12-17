@@ -736,7 +736,7 @@ HQ = "https://www.facebook.com/search/posts/?q=chov%20skotu"
 x = SO.pripravit("komentar", "facebook", HQ, "Deset robotů a jediný člověk na dojírně, to je změna.", autor="Zemědělec.cz",
                  o_cem="farma v Senožatech")
 kq = [q for q in SO.karta()["k_odeslani"] if q["id"] == x["id"]][0]
-ok("výsledky hledání" in kq.get("proc", ""), "karta u staré položky upozorní, že odkaz vede jen na hledání")
+ok("nevede přímo na příspěvek" in kq.get("proc", ""), "karta u staré položky upozorní, že odkaz nevede na příspěvek")
 sp = FakeSpider()
 SCHRANKA.clear(); OTEVRENO.clear()
 ok(SO.z_okna({"action": "odeslat", "id": x["id"]}, sp) == "odesli", "Odeslat jde kliknout")
@@ -819,6 +819,60 @@ ok(float(SO.sst("facebook").get("dalsi") or 0) == 0, "po restartu se kolo naplá
 for t in ("Toto omezujeme, abychom ochránili naši komunitu", "Váš účet jsme dočasně zablokovali",
           "Některé aktivity omezujeme, abychom chránili naši komunitu", "Dočasně jsme omezili některé funkce"):
     ok(SO.varovani_v_textu(t) != "", "české varování FB: " + t)
+
+
+# ------------------------------------------------------------------------------- majitel pracuje → kolo hned končí
+import desktop as DK
+fresh()
+SO.zapni()
+pol4 = PM.Policy({"publish_own": False, "computer_control": True, "typing": True, "see_screen": True, "confirm": "never"})
+def run_majitel(client, spider, task, extra=None):
+    extra.text_stranky = lambda: ""
+    extra.adresa = lambda: ""
+    extra.handle("sit_nalez", {"odkaz": "https://www.facebook.com/g/posts/5", "o_cem": "hříbě"}, spider)
+    DK.OWNER_INPUT[0] = time.time() + 1                 # majitel začal psát
+    r1 = extra.handle("sit_nalez", {"odkaz": "https://www.facebook.com/g/posts/6", "o_cem": "kobyla"}, spider)
+    seen["r1"] = r1
+    return {"answer": "Skončil jsem."}
+sp = FakeSpider()
+res = SO.kolo(None, sp, run_majitel, policy=pol4, sit="facebook")
+DK.OWNER_INPUT[0] = 0.0
+ok(seen["r1"].startswith("STOP") and "majitel" in seen["r1"], "po klávese majitele nástroj vrátí STOP")
+st = SO.sst("facebook")
+ok(SO.zapnuto() and not st.get("running"), "Sítě zůstanou zapnuté, kolo jen skončí")
+ok(st.get("dalsi", 0) >= time.time() + SO.PO_MAJITELI_S - 5, "další kolo až po chvíli klidu")
+ok("přerušil" in res["answer"], "shrnutí řekne, že kolo přerušil kvůli práci majitele")
+ok(len([z for z in SO.historie() if z.get("druh") == "nalez"]) == 1, "druhý nález se po přerušení už nezapsal")
+
+fresh()
+SO.zapni()
+x = SO.pripravit("komentar", "facebook", "https://www.facebook.com/a/posts/77", "Krásné hříbě, ať roste.")
+SO._fronta_set(x["id"], stav="schvaleno")
+sp = FakeSpider(uc=lambda task, s: "MAJITEL PRACUJE – majitel na Macu píše nebo kliká. Nic dalšího jsem neudělal.")
+SCHRANKA.clear()
+r = SO.odesli(None, sp)
+ok(SO.polozka(x["id"])["stav"] == "schvaleno" and not SCHRANKA, "majitel pracuje: odeslání počká, schránku nepřepíše")
+ok(sp.socialni is None, "po odeslání režim zase zavřený")
+
+ok(SO.norm_url("www.facebook.com/search/pages/?q=kone") == "facebook.com/search/pages", "adresa bez https")
+ok(SO.je_hledani("https://cs-cz.facebook.com/search/posts/?q=kone") and SO.je_hledani("m.facebook.com/search/top?q=x"),
+   "hledání i na jazykové a mobilní subdoméně")
+ok(SO.je_prispevek("https://mbasic.facebook.com/farma/posts/123"), "příspěvek i na mbasic")
+ex = SO.Extra(cekej=lambda s: None)
+ex.adresa = lambda: ""
+ex.text_stranky = lambda: ""
+P9 = "https://www.facebook.com/statek/posts/pfbid0Z"
+for t in ("U nás je to úplně stejné, bláto všude.", "Taky jsme to letos zažili."):
+    ok(ex.smim(P9, t).startswith("NE"), "vymyšlený zážitek: " + t)
+ok(ex.smim(P9, "To znamená, že jaro je blízko. Krásné fotky!").startswith("ANO"), "„To znamená“ není zážitek")
+y = SO.pripravit("komentar", "facebook", "https://www.facebook.com/statekradihost", "Hnědá parta, to znám.")
+kq = [q for q in SO.karta()["k_odeslani"] if q["id"] == y["id"]][0]
+ok("nevede přímo na příspěvek" in kq["proc"] and "to znam" in kq["proc"], "karta varuje u odhadnuté stránky i u zážitku")
+ex = SO.Extra(cekej=lambda s: None)
+ex.adresa = lambda: "https://www.facebook.com/search/pages/?q=x"
+ex.text_stranky = lambda: ""
+ex.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/search/pages/?q=x", "nazev": "Statek X"}, FakeSpider())
+ok(not ex.sledovane[-1].get("url"), "sledování se pod adresou hledání nezapíše")
 
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)

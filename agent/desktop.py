@@ -34,6 +34,7 @@ import unicodedata
 
 IS_MAC = sys.platform == "darwin"
 EVENT_TAG = 0x54564F52                      # „TVOR“ – kCGEventSourceUserData našich událostí
+OWNER_INPUT = [0.0]                          # kdy majitel naposledy stiskl klávesu nebo klikl (EscWatcher, time.time())
 MAX_LONG_SIDE = 1456                        # delší strana snímku pro API (px)
 SCREEN_RECORDING_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_ScreenCapture"
 ACCESSIBILITY_URL = "x-apple.systempreferences:com.apple.preference.security?Privacy_Accessibility"
@@ -1671,10 +1672,7 @@ class EscWatcher:
         return self.ok
 
     def _mask(self):
-        m = 1 << EV_KEYDOWN
-        if self.on_input is not None:
-            m |= (1 << EV_LDOWN) | (1 << EV_RDOWN)
-        return m
+        return (1 << EV_KEYDOWN) | (1 << EV_LDOWN) | (1 << EV_RDOWN)    # kliky majitele hlídá vždy (OWNER_INPUT)
 
     def _run(self):
         try:
@@ -1717,6 +1715,8 @@ class EscWatcher:
         """Rozhodnutí bez CoreGraphics (testovatelné): vrátí False = událost spolknout, True = propustit."""
         if synthetic:
             return True
+        if etype in (EV_KEYDOWN, EV_LDOWN, EV_RDOWN):
+            OWNER_INPUT[0] = time.time()            # majitel pracuje – tvor v režimu SÍTĚ hned uhne
         if etype == EV_KEYDOWN:
             if keycode == self.keycode:
                 threading.Thread(target=self.on_escape, daemon=True).start()

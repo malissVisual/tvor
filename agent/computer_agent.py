@@ -98,6 +98,11 @@ def resume():
     PAUSE.clear()
 
 
+OWNER_BUSY_MARK = "MAJITEL PRACUJE"
+OWNER_BUSY_TEXT = (OWNER_BUSY_MARK + " – %s. Nic dalšího jsem neudělal a přestal jsem, abych mu nepřekážel. "
+                   "Úkol tím pro teď končí.")
+
+
 class StopRequested(Exception):
     pass
 
@@ -325,6 +330,12 @@ class Executor:
         self.demos = []                   # co majitel během pauz ukázal (agent si to uloží jako dovednost)
         self._last_point = None
         self._to_ok = None
+        # Režim „uhni majiteli“ (automatika, např. SÍTĚ): klávesa, klik nebo pohyb myši majitele → hned konec;
+        # klikat a psát jen do okna cílové aplikace (target_app = názvy / bundle id), nikdy jinam (Dock, chat…).
+        self.yield_owner = False
+        self.target_app = ()
+        self.owner_busy = False
+        self._act_t = time.time()
 
     # ---------------------------------------------------------------- základ
     @property
@@ -335,7 +346,63 @@ class Executor:
 
     @property
     def stopped(self):
-        return self.stop_event.is_set()
+        return self.stop_event.is_set() or self.owner_busy
+
+    def _halt_owner(self, why):
+        """Majitel pracuje (nebo vepředu není cílová aplikace) → tvor hned přestane, nic dalšího neudělá."""
+        self.owner_busy = True
+        self.stop_reason = OWNER_BUSY_TEXT % why
+        self._note({"action": "owner_busy", "why": why})
+        raise StopRequested(self.stop_reason)
+
+    def _owner_check(self):
+        """yield_owner: majitel od poslední akce tvora stiskl klávesu, klikl nebo pohnul myší → konec."""
+        if not self.yield_owner:
+            return
+        if D.OWNER_INPUT[0] > self._act_t:
+            self._halt_owner("majitel na Macu píše nebo kliká")
+        if self.takeover_px and self._last_cursor is not None:
+            cur = self._safe(self.desktop.cursor_position)
+            if cur and self._moved(cur, self._last_cursor):
+                held, user = self._torcka()
+                if not (time.time() - held < 1.5 and user <= getattr(self, "_last_cursor_t", 0.0)):
+                    self._halt_owner("majitel pohnul myší")
+                self._last_cursor = cur              # kurzor přenesl pavouk v chapadle
+
+    def _is_target(self, app):
+        if not app or not self.target_app:
+            return False
+        names = {str(x).lower() for x in self.target_app}
+        return str(app.get("name") or "").lower() in names or str(app.get("bundle_id") or "").lower() in names
+
+    def _target_window(self, pid):
+        """Rámeček nejvrchnějšího okna cílové aplikace (body obrazovky) nebo None."""
+        try:
+            for w in self.desktop.windows():
+                if w.get("pid") == pid and w.get("bounds") and w.get("layer", 0) == 0 and w.get("alpha", 1) > 0.01:
+                    return w["bounds"]
+        except Exception:
+            pass
+        return None
+
+    def _target_guard(self, kind, front, p0, end):
+        """yield_owner + target_app: klik jen do okna cílové aplikace, psaní jen když je vepředu.
+        → None (smí) nebo ToolOutput s chybou (akce se NEPROVEDE, model dostane nový snímek)."""
+        if not (self.yield_owner and self.target_app) or kind in P.OBSERVE:
+            return None
+        if not self._is_target(front):
+            self._halt_owner("vepředu je %s, ne %s" % ((front or {}).get("name") or "jiná aplikace",
+                                                       self.target_app[0]))
+        if kind in P.POINTER:
+            for pt in [p for p in (p0, end) if p is not None]:
+                app = self._safe(self.desktop.app_at, *pt)
+                if not (app and (app.get("pid") == front.get("pid") or self._is_target(app))):
+                    where = (app or {}).get("name") or "mimo okna"
+                    self._note({"action": "outside_target", "point": pt, "app": where})
+                    return _err("Neprovedeno: bod [%d, %d] není v okně %s (je tam %s). Klikej jen do okna %s – "
+                                "na Dock, jiné aplikace ani chat nikdy." % (pt[0], pt[1], self.target_app[0], where,
+                                                                         self.target_app[0]), kind=kind)
+        return None
 
     def refresh_geometry(self):
         w, h = self.desktop.screen_size()
@@ -690,6 +757,11 @@ class Executor:
         if kind == "move" and self._safe(lambda: d._left_down):
             kind = "drag"                                # pohyb s drženým tlačítkem = tažení
         front = self._safe(d.frontmost_app)
+        if kind not in P.OBSERVE:
+            self._owner_check()                          # majitel pracuje → hned konec (režim uhni majiteli)
+            guard = self._target_guard(kind, front, p0, end)
+            if guard is not None:
+                return guard
         ctx = {"kind": kind, "frontmost": front}
         if kind in P.KEYBOARD:
             ctx.update(app=front, text=str(a.get("text") or ""), focused=self._safe(d.focused_element),
@@ -744,6 +816,10 @@ class Executor:
             vkind = {"move": "move", "scroll": "scroll", "drag": "drag"}.get(kind, "type" if kind in P.KEYBOARD
                                                                               else "click")
             vpt = p0 if kind in P.POINTER else (self._last_point or self._safe(d.cursor_position))
+            if kind in P.KEYBOARD and self.yield_owner and self.target_app and front:
+                b = self._target_window(front.get("pid"))      # klávesnice vždy u okna, kam se opravdu píše
+                if b and not (vpt and b[0] <= vpt[0] < b[0] + b[2] and b[1] <= vpt[1] < b[1] + b[3]):
+                    vpt = (b[0] + b[2] / 2.0, b[1] + b[3] / 2.0)
             if vpt is not None:
                 if look_rect and vkind == "click":
                     self._visual("look", *vpt, rect=look_rect)  # prvek, na který chapadlo sáhne, se rozsvítí
@@ -754,6 +830,9 @@ class Executor:
 
         if name == "zoom" and look_rect:                # oblast, kterou si tvor přibližuje (rámeček není ve snímku)
             self._visual("look", look_rect[0] + look_rect[2] / 2.0, look_rect[1] + look_rect[3] / 2.0, rect=look_rect)
+        if kind not in P.OBSERVE:
+            self._owner_check()                          # i během dotazu / animace chapadla
+            self._act_t = time.time()
         result = self._perform(name, a, pt, start, end, mods, region)
         if kind in P.POINTER and p0 is not None:
             self._last_point = end or p0
