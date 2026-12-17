@@ -72,3 +72,73 @@ def test_trigon_shards_reach_the_task_tip_and_move_smoothly():
         prev = list(paint.free)
     assert reached > 30
     assert worst < 20.0, worst          # px per frame at 60 fps: the free shards glide, never jump
+
+
+def _inside(name, ops, geo, pad=0.0):
+    x0, y0, x1, y1 = geo["bbox"]
+    for op in ops:
+        for x, y, r in _extent(op):
+            assert math.isfinite(x) and math.isfinite(y) and math.isfinite(r), (name, op)
+            assert x - r >= x0 - 1 - pad and x + r <= x1 + 1 + pad and y - r >= y0 - 1 - pad and y + r <= y1 + 1 + pad, \
+                (name, op[0])
+
+
+def test_every_listed_skin_has_its_own_painter():
+    for name in skins.SKINS:
+        p = skins.painter(name)
+        if name in ("pavouk", "liquid"):
+            assert p is sc.paint_ops
+        else:
+            assert p is not sc.paint_ops, name
+    assert isinstance(skins.painter("Widow-Gold "), skins.Spider)
+    assert isinstance(skins.painter("mask-night"), skins.Mask)
+
+
+def test_spider_species_ops_finite_and_inside_bbox():
+    for name in skins.SPIDER_KINDS + ("widow-gold", "jumper-jewel", "tarantula-cobalt", "crystal-ruby"):
+        n = 0
+        for _t, _sim, geo, _p, ops in _run(name, seconds=20.0):
+            assert ops
+            _inside(name, ops, geo)
+            n += 1
+        assert n > 1000
+
+
+def test_spider_legs_stand_on_the_sim_feet_and_knees_never_jump():
+    paint, worst = None, 0.0
+    prev = None
+    for _t, _sim, geo, paint, _ops in _run("tarantula", seconds=40.0):
+        for i, (pts, td) in enumerate(zip(paint.paths, geo["tendrils"])):
+            assert pts[0] == geo["legs"][i][0]                 # hip
+            assert pts[-1] == td["tip"]                        # foot = the tip that clicks, types and scrolls
+        if prev is not None:
+            for (k0, f0), pts in zip(prev, paint.paths):
+                dk = math.hypot(pts[1][0] - k0[0], pts[1][1] - k0[1])
+                df = math.hypot(pts[-1][0] - f0[0], pts[-1][1] - f0[1])
+                worst = max(worst, dk - df)
+        prev = [(pts[1], pts[-1]) for pts in paint.paths]
+    assert worst < 20.0, worst          # px per frame at 60 fps beyond what the foot itself moves
+
+
+def test_mask_ops_finite_and_inside_the_dirty_rect():
+    for name in ("mask", "mask-kintsugi", "mask-blood", "mask-night"):
+        for _t, _sim, geo, _p, ops in _run(name, seconds=20.0):
+            assert ops
+            # the ink spider underneath is drawn by spider_core.paint_ops, which counts on the
+            # overlay's 28 px dirty-rect padding; everything the mask adds is inside the bbox
+            _inside(name, ops, geo, pad=28.0 * geo["size"])
+
+
+def test_mask_slips_now_and_then_and_shows_the_red_eye():
+    red = skins.MASK_PALETTES["mask"]["under"]
+    shown = hidden = 0
+    for t, _sim, geo, _p, ops in _run("mask", seconds=30.0):
+        eye = any(op[0] == "ellipse" and op[6][:3] == red for op in ops)
+        ph = t % skins.SLIP_EVERY
+        if 0.4 < ph < skins.SLIP_FOR - 0.4 and geo["face"]["sleep"] < 0.5:
+            assert eye
+            shown += 1
+        elif ph > skins.SLIP_FOR + 0.1:
+            assert not eye
+            hidden += 1
+    assert shown > 60 and hidden > 1000
