@@ -202,5 +202,26 @@ ok(_o[-1]["ted"] == "" and _o[-1]["kroky"][-1] == "Hotovo: Hotovo.", "konec uká
 PR.posli = None
 ok("case 'prace'" in h and '"prace"' in src_ov.split("DEN_CMDS")[1][:300], "Doupě kreslí Teď dělám")
 
+# myš jen se svolením: klik na Tvora → za 3 s; pohyb majitele → pustí
+import json as _json, computer_agent as CA2
+ok(CA2.Executor.ceka_na_mys is True, "běžný Tvor čeká na svolení k myši")
+_tp = "/tmp/tvor-torcka.json"
+_old = open(_tp).read() if os.path.exists(_tp) else None
+open(_tp, "w").write(_json.dumps({"mys": False, "t": _time.time()}))
+ok(CA2.Executor._mys_svoleno() is False, "bez kliknutí na Tvora myš nemá")
+open(_tp, "w").write(_json.dumps({"mys": True, "t": _time.time()}))
+ok(CA2.Executor._mys_svoleno() is True, "po kliknutí ji má")
+open(_tp, "w").write(_json.dumps({"mys": False, "t": _time.time() - 60}))
+ok(CA2.Executor._mys_svoleno() is True, "bez běžícího overlaye nic neblokuje")
+if _old is None:
+    os.remove(_tp)
+else:
+    open(_tp, "w").write(_old)
+ok("self._cekej_na_mys()" in open(CA2.__file__, encoding="utf-8").read(), "před klikem a psaním čeká na myš")
+ok("o.mys_svol()" in src_ov and "self._mys_ok" in src_ov and "MYS_ODPOCET = 3.0" in src_ov, "klik na Tvora = odpočet 3 s")
+import plocha_klona as PK2
+ok(PK2.ExecutorKlona.ceka_na_mys is False, "klon s vlastní myší nečeká")
+ok('data-key="mys_po_kliku"' in h, "v Nastavení jde vypnout")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

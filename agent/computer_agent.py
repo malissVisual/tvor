@@ -550,6 +550,43 @@ class Executor:
         except (OSError, ValueError, TypeError):
             return 0.0, 0.0
 
+    ceka_na_mys = True                    # skutečná myš majitele: sáhnout na ni jen se svolením (klik na Tvora)
+    mys_cb = None                         # mys_cb(text) – hláška majiteli, že Tvor čeká na myš
+
+    @staticmethod
+    def _mys_svoleno():
+        """Overlay zapisuje do /tmp/tvor-torcka.json, jestli majitel Tvorovi myš dal.  Bez overlaye (nebo starý
+        zápis) nic neblokuje."""
+        try:
+            with open("/tmp/tvor-torcka.json") as f:
+                d = json.load(f)
+            if "mys" not in d or time.time() - float(d.get("t", 0)) > 5.0:
+                return True
+            return bool(d["mys"])
+        except (OSError, ValueError, TypeError):
+            return True
+
+    def _cekej_na_mys(self):
+        """Před klikem nebo psaním: majitel musí Tvorovi myš dát (klik na něj → za 3 s).  Do té doby čeká."""
+        if not self.ceka_na_mys or self._mys_svoleno():
+            return
+        if self.mys_cb is not None:
+            try:
+                self.mys_cb("Potřebuju myš. Klikni na mě a za 3 s si ji vezmu (pohneš myší = vrátím ti ji).")
+            except Exception:
+                pass
+        while not self._mys_svoleno():
+            if self.stop_event.is_set():
+                raise StopRequested(self.stop_reason or "zastaveno")
+            time.sleep(0.2)
+        self._act_t = time.time()             # klik majitele na Tvora není „majitel pracuje“
+        self._last_cursor = None
+        if self.mys_cb is not None:
+            try:
+                self.mys_cb("Mám myš, pokračuju.")
+            except Exception:
+                pass
+
     def _paused(self, name, screenshot_after=True):
         """Pauza: akce se NEPROVEDE, tvor počká, až majitel dodělá své (pause_cb), a model dostane, co majitel
         udělal / řekl, a čerstvý snímek – pokračuje od skutečného stavu, ne od toho, co si pamatoval."""
@@ -779,6 +816,7 @@ class Executor:
             kind = "drag"                                # pohyb s drženým tlačítkem = tažení
         front = self._safe(d.frontmost_app)
         if kind not in P.OBSERVE:
+            self._cekej_na_mys()                         # myš jen se svolením majitele (klik na Tvora)
             self._owner_check()                          # majitel pracuje → hned konec (režim uhni majiteli)
             guard = self._target_guard(kind, front, p0, end)
             if guard is not None:

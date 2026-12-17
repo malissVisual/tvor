@@ -1336,6 +1336,9 @@ class Panel:
 
     def creature_clicked(self):
         o = self.owner
+        if (self.busy or getattr(self, "computer", False)) and hasattr(o, "mys_svol"):
+            o.mys_svol()                         # při práci: klik = „vezmi si myš“ (za 3 s), Doupě se neotvírá
+            return
         if getattr(o, "status_item", None) is not None:
             # klik na pavouka = malé menu s tlačítky hned vedle něj (žádné okno „Napiš tvorovi“)
             o._user_perch = (float(o.sim.x), float(o.sim.y))   # klik = chce si s ním hrát: zůstane, kde je
@@ -2044,6 +2047,7 @@ class DenPanel(Panel):
                 on = bool(m["setting"].get("value"))
                 nastaveni_uloz(k, on)
                 popis = {"uklid_po_startu": "Úklid po spuštění", "drzi_kurzor": "Držení kurzoru při práci",
+                         "mys_po_kliku": "Myš jen po kliknutí na Tvora",
                          "chyta_vyber": "Chytání výběru myší", "pruhledny": "Průhlednost u kurzoru"}[k]
                 self.set_status("%s: %s ✓" % (popis, "zapnuto" if on else "vypnuto"))
                 try:                                  # pavouk dá najevo, že to slyšel
@@ -2357,7 +2361,8 @@ def nastaveni_uloz(klic, hodnota):
         report("nastaveni")
 
 
-NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True}
+NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True,
+                   "mys_po_kliku": True}
 
 
 def je_admin():
@@ -3502,6 +3507,7 @@ class Overlay:
         self._last_mp = (mx, my)
         user = now - self._user_t < 1.5
         busy = bool(self.panel is not None and (self.panel.busy or getattr(self.panel, "computer", False)))
+        self._mys_tick(now, user, busy)
         # majitel táhne myší (výběr textu, roztahování okna, označování): pavouk to chytí oběma chapadly
         try:
             pressed = bool(AK.NSEvent.pressedMouseButtons() & 1)
@@ -3548,7 +3554,7 @@ class Overlay:
             return
         # na kurzoru visí jen při práci (majitel mu myš vzal); v klidu za myší nechodí, leží v rohu
         sim.set_hang(mx, my) if (user and busy and sim.task is None and sim.sel is None) else sim.set_hang(None, None)
-        leg = sim.holding_leg() if busy and not user else None
+        leg = sim.holding_leg() if busy and not user and self._mys_ok else None
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)
             if self._warp is None or math.hypot(tx - mx, ty - my) > 0.7:
@@ -3565,9 +3571,47 @@ class Overlay:
             self._torcka_wr = now
             try:
                 with open(TORCKA_FILE, "w") as f:
-                    json.dump({"held": self._held_t, "user": self._user_t}, f)
+                    json.dump({"held": self._held_t, "user": self._user_t, "mys": bool(self._mys_ok),
+                               "t": now}, f)
             except OSError:
                 pass
+
+    # --- myš jen se svolením: klik na Tvora při práci → za 3 s si ji vezme; pohneš myší → pustí ji ----------
+    MYS_ODPOCET = 3.0
+
+    def mys_svol(self):
+        if getattr(self, "_mys_ok", False):
+            return
+        self._mys_za = time.time() + self.MYS_ODPOCET
+        self._mys_cislo = None
+        self.inq.put({"cmd": "mood", "mood": "happy"})
+
+    def _mys_tick(self, now, user, busy):
+        if not hasattr(self, "_mys_ok"):
+            self._mys_ok, self._mys_za, self._mys_cislo, self._mys_pref_t, self._mys_pref = False, None, None, 0.0, True
+        if now - self._mys_pref_t > 2.0:
+            self._mys_pref_t = now
+            self._mys_pref = nastaveni_bool("mys_po_kliku", True)
+        if not self._mys_pref:                    # staré chování: bere si ji sám
+            self._mys_ok, self._mys_za = True, None
+            return
+        if not busy:                              # po úkolu svolení končí
+            self._mys_ok, self._mys_za = False, None
+            return
+        za = self._mys_za
+        if za is not None:
+            zbyva = int(math.ceil(za - now))
+            if zbyva <= 0:
+                self._mys_ok, self._mys_za = True, None
+                self._user_t = 0.0
+                self.inq.put({"cmd": "say", "text": "Beru si myš. Pohneš myší = vrátím ti ji.", "for": 2.0})
+            elif zbyva != self._mys_cislo:
+                self._mys_cislo = zbyva
+                self.inq.put({"cmd": "say", "text": "Myš si beru za %d…" % zbyva, "for": 1.1})
+            return
+        if self._mys_ok and user:                 # majitel sáhl na myš: hned ji pustí a počká na další klik
+            self._mys_ok = False
+            self.inq.put({"cmd": "say", "text": "Pouštím myš. Klikni na mě, až ji zase můžu vzít.", "for": 3.0})
 
     def make_hit(self):
         """Tiny invisible, clickable window that rides on the creature's body: a click on the creature opens
@@ -3597,6 +3641,8 @@ class Overlay:
         # při práci tvor kliká tam, kde stojí – klikací místo na jeho těle by mu klik „ukradlo“ (cookie tlačítko
         # pod pavoukem by nešlo zmáčknout), takže během úkolu je propustné
         busy = bool(getattr(self.panel, "busy", False) or getattr(self.panel, "computer", False))
+        if busy and getattr(self, "_mys_pref", True) and not getattr(self, "_mys_ok", True):
+            busy = False                       # Tvor čeká na svolení k myši: klik na něj = „vezmi si ji“
         # majitel táhne myší (přesouvá složku, označuje text): klikací místo na pavoukovi nesmí chytit puštění
         busy = busy or getattr(self, "_press_at", None) is not None or self.sim.sel is not None
         # tvor přišel sám pod kurzor (majitel míří na tlačítko pod ním): klik propustit, dokud myš z tvora neodjede;
