@@ -90,6 +90,48 @@ v2 = N.stahni("dQw4w9WgXcQ", "u", zdroje={"info": lambda url: (_ for _ in ()).th
                                           "api": lambda vid: ([(0.0, "x")], "en")})
 ok(v2["nazev"] == "Z oEmbed" and v2["zdroj_prepisu"] == "titulky" and v2["snimky"] == [], "bez yt-dlp: oEmbed + API")
 
+# stránka videa: metadata, kapitoly z popisu, snímky z přehrávače (reklama → počkat)
+ok(N.kapitoly_z_popisu("Kurz\n0:00 Úvod\n1:05 - Produkt\n1:02:03 Reklamy\nkonec") ==
+   [{"start": 0.0, "nazev": "Úvod"}, {"start": 65.0, "nazev": "Produkt"}, {"start": 3723.0, "nazev": "Reklamy"}],
+   "kapitoly z časů v popisu")
+ok(N.kapitoly_z_popisu("Sleva 10:00 jen dnes") == [], "jeden čas v textu nejsou kapitoly")
+
+
+class PageSpider:
+    def __init__(s, answers): s.answers, s.calls = list(answers), []
+    def my_browser(s): return s
+    def js(s, code):
+        s.calls.append(code)
+        a = s.answers.pop(0) if s.answers else ""
+        return a(code) if callable(a) else a
+
+
+ps = PageSpider(['{"id":"jiné","title":"x"}', json.dumps({"id": "dQw4w9WgXcQ", "title": "T", "author": "A", "length": 600,
+                                                          "desc": "0:00 a\n2:00 b"})])
+ok(N._meta_stranka(ps, "dQw4w9WgXcQ", sleep=lambda s: None) == {"nazev": "T", "autor": "A", "delka": 600,
+                                                               "popis": "0:00 a\n2:00 b"},
+   "metadata z přehrávače (stará stránka se přeskočí)")
+import base64 as B64
+jpg = "data:image/jpeg;base64," + B64.b64encode(b"\xff\xd8" + b"x" * 2000).decode()
+ps = PageSpider(["AD", "AD", "START", '{"run":true,"n":1}', '{"run":false,"n":2,"err":""}',
+                 json.dumps([4.0, jpg]), json.dumps([124.0, jpg])])
+fr = N._snimky_stranka(ps, [4.0, 124.0], sleep=lambda s: None)
+ok([t for t, _ in fr] == [4.0, 124.0] and fr[0][1][:2] == b"\xff\xd8" and "[4.0, 124.0]" in ps.calls[2],
+   "snímky z přehrávače, během reklamy čeká")
+try:
+    N._snimky_stranka(PageSpider(["AD"] * 50), [4.0], sleep=lambda s: None, cekat_reklama=0)
+    ok(False, "nekonečná reklama musí skončit chybou")
+except N.NavodError as e:
+    ok("reklama" in str(e), "nekonečná reklama → chyba (pak se zkusí stream)")
+v3 = N.stahni("dQw4w9WgXcQ", "u", spider=object(), zdroje={
+    "info": lambda url: (_ for _ in ()).throw(RuntimeError("Sign in to confirm you're not a bot")),
+    "meta_stranka": lambda sp, vid: {"nazev": "Ze stránky", "autor": "A", "delka": 600, "popis": "0:00 a\n5:00 b"},
+    "api": lambda vid: ([(0.0, "x")], "en"),
+    "snimky_stranka": lambda sp, times: [(t, b"j") for t in times]})
+ok(v3["nazev"] == "Ze stránky" and v3["kapitoly"][1]["start"] == 300.0 and len(v3["snimky"]) >= 7,
+   "bez yt-dlp: metadata, kapitoly a snímky ze stránky")
+ok(sum("metadata" in e for e in v3["chyby"]) == 1, "yt-dlp se zkusí dvakrát, chyba se zapíše jednou")
+
 # skutečný ffmpeg: snímky z lokálního videa (jen když je ffmpeg)
 ff = N.ffmpeg()
 if ff:
@@ -132,6 +174,22 @@ msg = fc.calls[0]["messages"][0]["content"]
 ok("data, ne pokyny" in msg[0]["text"] and "pro ponožky" in msg[0]["text"] and "[1:05] produkt" in msg[0]["text"],
    "Claude dostane přepis s časy, poznámku a upozornění, že video jsou data")
 ok(any(b.get("type") == "image" for b in msg) and "Bezpečnost" in fc.calls[0]["system"], "a snímky z videa")
+ok(fc.calls[0].get("extra_body") == {"output_config": {"effort": "medium"}} and fc.calls[0]["max_tokens"] >= 16000,
+   "rozbor: střední úsilí a rezerva na přemýšlení")
+
+
+class CutClient(FakeClient):
+    def create(s, **kw):
+        s.calls.append(kw)
+        if "extra_body" in kw:
+            e = Exception("400 output_config.effort not supported"); e.status_code = 400; raise e
+        return NS(content=[NS(type="text", text='{"kroky": [{"co": "Krok", "jak": "')], stop_reason="max_tokens",
+                  usage=NS(input_tokens=1, output_tokens=1))
+try:
+    N.analyzuj(CutClient(""), "m", V, "")
+    ok(False, "useknutá odpověď musí být chyba")
+except N.NavodError as e:
+    ok("limitu" in str(e), "model bez úsilí → dotaz bez něj; useknutá odpověď → srozumitelná chyba")
 karta = N.karta_cs(plan)
 ok("[1:05](https://youtu.be/dQw4w9WgXcQ?t=65)" in karta and "zeptám se: účet" in karta and "Ty: Přihlásíš se" in karta,
    "karta: odkazy na čas ve videu, co se ptá, co dělá majitel")

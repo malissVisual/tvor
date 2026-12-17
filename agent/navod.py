@@ -328,6 +328,119 @@ def _prepis_stranka(spider, sleep=time.sleep):
     return []
 
 
+META_JS = r"""(function(){
+  var p = document.querySelector('#movie_player'), r = null;
+  try { r = p && p.getPlayerResponse && p.getPlayerResponse(); } catch (e) {}
+  r = r || window.ytInitialPlayerResponse;
+  var d = (r && r.videoDetails) || {};
+  return JSON.stringify({id: d.videoId || '', title: d.title || '', author: d.author || '',
+                         length: +d.lengthSeconds || 0, desc: d.shortDescription || ''});
+})()"""
+
+# Snímky přímo z přehrávače na stránce: přetočit, nakreslit video do canvasu, JPEG.  Běží v prohlížeči na pozadí
+# (Safari „do JavaScript“ je synchronní), stav se čte zvlášť.  Během reklamy se nezačíná (vrací AD).
+SNIMKY_JS = r"""(function(times){
+  var st0 = window.__tvorSn;
+  if (st0 && st0.run) return 'RUN';
+  var pl = document.querySelector('#movie_player');
+  if (pl && pl.classList.contains('ad-showing')) return 'AD';
+  var v = document.querySelector('video.html5-main-video') || document.querySelector('video');
+  if (!v) return 'NOVIDEO';
+  var st = window.__tvorSn = {run: true, out: [], err: ''};
+  var c = document.createElement('canvas'), i = 0, muted = v.muted;
+  try { v.pause(); } catch (e) {}
+  v.muted = true;
+  function next() {
+    if (i >= times.length) { st.run = false; v.muted = muted; return; }
+    var t = Math.max(0, Math.min(times[i], (v.duration || times[i] + 2) - 1)), fired = false;
+    function grab() {
+      if (fired) return; fired = true; v.removeEventListener('seeked', grab);
+      setTimeout(function () {
+        try {
+          var w = Math.min(960, v.videoWidth || 960), h = Math.round(w * (v.videoHeight || 540) / (v.videoWidth || 960));
+          c.width = w; c.height = h; c.getContext('2d').drawImage(v, 0, 0, w, h);
+          st.out.push([times[i], c.toDataURL('image/jpeg', 0.7)]);
+        } catch (e) { st.err = String(e && e.message || e); }
+        i++; next();
+      }, 350);
+    }
+    v.addEventListener('seeked', grab);
+    setTimeout(grab, 6000);
+    v.currentTime = t;
+  }
+  next();
+  return 'START';
+})(%s)"""
+SNIMKY_STAV_JS = "(function(){var s=window.__tvorSn;return s?JSON.stringify({run:s.run,n:s.out.length,err:s.err}):'{}';})()"
+SNIMEK_JS = "(function(){var s=window.__tvorSn;return s&&s.out[%d]?JSON.stringify(s.out[%d]):'';})()"
+
+
+def _meta_stranka(spider, vid, sleep=time.sleep):
+    """Název, kanál, délka a popis z přehrávače na otevřené stránce videa (když yt-dlp narazí na „nejsi bot?“)."""
+    for _ in range(4):
+        out = _page_js(spider, META_JS)
+        if out is None:
+            return None
+        try:
+            d = json.loads(out)
+        except ValueError:
+            d = {}
+        if d.get("id") == vid and d.get("title"):
+            return {"nazev": str(d["title"]), "autor": str(d.get("author") or ""), "delka": int(d.get("length") or 0),
+                    "popis": str(d.get("desc") or "")[:4000]}
+        sleep(1.5)
+    return None
+
+
+def kapitoly_z_popisu(popis):
+    """Kapitoly z časů v popisu („0:00 Úvod“, „12:30 - Shopify“) – YouTube je dělá stejně."""
+    out = []
+    for ln in str(popis or "").splitlines():
+        m = re.match(r"\s*[\(\[]?((?:\d+:)?\d{1,2}:\d{2})[\)\]]?\s*[-–—:|]?\s*(.{2,100})$", ln)
+        if m:
+            out.append({"start": float(_sekundy(m.group(1))), "nazev": m.group(2).strip()})
+    return out if len(out) >= 2 and out[0]["start"] == 0 else []
+
+
+def _snimky_stranka(spider, times, sleep=time.sleep, cekat_reklama=25.0):
+    """Snímky z přehrávače na stránce.  → [(čas, jpeg bytes)]"""
+    if not times:
+        return []
+    end = time.monotonic() + cekat_reklama
+    while True:
+        r = _page_js(spider, SNIMKY_JS % json.dumps([float(t) for t in times]))
+        if r in ("START", "RUN"):
+            break
+        if r == "AD" and time.monotonic() < end:     # reklama: počkat, až skončí (skočit ji JavaScript nesmí)
+            sleep(2.0)
+            continue
+        raise NavodError("přehrávač: %s" % ({"AD": "pořád běží reklama", "NOVIDEO": "na stránce není video"}
+                                            .get(r, "nejde ovládat")))
+    end = time.monotonic() + 8.0 * len(times) + 5
+    st = {}
+    while time.monotonic() < end:
+        try:
+            st = json.loads(_page_js(spider, SNIMKY_STAV_JS) or "{}")
+        except ValueError:
+            st = {}
+        if not st.get("run"):
+            break
+        sleep(1.0)
+    out = []
+    for k in range(int(st.get("n") or 0)):
+        try:
+            t, url = json.loads(_page_js(spider, SNIMEK_JS % (k, k)) or "null")
+            data = base64.b64decode(url.split(",", 1)[1])
+            if len(data) > 1000:
+                out.append((float(t), data))
+        except Exception as e:
+            if _is_stop(e):
+                raise
+    if not out and st.get("err"):
+        raise NavodError("přehrávač: " + str(st["err"])[:120])
+    return out
+
+
 def prepis_text(segs, limit=MAX_PREPIS):
     """Segmenty → text s časovou značkou [m:ss] zhruba každých 30 s.  Dlouhý přepis se zkrátí rovnoměrně (ze
     všech částí videa stejně), ne jen useknutím konce."""
@@ -452,27 +565,46 @@ def stahni(vid, url, spider=None, n_snimku=None, zdroje=None):
     """Všechno, co jde o videu zjistit.  zdroje = náhrady funkcí pro testy ({"info", "api", "ydl", "stranka",
     "snimky", "oembed"})."""
     z = dict({"info": _ydl_info, "api": _prepis_api, "ydl": _prepis_ydl, "stranka": _prepis_stranka,
-              "snimky": snimky, "oembed": _oembed}, **(zdroje or {}))
+              "snimky": snimky, "oembed": _oembed, "meta_stranka": _meta_stranka,
+              "snimky_stranka": _snimky_stranka}, **(zdroje or {}))
     n_snimku = MAX_SNIMKU if n_snimku is None else n_snimku
     v = {"id": vid, "url": url, "nazev": "", "autor": "", "delka": 0, "popis": "", "kapitoly": [], "prepis": [],
          "zdroj_prepisu": "", "jazyk": "", "snimky": [], "chyby": []}
     info = None
-    try:
-        info = z["info"](url)
-    except Exception as e:
-        if _is_stop(e):
-            raise
-        v["chyby"].append("metadata: " + _short(e))
+    for pokus in range(2):                   # YouTube občas napoprvé chce „potvrď, že nejsi bot“
+        try:
+            info = z["info"](url)
+            break
+        except Exception as e:
+            if _is_stop(e):
+                raise
+            if pokus:
+                v["chyby"].append("metadata: " + _short(e))
+            else:
+                time.sleep(1.5 if not zdroje else 0)
     if info:
         v.update(nazev=str(info.get("title") or ""), autor=str(info.get("uploader") or info.get("channel") or ""),
                  delka=int(info.get("duration") or 0), popis=str(info.get("description") or "")[:4000],
                  kapitoly=[{"start": float(k.get("start_time") or 0), "nazev": str(k.get("title") or "")}
                            for k in info.get("chapters") or []][:40])
     else:
-        try:
-            v.update(z["oembed"](url))
-        except Exception as e:
-            v["chyby"].append("oembed: " + _short(e))
+        meta = None
+        if spider is not None:
+            try:
+                meta = z["meta_stranka"](spider, vid)
+            except Exception as e:
+                if _is_stop(e):
+                    raise
+                v["chyby"].append("stránka videa: " + _short(e))
+        if meta:
+            v.update(meta)
+        else:
+            try:
+                v.update(z["oembed"](url))
+            except Exception as e:
+                v["chyby"].append("oembed: " + _short(e))
+    if not v["kapitoly"] and v["popis"]:
+        v["kapitoly"] = kapitoly_z_popisu(v["popis"])[:40]
     for name, fn in (("titulky", lambda: z["api"](vid)), ("titulky yt-dlp", lambda: z["ydl"](info) if info else ([], ""))):
         try:
             segs, lang = fn()
@@ -493,13 +625,23 @@ def stahni(vid, url, spider=None, n_snimku=None, zdroje=None):
             if _is_stop(e):
                 raise
             v["chyby"].append("přepis na stránce: " + _short(e))
-    if info and n_snimku > 0:
+    times = casy_snimku(v["delka"], v["kapitoly"], n_snimku) if n_snimku > 0 else []
+    if times and spider is not None:         # nejdřív z přehrávače na stránce, kterou tvor stejně ukazuje
         try:
-            v["snimky"] = z["snimky"](info, casy_snimku(v["delka"], v["kapitoly"], n_snimku))
+            v["snimky"] = z["snimky_stranka"](spider, times)
         except Exception as e:
             if _is_stop(e):
                 raise
-            v["chyby"].append("snímky: " + _short(e))
+            v["chyby"].append("snímky ze stránky: " + _short(e))
+    if times and not v["snimky"] and info:
+        try:
+            v["snimky"] = z["snimky"](info, times)
+            if not v["snimky"]:
+                v["chyby"].append("snímky ze streamu: YouTube stream nepustil (ffmpeg)")
+        except Exception as e:
+            if _is_stop(e):
+                raise
+            v["chyby"].append("snímky ze streamu: " + _short(e))
     return v
 
 
@@ -529,9 +671,21 @@ def _obsah(v, note, extra=""):
     return content
 
 
-def _zeptej(client, model, system, content, max_tokens=6000):
-    resp = client.messages.create(model=model, max_tokens=max_tokens, system=system,
-                                  messages=[{"role": "user", "content": content}])
+def _zeptej(client, model, system, content, max_tokens=16000):
+    """Jeden dotaz na Clauda.  Přemýšlení se počítá do max_tokens (Sonnet 5.5 přemýšlí sám) – proto rezerva 16k
+    a střední úsilí; model, který úsilí nezná (400), dostane dotaz bez něj."""
+    kw = dict(model=model, max_tokens=max_tokens, system=system, messages=[{"role": "user", "content": content}])
+    try:
+        resp = client.messages.create(extra_body={"output_config": {"effort": "medium"}}, **kw)
+    except Exception as e:
+        if getattr(e, "status_code", None) != 400 or not any(w in str(e).lower() for w in ("effort", "output_config")):
+            raise
+        resp = client.messages.create(**kw)
+    stop = getattr(resp, "stop_reason", None)
+    if stop == "refusal":
+        raise NavodError("Claude tohle video odmítl rozebrat")
+    if stop == "max_tokens":
+        raise NavodError("odpověď se nevešla do limitu (%d tokenů)" % max_tokens)
     try:
         import uceni
         uceni.pricti_usage(resp)            # do denního počítadla tokenů jako všechno ostatní
