@@ -260,9 +260,13 @@ def k_odeslani_chrome(socialni):
 
 
 def dalsi_k_odeslani(socialni):
-    """Položku, kterou socialni.odesli(prohlizec="chrome") vezme jako první (podle ní se staví okno klona)."""
+    """Odkliknutý text z klona, který se odešle teď: nejdřív ten, jehož síť má po pauze, jinak první v řadě
+    (socialni.odesli na pauzu té sítě počká).  Podle jeho sítě se staví okno klona."""
     if not prijima(getattr(socialni, "odesli", None), "prohlizec"):
         return None
+    x = k_odeslani_chrome(socialni)
+    if x is not None:
+        return x
     try:
         xs = [x for x in socialni.fronta() if x.get("stav") == "schvaleno" and x.get("prohlizec") == "chrome"]
     except Exception:
@@ -271,9 +275,12 @@ def dalsi_k_odeslani(socialni):
 
 
 def odesilac(socialni):
-    """kolo_fn pro Hejno.kolo: klon odešle jeden text, který majitel odklikl (nic jiného)."""
+    """kolo_fn pro Hejno.kolo: klon odešle jeden text své sítě, který majitel odklikl (nic jiného)."""
+    s_sit = prijima(getattr(socialni, "odesli", None), "sit")
+
     def odesli(client, spider, run_task=None, policy=None, sit=None, snimek=None, bod=None, **kw):
-        return socialni.odesli(client, spider, policy=policy, snimek=snimek, bod=bod, prohlizec="chrome")
+        kw2 = {"sit": sit} if s_sit and sit else {}
+        return socialni.odesli(client, spider, policy=policy, snimek=snimek, bod=bod, prohlizec="chrome", **kw2)
     return odesli
 
 

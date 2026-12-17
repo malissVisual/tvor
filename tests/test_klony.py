@@ -275,12 +275,18 @@ if hasattr(SO, "pripravit"):
 
     class SOm:
         @staticmethod
-        def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=None, prohlizec="safari"):
-            volano.update(spider=spider, policy=policy, prohlizec=prohlizec)
+        def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=None, prohlizec="safari", sit=None):
+            volano.update(spider=spider, policy=policy, prohlizec=prohlizec, sit=sit)
             return {"answer": "odesláno"}
     r = KL.odesilac(SOm)("c", "sp", None, policy="pol", sit="instagram", snimek=None, bod=None, prohlizec="chrome")
-    ok(r["answer"] == "odesláno" and volano == {"spider": "sp", "policy": "pol", "prohlizec": "chrome"},
-       "klon odesílá přes socialni.odesli se svou politikou a prohlížečem chrome")
+    ok(r["answer"] == "odesláno" and volano == {"spider": "sp", "policy": "pol", "prohlizec": "chrome",
+                                               "sit": "instagram"},
+       "klon odesílá přes socialni.odesli se svou politikou, prohlížečem chrome a jen svou síť")
+    kf = SO.pripravit("komentar", "facebook", "https://www.facebook.com/p/3", "Super!", prohlizec="chrome")
+    SO.z_okna({"action": "odeslat", "id": kf["id"]}, Sp())
+    SO._sset("instagram", posledni_komentar=time.time())          # Instagram má pauzu, Facebook ne
+    ok(KL.dalsi_k_odeslani(SO)["id"] == kf["id"], "napřed text sítě, která má po pauze (Facebook čeká na řadu dřív)")
+    SO._sset("instagram", posledni_komentar=0)
 
 # ------------------------------------------------------------------------------- klávesy
 ok(cdp.rozloz_klavesu("cmd+a")[:2] == (4, "a"), "cmd+a → Meta + a")
