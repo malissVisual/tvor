@@ -2097,6 +2097,8 @@ def kolo(client, spider, run_task, policy=None, snimek=None, bod=None, sit=None,
             if cinnosti().get(s) and not sst(s).get("running"):
                 naplanuj_dalsi(s)
         ukaz(spider)
+        if not any(cinnosti().get(s) for s in SITE):
+            return {"answer": "Sítě: nemám zapnutou žádnou síť. V Doupěti otevři Sítě a zapni Facebook.", "sources": []}
         return {"answer": "Sociální sítě: teď není co dělat – %s." % dalsi_cs(), "sources": []}
     plan = plan_kola(sit)
     if not plan:
