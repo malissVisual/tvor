@@ -244,5 +244,9 @@ ok("toolset_name is only accepted" in src_ca, "chyba 400 toolset_name: jednou op
 ok("NEZKOUŠEJ to znovu" in src_ca and "_chybi_opravneni >= 2" in src_ca, "chybějící oprávnění se neopakuje dokola")
 ok('"uklid_po_startu": False' in src_ov, "úklid se po startu sám neptá (zapneš v Nastavení)")
 
+# za myší nechodí
+ok(SC.CHASE_CURSOR is False, "tvor nepřibíhá ke kurzoru")
+ok("sim.set_hang(mx, my) if (user and busy" not in src_ov, "při práci nevisí pod kurzorem majitele")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

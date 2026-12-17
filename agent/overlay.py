@@ -3561,7 +3561,7 @@ class Overlay:
             self._warp = None
             return
         # na kurzoru visí jen při práci (majitel mu myš vzal); v klidu za myší nechodí, leží v rohu
-        sim.set_hang(mx, my) if (user and busy and sim.task is None and sim.sel is None) else sim.set_hang(None, None)
+        sim.set_hang(None, None)               # za myší majitele nikdy nechodí (ani při práci nevisí pod kurzorem)
         leg = sim.holding_leg() if busy and not user and self._mys_ok and not self._skryty() else None
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)
