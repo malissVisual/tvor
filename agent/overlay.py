@@ -1013,7 +1013,10 @@ class Panel:
                               "vlož ho (Cmd+V) a zmáčkni Enter. Uloží se jen u tebe v počítači (.env).")
             self.show(focus=self.key_field)
         elif c == "panel":
-            if m.get("show", True):
+            own = getattr(self, "owner", None)
+            if m.get("show", True) and own is not None and getattr(own, "status_item", None) is not None:
+                own.menubar_show(True)                 # Tvor v liště: Doupě vyskočí pod ikonou
+            elif m.get("show", True):
                 self.show()
             else:
                 self.win.orderOut_(None)
@@ -2056,7 +2059,8 @@ class DenPanel(Panel):
                 nastaveni_uloz(k, on)
                 popis = {"uklid_po_startu": "Úklid po spuštění", "drzi_kurzor": "Držení kurzoru při práci",
                          "mys_po_kliku": "Myš jen po kliknutí na Tvora",
-                         "chyta_vyber": "Chytání výběru myší", "pruhledny": "Průhlednost u kurzoru"}[k]
+                         "chyta_vyber": "Chytání výběru myší", "pruhledny": "Průhlednost u kurzoru",
+                         "aktualizace": "Aktualizace z GitHubu"}[k]
                 self.set_status("%s: %s ✓" % (popis, "zapnuto" if on else "vypnuto"))
                 try:                                  # pavouk dá najevo, že to slyšel
                     self.owner.inq.put({"cmd": "mood", "mood": "happy"})
@@ -2369,8 +2373,8 @@ def nastaveni_uloz(klic, hodnota):
         report("nastaveni")
 
 
-NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True,
-                   "mys_po_kliku": True}
+NASTAVENI_KLICE = {"uklid_po_startu": False, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True,
+                   "mys_po_kliku": True, "aktualizace": True}
 
 
 def je_admin():
@@ -3561,7 +3565,7 @@ class Overlay:
             self._warp = None
             return
         # na kurzoru visí jen při práci (majitel mu myš vzal); v klidu za myší nechodí, leží v rohu
-        sim.set_hang(mx, my) if (user and busy and sim.task is None and sim.sel is None) else sim.set_hang(None, None)
+        sim.set_hang(None, None)               # za myší majitele nikdy nechodí (ani při práci nevisí pod kurzorem)
         leg = sim.holding_leg() if busy and not user and self._mys_ok and not self._skryty() else None
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)

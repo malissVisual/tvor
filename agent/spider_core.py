@@ -116,6 +116,7 @@ SOUL_LIMIT = 6                          # at most this many in the air / waiting
 SOUL_PARTS_BIG, SOUL_PARTS_SMALL = 9, 5 # wisps swirling around each soul
 SOUL_RGB = (1.0, 1.0, 1.0)              # black & white like the den: white wisps, no colour
 GULP_DECAY = 1.5                        # 1/s - the core swells after a soul lands and settles again
+CHASE_CURSOR = False                    # tvor za kurzorem nechodí ani k němu nepřibíhá (majitel nechce); jen očima kouká
 SHOW_TROPHY_STACK = False               # štos „N úlovků dnes“ u tvora na ploše (majitel nechce; počty jsou v Doupěti)
 TROPHY_SHOWN = 10                       # cards drawn in the stack (more = only the number grows)
 # "highlight": a glowing frame around a screen area the creature is looking at, no ack
@@ -1723,7 +1724,7 @@ class SpiderSim:
 
     def _pick_wander_act(self):
         c = self.cursor
-        if (c is not None and not self._cursor_recent(1.5) and self.t >= self._next_curious
+        if (CHASE_CURSOR and c is not None and not self._cursor_recent(1.5) and self.t >= self._next_curious
                 and 170 * self.s < math.hypot(c[0] - self.x, c[1] - self.y) < 520 * self.s
                 and self.rng.random() < 0.4):
             self._start_act("curious")              # a parked pointer is interesting
@@ -1814,7 +1815,8 @@ class SpiderSim:
                 return
             self._start_flinch()
             return
-        if kind is None and self.goal is None and not self._cursor_recent(1.5) and self.t >= self._next_curious:
+        if CHASE_CURSOR and kind is None and self.goal is None and not self._cursor_recent(1.5) \
+                and self.t >= self._next_curious:
             if 170 * s < d < 480 * s:
                 rate = 0.10 if self.mode == "wander" else 0.0     # v klidu za myší nechodí
                 if self.rng.random() < rate * h:
