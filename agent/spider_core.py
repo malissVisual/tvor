@@ -118,6 +118,7 @@ SOUL_RGB = (1.0, 1.0, 1.0)              # black & white like the den: white wisp
 GULP_DECAY = 1.5                        # 1/s - the core swells after a soul lands and settles again
 CHASE_CURSOR = False                    # tvor za kurzorem nechodí ani k němu nepřibíhá (majitel nechce); jen očima kouká
 SHOW_TROPHY_STACK = False               # štos „N úlovků dnes“ u tvora na ploše (majitel nechce; počty jsou v Doupěti)
+STRANOU_PRI_CTENI = True                # mezi akcemi (čte obrazovku) ustoupí z textu stranou
 TROPHY_SHOWN = 10                       # cards drawn in the stack (more = only the number grows)
 # "highlight": a glowing frame around a screen area the creature is looking at, no ack
 HIGHLIGHT_DUR = 1.6                     # s a frame stays by default
@@ -1755,6 +1756,12 @@ class SpiderSim:
             return
         if self._think_home is None:
             self._think_home = (self.x, self.y)
+            if STRANOU_PRI_CTENI:
+                # než si přečte obrazovku, ustoupí z textu k okraji – nesedí majiteli přes obsah stránky
+                dx = (-1 if self.x < self.w / 2 else 1) * 190.0 * s
+                gx, gy = self._clamp_screen(self.x + dx, self.y + 30.0 * s, -30 * s)
+                self._think_home = (gx, gy)
+                self.goal, self.goal_speed, self.face = (gx, gy), 260.0 * s, None
         if self.goal is not None:
             return
         self._think_wait -= h
