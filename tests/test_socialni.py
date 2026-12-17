@@ -256,8 +256,8 @@ ok("HalyTexas" in seen["extra"].system and "nelajkuj" in seen["extra"].system an
    "role zná účet, zákazy a že odmítnutí ovládání se neobchází")
 ok("Krávy na pastvě" in res["answer"] and "K odeslání" in res["answer"], "shrnutí kola ukáže, co připravil a kde to odeslat")
 st = SO.sst("facebook")
-ok(st.get("running") is False and st.get("dalsi", 0) > time.time() + 60 * (SO.KOLO_MIN - 1), "další kolo až po pauze")
-ok(SO.na_rade() is None, "hned po kole další kolo není na řadě")
+ok(st.get("running") is False and st.get("dalsi", 0) <= time.time() + 1, "další kolo hned, bez umělé pauzy")
+ok(SO.na_rade(time.time() + 1) == "facebook", "hned po kole je na řadě další kolo")
 SO._sset("facebook", dalsi=0)
 ok(SO.na_rade(time.mktime(time.strptime("2026-12-17 10:00", "%Y-%m-%d %H:%M"))) == "facebook", "po pauze v pracovní době na řadě je")
 ok(SO.na_rade(time.mktime(time.strptime("2026-12-17 22:30", "%Y-%m-%d %H:%M"))) is None, "v noci ne")
@@ -339,25 +339,34 @@ ok(ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/stajnapoli/", "naze
 ok("nepřidávej" in ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/groups/konevcechach", "nazev": "Koně v Čechách",
                                          "typ": "skupina"}, sp), "skupina se jen doporučí")
 ok(klik(pol2, "Sledovat") == P.CONFIRM, "bez schválení kódem Sledovat neprojde ani v kole")
+POS = {"cim_se_zabyva": "jezdecká stáj, minulý týden fotky z výcviku", "proc_k_nam": "chov koní, aktivní, Čechy"}
 r = ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/stajnapoli"}, sp)
-ok(r.startswith("ANO"), "sledovat stránku z oboru smí (%s)" % r[:40])
+ok(r.startswith("NE") and "projdi" in r, "bez posouzení účtu sledovat nesmí")
+ok(klik(pol2, "Sledovat") == P.CONFIRM, "a Sledovat pořád neprojde")
+r = ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/stajnapoli"), sp)
+ok(r.startswith("ANO"), "sledovat stránku z oboru po posouzení smí (%s)" % r[:40])
 ok(klik(pol2, "Sledovat") == P.ALLOW, "po schválení kódem Sledovat projde")
 ok(klik(pol2, "To se mi líbí") == P.CONFIRM, "lajk ani tak ne")
 ok(klik(pol2, "Přidat se ke skupině") == P.CONFIRM, "přidat se do skupiny ani tak ne")
 ex.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/stajnapoli", "nazev": "Stáj NaPoli"}, sp)
 ok(klik(pol2, "Sledovat") == P.CONFIRM, "po zápisu sledování se okno pro Sledovat zase zavře")
+ok("jezdecká stáj" in (ex.sledovane[-1].get("o_cem") or "") and "chov koní" in (ex.sledovane[-1].get("proc") or ""),
+   "u sledování je vidět, proč k nám sedí")
 ok(SO.dnes_sledovani() == 1 and SO.dnes_prace() == 1, "sledování se počítá do dnešní práce (štos)")
-ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/stajnapoli"}, sp).startswith("NE"), "podruhé stejný účet ne")
-ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/groups/konevcechach"}, sp).startswith("NE"), "skupinu ne")
-ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://example.com/x"}, sp).startswith("NE"), "mimo Facebook ne")
-ex.sledovane = [{}] * SO.SLED_NA_KOLO
-ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/farmaA"}, sp).startswith("NE"), "víc než SLED_NA_KOLO v kole ne")
-ex.sledovane = []
-for i in range(SO.LIMIT_SLED):
-    SO.zapis("sledovani", url="https://www.facebook.com/f%d" % i)
-ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/farmaB"}, sp).startswith("NE"), "po denním limitu sledování ne")
+ok(ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/stajnapoli"), sp).startswith("NE"), "podruhé stejný účet ne")
+ok(ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/groups/konevcechach"), sp).startswith("NE"), "skupinu ne")
+ok(ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://example.com/x"), sp).startswith("NE"), "mimo Facebook ne")
+ok(SO.LIMIT_SLED == 0 and SO.SLED_NA_KOLO == 0 and SO.PAUZA_SLED_S == 0, "sledování bez limitu a bez pauz (majitel)")
+cekal = []
+exr = SO.Extra(cekej=lambda s: cekal.append(s), policy=pol2)
+exr.adresa = lambda: ""
+for i in range(25):
+    r = exr.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/farma%d" % i), sp)
+    exr.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/farma%d" % i}, sp)
+ok(r.startswith("ANO") and len(exr.sledovane) == 25 and not cekal, "25 sledování v jednom kole, žádné čekání")
+ok("sledovat" in SO.plan_kola("facebook"), "ani po 26 sledováních za den sledování z plánu nevypadne")
 k = SO.karta()
-ok(k["sled"] >= SO.LIMIT_SLED and k["limit_sled"] == SO.LIMIT_SLED and k["uctu"] >= 2, "karta ukazuje sledování a účty")
+ok(k["sled"] >= 26 and k["limit_sled"] == 0 and k["uctu"] >= 2, "karta ukazuje sledování (bez limitu) a účty")
 ok(any(i.get("typ") == "skupina" for i in k["items"]), "skupina je v úlovcích označená")
 ok("Koho sledovat" in SO.profil() and "sit_smim_sledovat" in SO.zadani(1), "profil i zadání kola počítají se sledováním")
 
@@ -511,7 +520,8 @@ ok(SO.ke_zverejneni() == [] and SO.muze_zverejnit() is None, "neschválený se n
 it = [i for i in SO.karta()["items"] if i["druh"] == "navrh"][0]
 ok(it["stav"] == "ceka", "karta ukazuje, že návrh čeká na schválení")
 
-pol3 = P.Policy({"publish_own": True, "computer_control": True, "typing": True, "see_screen": True, "confirm": "never"})
+import permissions as PM
+pol3 = PM.Policy({"publish_own": True, "computer_control": True, "typing": True, "see_screen": True, "confirm": "never"})
 pol3.publish_task, pol3.task_text, pol3.social_round = True, "", True
 ok(klik(pol3, "Zveřejnit", okno="HalyTexas | Facebook") == P.CONFIRM,
    "v kole SÍTÍ Tvor na Facebooku sám nic nezveřejní (ani se zapnutým Zveřejňovat bez ptaní)")
@@ -760,6 +770,51 @@ ex.adresa = lambda: "https://www.facebook.com/StatekRadihost.cz"
 ex.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/statekradihost", "nazev": "Statek Radihošť"}, FakeSpider())
 ok(ex.sledovane[-1]["url"] == "https://www.facebook.com/StatekRadihost.cz",
    "sledování se zapíše pod adresou z adresního řádku, ne odhadnutou")
+
+
+# ------------------------------------------------------------------------------- tempo a varování sítě
+fresh()
+SO.zapni()
+ok(SO.KOLO_MIN == 0 and SO.KOLO_MAX == 0 and SO.PAUZA_S == 0, "žádné umělé pauzy mezi koly ani odesláními")
+t0 = time.time()
+SO.naplanuj_dalsi("facebook", t=t0)
+ok(SO.sst("facebook")["dalsi"] <= t0 + 1, "další kolo hned po předchozím")
+import permissions as PM
+pol3 = PM.Policy({"publish_own": False, "computer_control": True, "typing": True, "see_screen": True, "confirm": "never"})
+pol3.publish_task, pol3.task_text, pol3.social_round = True, "", True
+ex = SO.Extra(cekej=lambda s: None, policy=pol3)
+ex.adresa = lambda: "https://www.facebook.com/konetynec"
+ex.text_stranky = lambda: "Chov koní Týnec ... Tuto funkci teď nemůžete používat. Zkuste to znovu později."
+sp = FakeSpider()
+r = ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/konetynec", "nazev": "Týnec"}, sp)
+ok(r.startswith("STOP") and ex.varovani, "varování na stránce → hned STOP")
+st = SO.stav()
+ok(not st.get("zapnuto") and "varování" in st.get("vypnuto", ""), "Sítě se samy vypnou")
+ok(any(z.get("druh") == "k_vyrizeni" and "varování" in (z.get("o_cem") or "") for z in SO.historie()),
+   "majitel to má v Pro tebe")
+ok(SO.karta()["varovani"].startswith("tuto funkci"), "karta SÍTĚ ukazuje varování")
+ok(ex.handle("sit_nalez", {"odkaz": "https://www.facebook.com/a/posts/1", "o_cem": "x"}, sp).startswith("STOP"),
+   "po varování už žádný nástroj nic neudělá")
+sp.socialni = ex
+ok(SO.na_rade() is None, "žádné další kolo")
+x = SO.pripravit("komentar", "facebook", "https://www.facebook.com/a/posts/9", "Pěkné koně.")
+SO._fronta_set(x["id"], stav="schvaleno")
+ok(SO.k_odeslani() is None, "po varování se nic neodesílá")
+SO.zapni()
+ok(not SO.ma_varovani() and SO.k_odeslani() is not None, "až majitel Sítě zapne, jede se dál")
+ex2 = SO.Extra(cekej=lambda s: None)
+ex2.text_stranky = lambda: ""
+r = ex2.handle("sit_varovani", {"co": "Váš komentář vypadá jako spam"}, sp)
+ok(r.startswith("STOP") and not SO.stav().get("zapnuto"), "Tvor sám nahlásí varování → STOP a vypnuto")
+ok(SO.varovani_v_textu("It looks like you were misusing this feature by going too fast") != "", "anglické varování FB")
+ok(SO.varovani_v_textu("Krásné koně, zkuste to někdy u nás v Týnci, přijeďte později") == "",
+   "běžný text příspěvku varování není")
+
+fresh()
+SO.zapni()
+SO._sset("facebook", dalsi=round(time.time() + 1800))
+SO.po_startu(FakeSpider())
+ok(float(SO.sst("facebook").get("dalsi") or 0) == 0, "po restartu se kolo naplánované se starou pauzou pustí hned")
 
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)

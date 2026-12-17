@@ -12,11 +12,16 @@ Co přesně dělá, rozhoduje majitel přepínači na kartě SÍTĚ (stav.json �
   schránky a otevře příspěvek – odešle majitel).  Odmítnutí ovládání se nikdy neobchází přeformulováním.
   prispevky   – připraví návrh vlastního příspěvku (z realizací na webu) do „Ke schválení“; nic nezveřejní sám,
                 zveřejní ho až po tom, co ho majitel schválí
-  facebook / instagram – na kterých sítích (každá má vlastní kola, pauzy a denní limity)
+  facebook / instagram / tiktok – na kterých sítích (každá má vlastní kola)
 
-Co hlídá kód (ne model): denní limity a limity na kolo pro každou síť, pauzy mezi komentáři, sledováními
-a odpověďmi, delší pauza mezi koly, automaticky jen v pracovní době a když majitel nesahá na Mac, nikdy dvakrát
-stejný (ani skoro stejný) text a nikdy dvakrát pod stejný příspěvek, žádné odkazy.  Lajky, sdílení, přidávání do
+Tempo: žádné umělé zpomalování (majitel) – kola jdou hned po sobě, sledování bez limitu a bez pauz.  Každý účet
+ale Tvor před sledováním otevře a posoudí, jestli k nám sedí (sit_smim_sledovat chce čím se zabývá a proč).
+Pojistka: když síť ukáže jakékoli varování (spam, omezení akcí, blokace, ověření účtu), Tvor hned přestane,
+Sítě vypne a ohlásí to majiteli (zastav_varovani).
+
+Co hlídá kód (ne model): počet připravených komentářů a odpovědí (majitel je čte a odesílá sám), automaticky jen
+v pracovní době a když majitel nesahá na Mac, nikdy dvakrát stejný (ani skoro stejný) text a nikdy dvakrát pod
+stejný příspěvek, žádné odkazy ani vymyšlené zážitky.  Lajky, sdílení, přidávání do
 skupin a soukromé zprávy nedělá vůbec; Sledovat a Zveřejnit pustí ovládání (permissions) jen chvíli po schválení
 kódem.
 
@@ -58,19 +63,31 @@ def _num(name, default, lo, hi):
 
 LIMIT_DEN = int(_num("SITE_LIMIT_DEN", 10, 1, 30))          # komentářů za den na jedné síti (strop, který model nepřekročí)
 NA_KOLO = int(_num("SITE_NA_KOLO", 3, 1, 6))                # komentářů v jednom kole
-PAUZA_S = _num("SITE_PAUZA_S", 150, 30, 1800)              # nejmenší rozestup dvou komentářů (+ náhoda do 90 s)
-KOLO_MIN = _num("SITE_KOLO_MIN", 35, 5, 600)               # pauza mezi koly jedné sítě (minuty, náhodně v rozmezí)
-KOLO_MAX = max(KOLO_MIN, _num("SITE_KOLO_MAX", 55, 5, 900))
+# Majitel: žádné umělé zpomalování – Tvor pracuje tak rychle, jak to jde.  Pauzy jsou 0 (dají se nastavit env).
+PAUZA_S = _num("SITE_PAUZA_S", 0, 0, 1800)                 # rozestup dvou odeslání (0 = hned)
+KOLO_MIN = _num("SITE_KOLO_MIN", 0, 0, 600)                # pauza mezi koly jedné sítě (minuty) – 0 = další kolo hned
+KOLO_MAX = max(KOLO_MIN, _num("SITE_KOLO_MAX", 0, 0, 900))
 OD = int(_num("SITE_OD", 8, 0, 23))                         # pracovní doba automatiky (místní čas Macu)
 DO = int(_num("SITE_DO", 20, 1, 24))
 KROKU = int(_num("SITE_KROKU", 50, 10, 90))                 # kroků tvora na jedno kolo
-LIMIT_SLED = int(_num("SITE_LIMIT_SLEDOVANI", 10, 0, 30))   # sledování nových účtů za den na síti (žádný spam)
-SLED_NA_KOLO = int(_num("SITE_SLEDOVANI_NA_KOLO", 3, 0, 6))
-PAUZA_SLED_S = _num("SITE_PAUZA_SLED_S", 75, 0, 1800)       # nejmenší rozestup dvou sledování
+KROKU_SLED = int(_num("SITE_KROKU_SLED", 30, 0, 90))        # navíc, když kolo i sleduje (každý účet se prochází)
+# Sledování: majitel chce sledovat všechny účty, které k nám opravdu sedí – Tvor každý nejdřív projde jako člověk.
+# Bez denního limitu a umělých pauz (0 = bez limitu).  Pojistka: varování nebo omezení od sítě → sledování stojí.
+LIMIT_SLED = int(_num("SITE_LIMIT_SLEDOVANI", 0, 0, 1000))
+SLED_NA_KOLO = int(_num("SITE_SLEDOVANI_NA_KOLO", 0, 0, 100))
+PAUZA_SLED_S = _num("SITE_PAUZA_SLED_S", 0, 0, 1800)
+# Varování sítě (spam, omezení akcí, blokace, ověření účtu) → Tvor hned přestane pracovat a ohlásí to majiteli.
+VAROVANI_RX = re.compile(
+    r"tuto funkci (ted|momentalne|zatim) nemuzete|docasne (zablokovan|omezen)|omezili jsme,? jak casto|"
+    r"vas ucet (je|byl) (docasne )?omezen|zneuzival[ia]? tuto funkci|vypada (to )?jako spam|oznacen[aoy]? jako spam|"
+    r"porusuje (nase )?(zasady|standardy) komunity|potvrdte, ze jste to vy|omezujeme urcite aktivity|"
+    r"you can.t use this feature|temporarily (blocked|restricted)|we limit how often|account (has been |is )?restricted|"
+    r"misusing this feature|confirm it.s you|action blocked|looks like spam|marked as spam|"
+    r"goes against our community standards|we restrict certain activity|you.re (visiting|tapping|following) too fast")
 LIMIT_ODP = int(_num("SITE_LIMIT_ODPOVEDI", 15, 0, 60))     # odpovědí na komentáře pod našimi příspěvky za den
 ODP_NA_KOLO = int(_num("SITE_ODPOVEDI_NA_KOLO", 5, 1, 15))
-PAUZA_ODP_S = _num("SITE_PAUZA_ODP_S", 45, 0, 1800)
-ODP_KAZDYCH_MIN = _num("SITE_ODPOVEDI_KAZDYCH_MIN", 120, 10, 1440)   # jak často projít komentáře u nás
+PAUZA_ODP_S = _num("SITE_PAUZA_ODP_S", 0, 0, 1800)
+ODP_KAZDYCH_MIN = _num("SITE_ODPOVEDI_KAZDYCH_MIN", 30, 0, 1440)     # jak často projít komentáře u nás
 LIMIT_NAVRHU_TYDEN = int(_num("SITE_NAVRHU_TYDNE", 3, 0, 14))         # návrhů vlastních příspěvků za týden
 NAVRHU_CEKA_MAX = int(_num("SITE_NAVRHU_CEKA", 2, 1, 10))             # víc neschválených najednou nedělá
 NAVRH_ROZESTUP_H = _num("SITE_NAVRH_ROZESTUP_H", 20, 1, 240)
@@ -156,11 +173,14 @@ RŮST DOSAHU: ÚČTY Z OBORU
 - sit_ucet(odkaz, nazev, typ, proc) – účet z oboru, který stojí za sledování (typ stranka / profil / skupina).
   Zapiš každý, který najdeš: autory dobrých příspěvků, stránky ve výsledcích hledání, aktivní skupiny. Odkaz je
   adresa té stránky nebo profilu (ne výsledků hledání) – když ji nevidíš, stačí název.
-- sit_smim_sledovat(odkaz) – PŘED kliknutím na Sledovat. Skupiny nesleduješ ani se do nich nepřidáváš – ty jen
-  zapiš, přidá se majitel.
+- Než účet sleduješ, otevři jeho stránku nebo profil (klik na název, ve stejné kartě) a projdi ho: čím se zabývá,
+  poslední příspěvky (jak čerstvé), jestli je český nebo slovenský a jestli k nám opravdu sedí (chov koní a skotu,
+  farmy, stáje, zemědělství, jezdectví). Nesedící, neaktivní (nic za ~3 měsíce) a cizojazyčné přeskoč.
+- sit_smim_sledovat(odkaz, cim_se_zabyva, proc_k_nam) – PŘED kliknutím na Sledovat, když jsi na jeho stránce.
+  Skupiny nesleduješ ani se do nich nepřidáváš – ty jen zapiš, přidá se majitel.
 - sit_sledovano(odkaz, nazev) – hned PO kliknutí na Sledovat, když tlačítko opravdu ukazuje „Sledujete“.
-Sledování je JEDEN krok use_computer: „Na stránce <odkaz> klikni na tlačítko Sledovat (nic jiného) a ověř, že
-ukazuje Sledujete.“"""
+Sledování je JEDEN krok use_computer: „Na téhle stránce klikni na tlačítko Sledovat (nic jiného) a ověř, že
+ukazuje Sledujete.“ Limit ani pauzy nejsou – sleduj všechny účty, které opravdu sedí, a pracuj svižně."""
 
 ROLE_ODPOVIDAT = """
 ODPOVĚDI NA KOMENTÁŘE POD NAŠIMI PŘÍSPĚVKY (za %(ucet)s; připravíš je, odešle majitel jedním klikem)
@@ -185,6 +205,8 @@ dej adresu té realizace na halytexas.cz (Facebook z ní udělá náhled s fotko
 ROLE_PATA = """
 - sit_neprihlasen(proc) – když na %(sit)s nikdo není přihlášený nebo je přihlášený jiný účet než %(ucet)s. Pak
   hned finish.
+- sit_varovani(co) – HNED, když síť ukáže jakékoli varování: spam, „Tuto funkci teď nemůžete používat“, omezení
+  nebo blokace akcí, ověření účtu, porušení zásad. Pak už nic nedělej a hned finish.
 
 Nikdy nelajkuj, nesdílej, nesleduj nic bez ANO od sit_smim_sledovat, nepřidávej se do skupin, nepiš soukromé zprávy,
 nic nekomentuj ani nezveřejňuj, neklikej na reklamy, nepřihlašuj se a nepřepínej účty. Odkazy nikdy nevymýšlej ani
@@ -242,8 +264,12 @@ TOOLS = [
          "proc": {"type": "string", "description": "jednou větou, proč k nám sedí (čím se zabývá, jak je aktivní)"}},
          "required": ["odkaz", "nazev", "typ"]}},
     {"name": "sit_smim_sledovat",
-     "description": "Před kliknutím na Sledovat: smím teď sledovat tenhle účet? ANO / NE s důvodem.",
-     "input_schema": {"type": "object", "properties": {"odkaz": {"type": "string"}}, "required": ["odkaz"]}},
+     "description": "Před kliknutím na Sledovat (jsi na stránce účtu a prošel jsi ji): smím ho sledovat? ANO / NE.",
+     "input_schema": {"type": "object", "properties": {
+         "odkaz": {"type": "string", "description": "adresa stránky nebo profilu"},
+         "cim_se_zabyva": {"type": "string", "description": "čím se účet zabývá a co naposled přidal (kdy)"},
+         "proc_k_nam": {"type": "string", "description": "proč k nám sedí (obor, region, aktivita)"}},
+         "required": ["odkaz", "cim_se_zabyva", "proc_k_nam"]}},
     {"name": "sit_sledovano",
      "description": "Po kliknutí na Sledovat (tlačítko ukazuje Sledujete): zapíše to do úlovků.",
      "input_schema": {"type": "object", "properties": {"odkaz": {"type": "string"}, "nazev": {"type": "string"}},
@@ -271,6 +297,10 @@ TOOLS = [
          "odkaz": {"type": "string", "description": "adresa realizace na halytexas.cz"},
          "proc": {"type": "string", "description": "jednou větou, proč tenhle příspěvek teď"}},
          "required": ["tema", "text"]}},
+    {"name": "sit_varovani",
+     "description": "Síť ukázala varování (spam, omezení nebo blokace akcí, ověření účtu): Tvor hned přestane a ohlásí to.",
+     "input_schema": {"type": "object", "properties": {"co": {"type": "string", "description": "co přesně síť hlásí"}},
+                      "required": ["co"]}},
     {"name": "sit_neprihlasen",
      "description": "Na síti nikdo není přihlášený (nebo jiný účet): majitel to uvidí a síť se v SÍTÍCH vypne.",
      "input_schema": {"type": "object", "properties": {"proc": {"type": "string"}}}},
@@ -279,7 +309,7 @@ NAMES = tuple(t["name"] for t in TOOLS)
 TOOL_CINNOST = {"sit_nalez": "komentovat", "sit_komentar": "komentovat",
                 "sit_ucet": "sledovat", "sit_smim_sledovat": "sledovat", "sit_sledovano": "sledovat",
                 "sit_odpoved": "odpovidat", "sit_k_vyrizeni": "odpovidat",
-                "sit_navrh": "prispevky", "sit_neprihlasen": None}
+                "sit_navrh": "prispevky", "sit_neprihlasen": None, "sit_varovani": None}
 
 
 # --------------------------------------------------------------------------------------------- soubory
@@ -409,7 +439,7 @@ def zapnuto():
 def zapni():
     with LOCK:
         st = stav()
-        st.update(zapnuto=True, vypnuto="")
+        st.update(zapnuto=True, vypnuto="", varovani={})
         for s in SITE:
             ss = st["site"].setdefault(s, {})
             ss.update(dalsi=0, fails=0)
@@ -581,6 +611,27 @@ def aktualni_url(prohlizec="safari"):
     return u if u.startswith("https://") else ""
 
 
+def text_stranky(prohlizec="safari"):
+    """Text stránky v kartě, kde se pracuje (jen čtení, Safari; "" když nejde) – kvůli varováním sítě."""
+    if (prohlizec or "safari") != "safari" or sys.platform != "darwin":
+        return ""
+    try:
+        r = subprocess.run(["osascript", "-e", 'tell application "Safari" to return text of current tab of front window'],
+                           capture_output=True, text=True, timeout=6)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    return (r.stdout or "")[:200000] if r.returncode == 0 else ""
+
+
+STOP_VAROVANI = ("STOP – síť ukázala varování. Majitel to ví a Sítě jsou vypnuté. Nic dalšího nedělej (žádné "
+                 "ovládání počítače) a hned skonči: finish, jedna věta, co síť hlásila.")
+
+
+def varovani_v_textu(text):
+    m = VAROVANI_RX.search(fold(text or ""))
+    return m.group(0) if m else ""
+
+
 JAK_ODKAZ = ("Klikni na čas nebo datum příspěvku (třeba „3 h“) – otevře se ve stejné kartě, žádnou novou neotvírej. "
              "Pak nástroj zavolej znovu, adresu si vezmu z adresního řádku sám. Potom se vrať zpět k výsledkům (⌘[).")
 
@@ -674,8 +725,11 @@ def cekajici():
 
 
 def k_odeslani(prohlizec="safari", t=None, sit=None):
-    """Schválená položka, kterou smí Tvor teď odeslat (pauza na té síti uplynula).  → položka / None"""
+    """Schválená položka, kterou smí Tvor teď odeslat.  Po varování sítě nic (dokud majitel Sítě znovu nezapne).
+    → položka / None"""
     t = t or time.time()
+    if ma_varovani():
+        return None
     for x in fronta():
         if (x.get("stav") == "schvaleno" and (x.get("prohlizec") or "safari") == prohlizec
                 and (sit is None or (x.get("sit") or "facebook") == sit)):
@@ -729,7 +783,7 @@ def ke_zverejneni():
 def muze_zverejnit():
     """Je schválený příspěvek a smí teď ven (denní strop a rozestup v prodej)?  → položka fronty / None"""
     xs = ke_zverejneni()
-    if not xs:
+    if not xs or ma_varovani():
         return None
     try:
         import prodej
@@ -750,6 +804,27 @@ def _odp_dnes(sit):
     return dnes_odpovedi(sit) + len(_fronta_dnes("odpoved", sit))
 
 
+def _sled_ok(sit, t=None):
+    return not LIMIT_SLED or dnes_sledovani(sit) < LIMIT_SLED
+
+
+def ma_varovani():
+    """Síť ukázala varování a majitel Sítě zatím znovu nezapnul."""
+    return bool(stav().get("varovani"))
+
+
+def zastav_varovani(sit, co, spider=None):
+    """Síť ukázala varování (spam, omezení, blokace, ověření účtu): Sítě se hned vypnou a majitel to uvidí.
+    Zapne je zase sám, až se podívá, co síť hlásí."""
+    co = _t(co, 160) or "omezení akcí"
+    vypni("%s ukázal varování: %s" % (SIT_CS.get(sit, sit), co))
+    _set(varovani={"sit": sit, "co": co, "t": round(time.time())})
+    zapis("k_vyrizeni", sit=sit, autor=SIT_CS.get(sit, sit), o_cem="%s ukázal varování: %s" % (SIT_CS.get(sit, sit), co),
+          proc="Tvor hned přestal pracovat a SÍTĚ vypnul. Podívej se, co síť hlásí, a pak je zase zapni.")
+    if spider is not None:
+        ukaz(spider, "STOP: %s ukázal varování (%s). Sítě jsem vypnul." % (SIT_CS.get(sit, sit), co))
+
+
 def plan_kola(sit, t=None):
     """Co má Tvor v příštím kole na téhle síti dělat (jen zapnuté činnosti s volným limitem)."""
     t = t or time.time()
@@ -760,7 +835,7 @@ def plan_kola(sit, t=None):
     plno = len(cekajici()) >= CEKA_MAX               # majitel má k odeslání dost – nepřipravovat další
     if c["komentovat"] and not plno and _kom_dnes(sit) < LIMIT_DEN:
         out.append("komentovat")
-    if c["sledovat"] and dnes_sledovani(sit) < LIMIT_SLED:
+    if c["sledovat"] and _sled_ok(sit, t):
         out.append("sledovat")
     if (c["odpovidat"] and not plno and _odp_dnes(sit) < LIMIT_ODP
             and t - float(sst(sit).get("odp_kontrola") or 0) >= ODP_KAZDYCH_MIN * 60):
@@ -776,7 +851,7 @@ def hotovo_dnes(sit):
     if not c.get(sit):
         return True
     return not ((c["komentovat"] and _kom_dnes(sit) < LIMIT_DEN) or
-                (c["sledovat"] and dnes_sledovani(sit) < LIMIT_SLED) or
+                (c["sledovat"] and _sled_ok(sit)) or
                 (c["odpovidat"] and _odp_dnes(sit) < LIMIT_ODP))
 
 
@@ -901,6 +976,7 @@ def karta(note=""):
     return {"on": bool(st.get("zapnuto")), "running": bool(bezi()), "dnes": dnes_komentaru(),
             "limit": LIMIT_DEN * n, "dalsi": dalsi_cs(), "ucet": ucet(),
             "sled": dnes_sledovani(), "limit_sled": LIMIT_SLED * n, "odp": dnes_odpovedi(),
+            "varovani": (stav().get("varovani") or {}).get("co", "") if not st.get("zapnuto") else "",
             "ceka": sum(1 for v in navrhy.values() if v == "ceka"),
             "k_odeslani": [_k_odeslani_karta(x) for x in reversed(fronta()) if x.get("stav") in ZIVE][:30],
             "cinnosti": c, "site": site, "klony": _klony(),
@@ -935,9 +1011,14 @@ def ukaz(spider, note=""):
 def po_startu(spider):
     """Tvor se spustil: kolo, které běželo při pádu nebo restartu, už neběží; ukázat kartu a štos."""
     try:
+        ted = time.time()
         for s in SITE:
             if sst(s).get("running"):
                 _sset(s, running=False)
+            d = float(sst(s).get("dalsi") or 0)   # kolo naplánované se starou pauzou → bez umělého čekání hned
+            if (KOLO_MAX == 0 and d > ted and datetime.date.fromtimestamp(d) == datetime.date.fromtimestamp(ted)
+                    and not hotovo_dnes(s)):
+                _sset(s, dalsi=0)
         try:
             import prodej                         # příspěvek, který se zveřejňoval při pádu: zase jen schválený
             for x in _fronta_site():
@@ -1044,6 +1125,10 @@ class Extra:
         self.odpovedi, self.k_vyrizeni, self.navrhy = [], [], []
         self.neprihlasen = False
         self.adresa = lambda: aktualni_url(self.prohlizec)    # klon si může dát vlastní (svoje okno Chrome)
+        self.text_stranky = lambda: text_stranky(self.prohlizec)
+        self.posouzeni = {}                                    # účet → čím se zabývá a proč k nám sedí
+        self.varovani = False                                  # síť ukázala varování → konec práce
+        self.max_steps = KROKU + (KROKU_SLED if "sledovat" in self.plan else 0)
 
     def _vysaj(self, spider, big):
         _vysaj(spider, self.bod, big)
@@ -1051,6 +1136,12 @@ class Extra:
     def _adresa(self):
         try:
             return str(self.adresa() or "").strip()
+        except Exception:
+            return ""
+
+    def _varovani(self):
+        try:
+            return varovani_v_textu(self.text_stranky())
         except Exception:
             return ""
 
@@ -1088,6 +1179,13 @@ class Extra:
 
     def handle(self, name, args, spider):
         args = args if isinstance(args, dict) else {}
+        if self.varovani:
+            return STOP_VAROVANI
+        var = "" if name == "sit_varovani" else self._varovani()
+        if var:                              # na stránce je varování sítě → hned konec práce
+            self.varovani = True
+            zastav_varovani(self.sit, var, spider)
+            return STOP_VAROVANI
         url = _t(args.get("odkaz"), 300)
         if name in TOOL_CINNOST and TOOL_CINNOST[name] and TOOL_CINNOST[name] not in self.plan:
             return "NE – tohle majitel v SÍTÍCH nezapnul. Dělej jen: %s." % ", ".join(CINNOSTI_CS[a] for a in self.plan)
@@ -1143,21 +1241,39 @@ class Extra:
                 "" if u else " (Bez odkazu – byla to adresa výsledků hledání. Sledovat ho jde až na jeho stránce: "
                              "otevři ji kliknutím na název, ve stejné kartě.)")
         if name == "sit_smim_sledovat":
-            return self.smim_sledovat(url, spider)
+            cim, proc = _t(args.get("cim_se_zabyva"), 240), _t(args.get("proc_k_nam"), 240)
+            if len(cim) < 8 or len(proc) < 8:
+                return ("NE – nejdřív účet otevři a projdi (čím se zabývá, poslední příspěvky, jak je aktivní) a pak se "
+                        "zeptej znovu i s cim_se_zabyva a proc_k_nam. Sledujeme jen účty, které k nám opravdu sedí.")
+            r = self.smim_sledovat(url, spider)
+            if r.startswith("ANO"):
+                self.posouzeni[norm_url(r.rsplit(": ", 1)[-1])] = (cim, proc)
+            return r
+        if name == "sit_varovani":
+            self.varovani = True
+            zastav_varovani(self.sit, args.get("co"), spider)
+            return STOP_VAROVANI
         if name == "sit_sledovano":
             ted = self._adresa()           # stránka, na které se právě kliklo na Sledovat – ne adresa z hlavy
             ted = ted if ted and sit_z_url(ted) == self.sit and not je_hledani(ted) and not je_prispevek(ted) else ""
             url = ted or self.odkaz_uctu(url) or (self.sledovane_ok[-1] if self.sledovane_ok else url)
             nu = norm_url(url)
             schvaleno = any(norm_url(u) == nu for u in self.sledovane_ok)
-            z = zapis("sledovani", sit=sit_z_url(url) or self.sit, url=url, autor=_t(args.get("nazev"), 120))
+            cim, proc = self.posouzeni.get(nu) or ("", "")
+            z = zapis("sledovani", sit=sit_z_url(url) or self.sit, url=url, autor=_t(args.get("nazev"), 120),
+                      o_cem=cim, proc=proc)
             self.sledovane.append(z)
             _sset(self.sit, posledni_sledovani=time.time())
             if self.policy is not None:
                 self.policy.social_follow_until = 0.0
             self._vysaj(spider, True)
             ukaz(spider)
-            return ("Zapsáno. Dnes %d/%d sledování." % (dnes_sledovani(self.sit), LIMIT_SLED)) + (
+            var = self._varovani()
+            if var:
+                self.varovani = True
+                zastav_varovani(self.sit, var, spider)
+                return STOP_VAROVANI
+            return ("Zapsáno. Dnes %d sledování." % dnes_sledovani(self.sit)) + (
                 "" if schvaleno else " Příště se nejdřív zeptej přes sit_smim_sledovat.")
         if name == "sit_odpoved":
             text = " ".join(str(args.get("text") or "").split())
@@ -1244,17 +1360,21 @@ class Extra:
     def smim_sledovat(self, url, spider=None):
         if "sledovat" not in self.plan:
             return "NE – sledování majitel v SÍTÍCH vypnul."
-        if LIMIT_SLED <= 0:
-            return "NE – sledování má majitel vypnuté."
         sit = sit_z_url(url)
         if sit and sit != self.sit:
             return "NE – v tomhle kole jen %s." % SIT_CS[self.sit]
         if sit == "facebook" and "/groups/" in norm_url(url):
             return "NE – do skupin se nepřidáváme, jen je zapiš přes sit_ucet (typ skupina)."
         u = self.odkaz_uctu(url)
+        ted = self._adresa()                 # Tvor má být na stránce účtu – prošel ho, než se ptá
+        if ted and sit_z_url(ted) == self.sit:
+            if je_hledani(ted) or je_prispevek(ted):
+                u = None
+            else:
+                u = ted
         if not u:
-            return ("NE – potřebuju adresu stránky nebo profilu na %s, ne výsledky hledání ani příspěvek. Otevři ji "
-                    "kliknutím na název (ve stejné kartě, žádnou novou) a zeptej se znovu." % SIT_CS[self.sit])
+            return ("NE – nejdřív otevři stránku nebo profil toho účtu na %s (klikni na název, ve stejné kartě, žádnou "
+                    "novou), projdi ho a zeptej se znovu." % SIT_CS[self.sit])
         url, nu, sit = u, norm_url(u), self.sit
         if sit == "facebook" and "/groups/" in nu:
             return "NE – do skupin se nepřidáváme, jen je zapiš přes sit_ucet (typ skupina)."
@@ -1262,18 +1382,19 @@ class Extra:
             return "NE – potřebuju odkaz na profil (instagram.com/jmeno), ne na příspěvek."
         if sit == "tiktok" and not re.fullmatch(r"tiktok\.com/@[\w.-]+", nu):
             return "NE – potřebuju odkaz na profil (tiktok.com/@jmeno), ne na video."
-        if dnes_sledovani(sit) >= LIMIT_SLED:
+        if LIMIT_SLED and dnes_sledovani(sit) >= LIMIT_SLED:
             return "NE – dnešní limit %d sledování je vyčerpaný." % LIMIT_SLED
-        if len(self.sledovane) >= SLED_NA_KOLO:
+        if SLED_NA_KOLO and len(self.sledovane) >= SLED_NA_KOLO:
             return "NE – v tomhle kole už je %d sledování." % SLED_NA_KOLO
         if any(norm_url(z.get("url")) == nu for z in historie() if z.get("druh") == "sledovani"):
             return "NE – tenhle účet už sledujeme."
         if any(norm_url(z.get("url")) == nu for z in historie() if z.get("druh") == "ucet" and z.get("typ") == "skupina"):
             return "NE – je to skupina, do té se nepřidáváme."
-        posl = float(sst(sit).get("posledni_sledovani") or 0)
-        _cekej(spider, self.cekej, posl + PAUZA_SLED_S + random.uniform(0, min(60.0, 0.6 * PAUZA_SLED_S)))
+        if PAUZA_SLED_S:
+            posl = float(sst(sit).get("posledni_sledovani") or 0)
+            _cekej(spider, self.cekej, posl + PAUZA_SLED_S + random.uniform(0, min(60.0, 0.6 * PAUZA_SLED_S)))
         with LOCK:
-            if dnes_sledovani(sit) >= LIMIT_SLED:
+            if LIMIT_SLED and dnes_sledovani(sit) >= LIMIT_SLED:
                 return "NE – dnešní limit %d sledování je vyčerpaný." % LIMIT_SLED
             _sset(sit, posledni_sledovani=time.time())
         self.sledovane_ok = tuple(self.sledovane_ok) + (url,)
@@ -1425,10 +1546,12 @@ def zadani(k, sit="facebook", plan=None):
         else:
             kde = "autory dobrých videí (profil otevřeš kliknutím na @jméno)"
         kroky.append(
-            "RŮST DOSAHU: najdi účty z oboru (viz profil, „Koho sledovat“) – %s – každý zapiš přes sit_ucet a nejvýš "
-            "%d z nich (stránky a profily, ne skupiny) začni sledovat: sit_smim_sledovat → jeden krok use_computer "
-            "(na stránce klikni jen na Sledovat, ověř Sledujete) → sit_sledovano. Dnes sledováno %d/%d."
-            % (kde, SLED_NA_KOLO, dnes_sledovani(sit), LIMIT_SLED))
+            "RŮST DOSAHU: najdi účty z oboru (viz profil, „Koho sledovat“) – %s. Každý otevři (klik na název, ve "
+            "stejné kartě) a projdi: čím se zabývá, jak čerstvé má příspěvky, jestli k nám sedí. Vhodný zapiš přes "
+            "sit_ucet a (stránky a profily, ne skupiny) začni sledovat: sit_smim_sledovat(odkaz, cim_se_zabyva, "
+            "proc_k_nam) → jeden krok use_computer (klikni jen na Sledovat, ověř Sledujete) → sit_sledovano → zpět "
+            "na výsledky (⌘[) a další. Limit ani pauzy nejsou: sleduj všechny, které opravdu sedí. Dnes sledováno %d."
+            % (kde, dnes_sledovani(sit)))
     if "prispevky" in plan:
         kroky.append(
             "NÁVRH PŘÍSPĚVKU: otevři %s, vyber jednu realizaci, o které jsme ještě nepsali (dřívější: %s), přečti si "
@@ -1453,9 +1576,9 @@ def souhrn(extra, veta=""):
             len(extra.nalezy), _ceske(len(extra.nalezy), "příspěvek", "příspěvky", "příspěvků"),
             len(extra.pripravene), _ceske(len(extra.pripravene), "komentář", "komentáře", "komentářů")))
     if "sledovat" in extra.plan:
-        hlavni.append("%d %s z oboru, sleduje %d nových (dnes %d/%d)" % (
+        hlavni.append("%d %s z oboru, sleduje %d nových (dnes %d)" % (
             len(extra.ucty), _ceske(len(extra.ucty), "účet", "účty", "účtů"), len(extra.sledovane),
-            dnes_sledovani(s), LIMIT_SLED))
+            dnes_sledovani(s)))
     if "odpovidat" in extra.plan:
         hlavni.append("připravil %d %s, %d pro tebe" % (
             len(extra.odpovedi), _ceske(len(extra.odpovedi), "odpověď", "odpovědi", "odpovědí"), len(extra.k_vyrizeni)))
@@ -1625,7 +1748,8 @@ def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep,
         return _rucne(x, spider, "odkaz vede jen na výsledky hledání – příspěvek od %s najdi sám"
                       % (_t(x.get("autor"), 60) or "autora"))
     posl = float(sst(sit).get("posledni_komentar") or 0)
-    _cekej(spider, cekej, posl + PAUZA_S, "Sociální sítě · odešlu za %d s (tempo člověka)")
+    if PAUZA_S:
+        _cekej(spider, cekej, posl + PAUZA_S, "Sociální sítě · odešlu za %d s")
     if stav().get("odmita") == _den():          # ovládání dnes odeslání odmítlo: žádné přemlouvání, rovnou majiteli
         return _rucne(x, spider, "ovládání počítače dnes odesílání odmítlo")
     _fronta_set(x["id"], stav="odesila")
@@ -1817,7 +1941,7 @@ def z_okna(m, spider):
                 return None
             kw.update(text=text, upraveno=True)
         _fronta_set(x["id"], **kw)
-        ukaz(spider, "Odešlu, jakmile to půjde (mezi dvěma komentáři je pauza).")
+        ukaz(spider, "Odešlu, jakmile pustíš myš.")
         return "odesli"
     if a == "zahodit":
         if x is not None and x.get("stav") in ("ceka", "schvaleno", "rucne"):
