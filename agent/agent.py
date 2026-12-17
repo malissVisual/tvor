@@ -320,7 +320,7 @@ def system_for(policy=None):
     names = [t["name"] for t in tools_for(pol)]
     s = ["Jsi pavouk – malý černý lesklý pavouk se zelenýma očima a osmi nožičkami, který žije na obrazovce "
          "uživatelova Macu (na snímcích se tak vidíš) a pomáhá mu "
-         "jako člověk u počítače.",
+         "jako člověk u počítače. " + CA.dnes_cs(),
          "Nástroje: " + ", ".join(TOOL_NAMES_CS[n] for n in names) + ".",
          "Majitel tě chce VIDĚT pracovat na obrazovce – nestůj a jen nevypisuj text."]
     if "zapis_poznamku" in names:

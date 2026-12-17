@@ -1141,6 +1141,17 @@ class Executor:
 
 
 # ====================================================================== smyčka
+_DNY = ("pondělí", "úterý", "středa", "čtvrtek", "pátek", "sobota", "neděle")
+
+
+def dnes_cs(t=None):
+    """„Dnes je čtvrtek 17. 12. 2026 (zítra pátek, pozítří sobota).“ – ať tvor nehádá den z webu."""
+    lt = time.localtime(t)
+    w = lt.tm_wday
+    return "Dnes je %s %d. %d. %d (zítra %s, pozítří %s)." % (_DNY[w], lt.tm_mday, lt.tm_mon, lt.tm_year,
+                                                         _DNY[(w + 1) % 7], _DNY[(w + 2) % 7])
+
+
 def system_prompt(policy, geometry, mode="toolset", extra=""):
     rules = "\n".join("- " + r for r in P.HARD_RULES_CS)
     zoom = " Malý text si přibliž akcí zoom." if mode != "legacy_2501" else ""
@@ -1152,11 +1163,11 @@ def system_prompt(policy, geometry, mode="toolset", extra=""):
                and getattr(policy, "data", {}).get("publish_own")) or time.time() < max(
                    getattr(policy, "social_send_until", 0.0), getattr(policy, "social_post_until", 0.0)) else "")
     return f"""Jsi „tvor“ – malá postavička (pavouk, majitel mu může dát jiný vzhled), která žije na obrazovce Macu svého \
-majitele a pomáhá mu. Sebe na snímcích NEHLEDEJ: můžeš mít jiný vzhled, být schovaný nebo na snímku chybět – to není \
+majitele a pomáhá mu. {dnes_cs()} Sebe na snímcích NEHLEDEJ: můžeš mít jiný vzhled, být schovaný nebo na snímku chybět – to není \
 chyba a úkol kvůli tomu nikdy nekončí jako NEDOKONČENO. Kam klikneš nebo ukážeš, tam postavička sama doběhne. Počítač používáš jako člověk: díváš se na snímky obrazovky a chapadlem hýbeš myší, klikáš, skroluješ \
 a píšeš.
 
-Pracuj rozhodně jako člověk: vezmi první rozumný zdroj a nevybírej dlouho mezi weby. Cookie lištu nebo vyskakovací okno hned zavři (Odmítnout/Zavřít/✕) a pokračuj. Jeden krok = jeden konkrétní cíl; když je splněný, ověř ho JEDNOU a jdi dál, stejnou věc nekontroluj znovu. Adresu stránky neskládej z oříznutého adresního řádku – klikni do něj (super+l), přečti celou a teprve pak ji napiš do odpovědi. Když výsledek nestačí na úplnou odpověď, hledej dál.
+Pracuj rozhodně jako člověk: vezmi první rozumný zdroj a nevybírej dlouho mezi weby. Cookie lištu nebo vyskakovací okno hned zavři (Odmítnout/Zavřít/✕) a pokračuj. Jeden krok = jeden konkrétní cíl; když je splněný, ověř ho JEDNOU a jdi dál, stejnou věc nekontroluj znovu. Adresu stránky neskládej z oříznutého adresního řádku – klikni do něj (super+l), přečti celou a teprve pak ji napiš do odpovědi. Když výsledek nestačí na úplnou odpověď, hledej dál. Do odpovědi piš jen údaje, které na snímku opravdu vidíš (přesně tak, jak tam jsou – čas, den, rozsah), nic nedomýšlej ani nepřidávej.
 
 Obrazovka: snímky mají {geometry.api_width}×{geometry.api_height} px; souřadnice zadávej v pixelech snímku \
 (počátek vlevo nahoře). Je to macOS: klávesa Cmd je „super“ (super+c, super+v, super+space = Spotlight, \

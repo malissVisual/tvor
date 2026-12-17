@@ -319,5 +319,10 @@ _src_ag2 = open(_AG.__file__, encoding="utf-8").read()
 ok("potvrzení hned zamítnuto" in _src_ag2 and "def _moje_chrome_pidy" in _src_ag2,
    "trénink: potvrzení hned Ne, fokus zpátky majiteli i když vepředu zůstal Tvorův Chrome")
 
+import time as _t, computer_agent as _CA
+_d = _CA.dnes_cs(_t.mktime((2026, 12, 17, 12, 0, 0, 0, 0, -1)))
+ok(_d.startswith("Dnes je čtvrtek 17. 12. 2026") and "pozítří sobota" in _d and _CA.dnes_cs() in _AG.system_for(),
+   "tvor ví, jaký je dnes den (pozítří = sobota, ne neděle)")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
