@@ -472,6 +472,9 @@ button:focus{outline-color:rgba(255,255,255,.6)}
 .pref[aria-checked=true] .sw::after{transform:translateX(14px) !important}
 .field{border-radius:8px !important}
 .field textarea{font-family:var(--mono) !important;font-size:12.5px !important}
+
+.den:not(.admin) .act[data-act=learn]{display:none !important}
+.den:not(.admin) .actions{grid-template-columns:repeat(3,1fr)}
 </style>
 </head>
 <body>
@@ -1250,6 +1253,7 @@ button:focus{outline-color:rgba(255,255,255,.6)}
     b.addEventListener('focus', function () { if (last === null) last = b.value; });
   })();
   function setPrefs(v) {
+    if (v && 'admin' in v) { den.classList.toggle('admin', !!v.admin); if (S.sizeUp) S.sizeUp(); }
     Array.prototype.forEach.call(document.querySelectorAll('.pref'), function (p) {
       var k = p.getAttribute('data-key');
       if (v && k in v) p.setAttribute('aria-checked', v[k] ? 'true' : 'false');

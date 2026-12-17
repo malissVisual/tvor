@@ -2201,8 +2201,15 @@ def nastaveni_uloz(klic, hodnota):
 NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True}
 
 
+def je_admin():
+    """Vývojářský režim (Uč se apod.): TVOR_ADMIN=1 nebo "admin": true v nastaveni.json. Zákazník ho nemá."""
+    return str(os.getenv("TVOR_ADMIN", "")).strip() in ("1", "true", "yes") or nastaveni_bool("admin", False)
+
+
 def nastaveni_vse():
-    return {k: nastaveni_bool(k, v) for k, v in NASTAVENI_KLICE.items()}
+    d = {k: nastaveni_bool(k, v) for k, v in NASTAVENI_KLICE.items()}
+    d["admin"] = je_admin()
+    return d
 
 
 def drzi_kurzor():
@@ -2503,7 +2510,7 @@ class Overlay:
         self._mb_status.setEnabled_(False)
         menu.addItem_(self._mb_status)
         menu.addItem_(NSMenuItem.separatorItem())
-        self._mb_learn = add("Uč se", "learn:")
+        self._mb_learn = add("Uč se", "learn:") if je_admin() else None
         self._mb_stop = add("Zastavit", "stop:")
         self._mb_spider = add("Schovat pavouka", "toggleSpider:")
         menu.addItem_(NSMenuItem.separatorItem())
@@ -2614,7 +2621,8 @@ class Overlay:
             status = ""
         self._mb_status.setTitle_(("Pracuju… " if busy else "Čekám na úkol. ") + (status[:60] if busy else ""))
         self._mb_stop.setEnabled_(busy)
-        self._mb_learn.setEnabled_(not busy)
+        if self._mb_learn is not None:
+            self._mb_learn.setEnabled_(not busy)
         self._mb_spider.setTitle_("Schovat pavouka" if self.win.isVisible() else "Ukázat pavouka")
         try:
             import uklid
