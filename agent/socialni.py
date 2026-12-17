@@ -36,6 +36,8 @@ import json
 import os
 import random
 import re
+import subprocess
+import sys
 import threading
 import time
 import unicodedata
@@ -136,8 +138,9 @@ a opakování. Když nástroj vrátí NE, tu věc nedělej a pokračuj jinde."""
 ROLE_KOMENTOVAT = """
 KOMENTÁŘE POD CIZÍMI PŘÍSPĚVKY (ty je jen připravíš – odešle je majitel jedním klikem)
 - sit_nalez(odkaz, autor, o_cem) – každý vhodný příspěvek, který najdeš, hned zapiš (i když pod něj nakonec nic
-  nepřipravíš). Majitel ho uvidí v historii a pavouk si ho „vysaje“. Odkaz: adresa příspěvku, když ji vidíš
-  v adresním řádku; jinak stačí adresa stránky nebo profilu autora. Kvůli odkazu nové karty ani okna neotvírej.
+  nepřipravíš). Majitel ho uvidí v historii a pavouk si ho „vysaje“. Odkaz musí vést přímo na příspěvek, ne na
+  výsledky hledání ani feed: klikni na čas nebo datum příspěvku (třeba „3 h“), otevře se ve stejné kartě a kód si
+  adresu vezme z adresního řádku sám. Pak se vrať zpět (⌘[). Nové karty ani okna kvůli tomu neotvírej.
 - sit_komentar(odkaz, autor, o_cem, text) – připraví komentář do fronty „K odeslání“ v Doupěti. Kód hlídá limity
   a opakování. Majitel ho přečte, případně upraví a jedním klikem odešle.
 Do polí komentářů NIC nepiš a nic neodesílej – odeslání je až na majiteli."""
@@ -154,7 +157,8 @@ ukazuje Sledujete.“"""
 
 ROLE_ODPOVIDAT = """
 ODPOVĚDI NA KOMENTÁŘE POD NAŠIMI PŘÍSPĚVKY (za %(ucet)s; připravíš je, odešle majitel jedním klikem)
-- sit_odpoved(odkaz, komu, jejich_komentar, text) – připraví odpověď do fronty „K odeslání“ v Doupěti.
+- sit_odpoved(odkaz, komu, jejich_komentar, text) – připraví odpověď do fronty „K odeslání“ v Doupěti. Odkaz přímo
+  na náš příspěvek (klikni na jeho čas, otevře se ve stejné kartě).
 - sit_k_vyrizeni(odkaz, komu, co, proc) – co má vyřídit majitel sám.
 Odpovídej krátce (1–2 věty), mile a věcně, jen na komentáře, pod kterými od nás odpověď ještě není. Poděkuj
 za pochvalu, odpověz na jednoduchý dotaz jen tím, co je opravdu vidět v příspěvku nebo profilu účtu. Dotaz na cenu,
@@ -210,14 +214,15 @@ TOOLS = [
     {"name": "sit_nalez",
      "description": "Zapiš vhodný příspěvek, který jsi právě našel (do historie, kterou vidí majitel).",
      "input_schema": {"type": "object", "properties": {
-         "odkaz": {"type": "string", "description": "odkaz na příspěvek, jinak na stránku nebo profil autora"},
+         "odkaz": {"type": "string", "description": "odkaz přímo na příspěvek (ne na hledání ani feed)"},
          "autor": {"type": "string", "description": "kdo ho napsal (jméno, stránka nebo skupina)"},
          "o_cem": {"type": "string", "description": "jednou větou, o čem příspěvek je"}},
          "required": ["odkaz", "o_cem"]}},
     {"name": "sit_komentar",
      "description": "Připrav komentář pod tenhle příspěvek do fronty K odeslání (odešle ho majitel). ANO / NE s důvodem.",
      "input_schema": {"type": "object", "properties": {
-         "odkaz": {"type": "string"}, "autor": {"type": "string"}, "o_cem": {"type": "string"},
+         "odkaz": {"type": "string", "description": "odkaz přímo na příspěvek – podle něj ho majitel otevře"},
+         "autor": {"type": "string"}, "o_cem": {"type": "string"},
          "text": {"type": "string", "description": "přesný text komentáře (1–2 věty)"}},
          "required": ["odkaz", "text"]}},
     {"name": "sit_ucet",
@@ -511,11 +516,65 @@ def dnes_prace():
     return sum(_dnes(d, h=h) for d in ("komentar", "sledovani", "odpoved", "prispevek"))
 
 
+_KLIC_URL = ("story_fbid", "fbid", "id", "v")     # parametry, které určují konkrétní příspěvek, fotku nebo video
+
+
 def norm_url(u):
     u = str(u or "").strip().lower()
     u = re.sub(r"^https?://(www\.|m\.|web\.)?", "", u)
-    u = re.sub(r"[?#].*$", "", u) if "story_fbid" not in u and "permalink.php" not in u else re.sub(r"#.*$", "", u)
-    return u.rstrip("/")
+    u = re.sub(r"#.*$", "", u)
+    cesta, _, dotaz = u.partition("?")
+    q = urllib.parse.parse_qs(dotaz)
+    klic = "&".join("%s=%s" % (k, q[k][0]) for k in _KLIC_URL if q.get(k))
+    return cesta.rstrip("/") + ("?" + klic if klic else "")
+
+
+# Adresa, ze které se k jednomu příspěvku nedostaneš (výsledky hledání, feed, hashtag, oznámení).
+_NE_PRISPEVEK = re.compile(
+    r"^(facebook\.com|fb\.com|instagram\.com|tiktok\.com)(/(home\.php|search(/.*)?|hashtag/.*|notifications|feed|"
+    r"groups/feed|groups/discover|watch|reels?|explore(/.*)?|foryou|following|tag/.*|discover(/.*)?|friends(/.*)?))?$")
+_PRISPEVEK = {
+    "facebook": re.compile(r"/(posts|permalink|videos|reel)/[\w.-]+|/(permalink|story)\.php\?.*story_fbid=|"
+                           r"/photos?(/[\w.-]+)*/\d+|/photo(\.php)?\?.*fbid=|/watch\?.*v=|/share/[pvr]/[\w-]+|"
+                           r"fb\.watch/[\w-]+|pfbid\w+"),
+    "instagram": re.compile(r"instagram\.com/(p|reels?|tv)/[\w-]+"),
+    "tiktok": re.compile(r"tiktok\.com/@[\w.-]+/(video|photo)/\d+"),
+}
+
+
+def je_prispevek(u):
+    """Vede odkaz přímo na jeden příspěvek (video, fotku), ne na stránku, hledání nebo feed?"""
+    sit = sit_z_url(u)
+    return bool(sit) and bool(_PRISPEVEK[sit].search(norm_url(u)))
+
+
+def je_hledani(u):
+    """Výsledky hledání, feed, hashtag, oznámení – adresa, ze které se k jednomu příspěvku nedostaneš."""
+    nu = norm_url(u)
+    return bool(nu) and bool(_NE_PRISPEVEK.match(nu.partition("?")[0])) and not je_prispevek(u)
+
+
+_ADRESA_JS = {
+    "safari": 'tell application "Safari" to return URL of current tab of front window',
+    "chrome": 'tell application "Google Chrome" to return URL of active tab of front window',
+}
+
+
+def aktualni_url(prohlizec="safari"):
+    """Adresa z adresního řádku prohlížeče, ve kterém se pracuje (jen čtení; "" když nejde zjistit)."""
+    skript = _ADRESA_JS.get(prohlizec or "safari")
+    if not skript or sys.platform != "darwin":
+        return ""
+    try:
+        r = subprocess.run(["osascript", "-e", skript], capture_output=True, text=True, timeout=5)
+    except (OSError, subprocess.SubprocessError):
+        return ""
+    u = (r.stdout or "").strip() if r.returncode == 0 else ""
+    return u if u.startswith("https://") else ""
+
+
+JAK_ODKAZ = ("Klikni na čas nebo datum příspěvku (třeba „3 h“) – otevře se ve stejné kartě, žádnou novou neotvírej. "
+             "Pak nástroj zavolej znovu, adresu si vezmu z adresního řádku sám. Potom se vrať zpět k výsledkům (⌘[).")
 
 
 _NE_AUTOR = {"groups", "permalink.php", "story.php", "photo", "photo.php", "photos", "watch", "reel", "reels", "share",
@@ -961,9 +1020,29 @@ class Extra:
         self.nalezy, self.pripravene, self.sledovane, self.ucty = [], [], [], []
         self.odpovedi, self.k_vyrizeni, self.navrhy = [], [], []
         self.neprihlasen = False
+        self.adresa = lambda: aktualni_url(self.prohlizec)    # klon si může dát vlastní (svoje okno Chrome)
 
     def _vysaj(self, spider, big):
         _vysaj(spider, self.bod, big)
+
+    def odkaz_prispevku(self, url, prisne=True):
+        """Odkaz přímo na příspěvek → (url, None).  Když model poslal adresu hledání nebo stránky, vezme se adresa
+        z adresního řádku (Tvor příspěvek právě otevřel).  prisne=False (nález): stačí i stránka nebo profil autora.
+        Jinak (None, "NE – … jak to opravit")."""
+        url = str(url or "").strip()
+        if je_prispevek(url):
+            return url, None
+        try:
+            ted = str(self.adresa() or "").strip()
+        except Exception:
+            ted = ""
+        if je_prispevek(ted) and sit_z_url(ted) == self.sit:
+            return ted, None
+        if not url or je_hledani(url):
+            return None, "NE – tohle je adresa výsledků hledání nebo feedu, ne příspěvku. " + JAK_ODKAZ
+        if prisne:
+            return None, "NE – potřebuju odkaz přímo na příspěvek, ne na stránku nebo profil. " + JAK_ODKAZ
+        return url, None
 
     def handle(self, name, args, spider):
         args = args if isinstance(args, dict) else {}
@@ -973,6 +1052,9 @@ class Extra:
         if name == "sit_nalez":
             if not url and not args.get("o_cem"):
                 return "Chybí odkaz a popis."
+            url, chyba = self.odkaz_prispevku(url, prisne=False)
+            if chyba:
+                return chyba
             if any(norm_url(z.get("url")) == norm_url(url) for z in self.nalezy) and url:
                 return "Už zapsaný."
             z = zapis("nalez", sit=sit_z_url(url) or self.sit, url=url, autor=_t(args.get("autor"), 120),
@@ -983,6 +1065,9 @@ class Extra:
             return "Zapsáno (%d. nález v tomhle kole)." % len(self.nalezy)
         if name == "sit_komentar":
             text = " ".join(str(args.get("text") or "").split())
+            url, chyba = self.odkaz_prispevku(url)
+            if chyba:
+                return chyba
             r = self.smim(url, text)
             if not r.startswith("ANO"):
                 return r
@@ -1023,6 +1108,9 @@ class Extra:
                 "" if schvaleno else " Příště se nejdřív zeptej přes sit_smim_sledovat.")
         if name == "sit_odpoved":
             text = " ".join(str(args.get("text") or "").split())
+            url, chyba = self.odkaz_prispevku(url)
+            if chyba:
+                return chyba
             r = self.smim_odpoved(url, args.get("komu"), args.get("jejich_komentar"), text)
             if not r.startswith("ANO"):
                 return r
