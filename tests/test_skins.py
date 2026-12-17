@@ -39,9 +39,8 @@ def _run(name, seconds=40.0, dt=1 / 60):
 
 
 def test_unknown_skin_is_the_spider():
-    assert skins.painter(None) is sc.paint_ops
-    assert skins.painter("pavouk") is sc.paint_ops
-    assert skins.painter("nesmysl") is sc.paint_ops
+    for name in (None, "pavouk", "nesmysl", "liquid"):
+        assert isinstance(skins.painter(name), skins.Liquid), name     # the ink spider with visible hands
 
 
 def test_trigon_ops_finite_and_inside_bbox():
@@ -87,13 +86,10 @@ def _inside(name, ops, geo, pad=0.0):
 def test_every_listed_skin_has_its_own_painter():
     for name in skins.SKINS:
         p = skins.painter(name)
-        if name == "pavouk":
-            assert p is sc.paint_ops
-        else:
-            assert p is not sc.paint_ops, name
+        assert p is not sc.paint_ops, name
+        assert isinstance(p, skins.Liquid) == (name == "pavouk"), name
     assert isinstance(skins.painter("Widow-Gold "), skins.Spider)
     assert isinstance(skins.painter("mask-night"), skins.Mask)
-    assert skins.painter("liquid") is sc.paint_ops          # the ink spider's English name
 
 
 def test_spider_species_ops_finite_and_inside_bbox():
@@ -171,3 +167,50 @@ def test_aura_skins_reach_the_working_tip():
                                for op in ops), name
                     seen += 1
         assert seen > 30, name
+
+
+def test_liquid_ops_finite_and_inside_the_dirty_rect():
+    hands = 0
+    for _t, _sim, geo, _p, ops in _run("pavouk", seconds=20.0):
+        assert ops
+        _inside("pavouk", ops, geo, pad=28.0 * geo["size"])      # spider_core.paint_ops counts on the overlay padding
+        hands += any(td["work"] > 0.5 for td in geo["tendrils"])
+    assert hands > 100
+
+
+def _points(op):
+    """Drawn (non-glow) points of an op."""
+    if op[0] == "polys":
+        return [p for pts in op[1] for p in pts]
+    if op[0] in ("poly", "line", "radial"):
+        return op[1]
+    if op[0] == "circle":
+        return [(op[1], op[2])]
+    return []
+
+
+def test_working_hands_are_drawn_at_the_tip():
+    """Every skin family draws its own hand (fingers, claws, glove, sigil...) right at a working tip."""
+    for name in ("pavouk", "widow", "mask", "sunny", "ophan", "singularity", "eclipse", "obelisk", "conclave",
+                 "seal", "pendulum", "swarm"):
+        seen = 0
+        for _t, _sim, geo, _p, ops in _run(name, seconds=14.0):
+            for td in geo["tendrils"]:
+                if td["work"] > 0.9:
+                    tx, ty = td["tip"]
+                    near = [op for op in ops if any(math.hypot(x - tx, y - ty) < 14.0 * geo["size"] for x, y in _points(op))]
+                    assert len(near) >= 3, name
+                    seen += 1
+        assert seen > 30, name
+
+
+def test_a_tap_flashes_under_every_skin():
+    for name in ("pavouk", "trigon", "widow", "mask", "sunny", "obelisk", "swarm"):
+        flashes = 0
+        for _t, _sim, geo, _p, ops in _run(name, seconds=16.0):
+            for rp in geo["ripples"]:
+                if rp[2] < skins.HandFX.FLASH * 0.8:
+                    assert any(op[0] == "radial_ellipse" and abs(op[1] - rp[0]) < 0.5 and abs(op[2] - rp[1]) < 0.5
+                               for op in ops), name
+                    flashes += 1
+        assert flashes > 5, name

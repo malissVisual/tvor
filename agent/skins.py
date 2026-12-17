@@ -63,6 +63,7 @@ class Trigon:
         self.orb = 0.0
         self.move_k = 0.0
         self.free = None           # smoothed free positions of the 3 shards
+        self.fx = HandFX("spark")
 
     # ------------------------------------------------------------------ state
     def _advance(self, geo):
@@ -238,6 +239,7 @@ class Trigon:
             ops.append(("circle", x, y, r, core_c + (_q(a),)))
             keep(x, y, r * 3.4 + 2 * s)
 
+        self.fx.draw(ops, geo, self.pal["glow"], keep)
         ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
 
         # everything drawn must be inside the bbox: the overlay repaints only the dirty rect
@@ -473,6 +475,7 @@ class Spider:
         self.rim = [(TAU * (k + 0.5 * r()) / 52, r() - 0.5, 0.6 + 0.8 * r()) for k in range(52)]
         self.facets = [(TAU * k / 7 + 0.4 * r(), 0.35 + 0.25 * r()) for k in range(7)]
         self.paths = []                # last frame's legs: [hip, knee, tarsus, foot] each
+        self.fx = HandFX("spark")
         self.poles = []                # where each knee points (eased, so it swings round, never jumps)
         self.t = None
 
@@ -565,6 +568,23 @@ class Spider:
         def scr(P3):                    # a high joint reads a little closer to the viewer (screen-up)
             return (P3[0], P3[1] - 0.12 * (P3[2] - zh))
         return [H, scr(K3), scr(M3), F], (zh, K3[2], M3[2], zf), ((K3[0], K3[1]), (M3[0], M3[1]))
+
+    def _claws(self, ops, pts, s, a, keep):
+        """Two hooked tarsal claws on a working foot, with a glint - the spider's fingers."""
+        M, F = pts[-2], pts[-1]
+        dx, dy = F[0] - M[0], F[1] - M[1]
+        L = math.hypot(dx, dy) or 1e-6
+        ux, uy, nx, ny = dx / L, dy / L, -dy / L, dx / L
+        dark = _mix(self.P["a"], (0.0, 0.0, 0.0), 0.5)
+        for sd in (-1, 1):
+            hook = [F, (F[0] + ux * 3.2 * s + nx * sd * 2.2 * s, F[1] + uy * 3.2 * s + ny * sd * 2.2 * s),
+                    (F[0] + ux * 5.6 * s + nx * sd * 1.4 * s, F[1] + uy * 5.6 * s + ny * sd * 1.4 * s),
+                    (F[0] + ux * 6.4 * s - nx * sd * 0.2 * s, F[1] + uy * 6.4 * s - ny * sd * 0.2 * s)]
+            ops.append(("line", hook, 1.8 * s, (0.0, 0.0, 0.0, _q(0.8 * a))))
+            ops.append(("line", hook, 1.1 * s, dark + (_q(a),)))
+            ops.append(("line", hook[1:3], 0.5 * s, (1.0, 1.0, 1.0, _q(0.6 * a))))
+        ops.append(("radial_ellipse", F[0], F[1], 7 * s, 7 * s, 0.0, ((0.0, self.P["glow"] + (_q(0.5 * a),)), (1.0, self.P["glow"] + (0.0,)))))
+        keep(F[0], F[1], 8 * s)
 
     def _leg(self, ops, pts, ws, s, lift, keep):
         P, kind = self.P, self.kind
@@ -696,10 +716,16 @@ class Spider:
             if tds[i]["planted"]:
                 ops.append(("radial_ellipse", F[0] + 0.8 * s, F[1] + 1.2 * s, 6 * s, 4.5 * s, 0.0, sc.TIP_STOPS))
         self.paths, self.poles = paths, poles
-        # ---- legs under the body
+        # ---- legs under the body; a working leg (a hand) glows along its length and shows its claws
         for i, pts in enumerate(paths):
             if not tds[i].get("over"):
+                wk = min(1.0, tds[i].get("work", 0.0) * 1.4)
+                if wk > 0.03:
+                    ops.append(("line", pts, Bd["legw"][1] * s + 7 * s, glow + (_q(0.22 * wk),)))
+                    ops.append(("line", pts, Bd["legw"][1] * s + 3 * s, glow + (_q(0.30 * wk),)))
                 self._leg(ops, pts, Bd["legw"], s, tds[i].get("lift", 0.0), keep)
+                if wk > 0.03:
+                    self._claws(ops, pts, s, wk, keep)
         for i, td in enumerate(tds):                               # working tips glow like the ink spider's pads
             wk = td.get("work", 0.0)
             if wk > 0.03:
@@ -766,6 +792,7 @@ class Spider:
         for i, pts in enumerate(paths):
             if tds[i].get("over"):
                 self._leg(ops, pts, Bd["legw"], s, tds[i].get("lift", 0.0), keep)
+        self.fx.draw(ops, geo, glow, keep, shadow=False)
         glyph_ops(ops, geo, glow, keep)
         ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
         bb = geo.get("bbox")
@@ -869,6 +896,7 @@ class Mask:
         self.P = MASK_PALETTES[self.name]
         self.lean = 0.0
         self.t = None
+        self.fx = HandFX("drops")
 
     def __call__(self, geo):
         s, t = geo["size"], geo["t"]
@@ -1015,6 +1043,11 @@ class Mask:
         for td in geo["tendrils"]:
             if td.get("over"):
                 sc._tendril_ops(ops, td, s, t, lx, ly)
+        for td in geo["tendrils"]:                                 # ink hands, in the mask's colour
+            a = min(1.0, td.get("work", 0.0) * 1.4)
+            if a > 0.03:
+                ink_hand(ops, td, s, a, keep, rim=P["glow"])
+        self.fx.draw(ops, geo, P["glow"], keep, shadow=False)
         glyph_ops(ops, geo, P["glow"], keep)
         ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
         bb = geo.get("bbox")
@@ -1033,6 +1066,239 @@ def _clamp(v, a, b):
     return a if v < a else b if v > b else v
 
 
+# ============================================================= hands & fx ==
+# What every skin's "hands" (the legs that click, type and scroll) get on top of their own look:
+# a flash and sparks (or ink droplets) where a tap lands, a motion trail behind a working tip that
+# moves, and - for the skins that do not draw one - the tip's shadow on the screen.
+
+def _tip_dir(td):
+    """Unit direction in which a working tip points (along the end of its centre line)."""
+    c = td["center"]
+    a, b = c[max(0, len(c) - 4)], c[-1]
+    dx, dy = b[0] - a[0], b[1] - a[1]
+    L = math.hypot(dx, dy)
+    return (dx / L, dy / L) if L > 1e-6 else (1.0, 0.0)
+
+
+class HandFX:
+    TRAIL = 0.16           # s of motion trail behind a working tip
+    FLASH = 0.14           # s the flash of a tap lasts
+
+    def __init__(self, style="spark"):
+        self.style = style            # "spark": hot streaks, "drops": ink droplets
+        self.hist = {}                # leg index -> [(t, x, y), ...]
+
+    def draw(self, ops, geo, col, keep, shadow=True, trail_w=4.0, ink=(0.03, 0.042, 0.044)):
+        s, t = geo["size"], geo["t"]
+        hot = _mix(col, (1.0, 1.0, 1.0), 0.55)
+        lx, ly = _norm_light()
+        for rp in geo.get("ripples", ()):                          # taps: flash + sparks / droplets
+            x, y, age = rp[0], rp[1], rp[2]
+            k = max(0.45, rp[3] if len(rp) > 3 else 1.0)
+            p = age / sc.RIPPLE_LIFE
+            if not 0.0 <= p <= 1.0:
+                continue
+            if age < self.FLASH:
+                f = 1.0 - age / self.FLASH
+                r = (8.0 + 24.0 * (1.0 - f)) * s * k
+                ops.append(("radial_ellipse", x, y, r, r, 0.0,
+                            ((0.0, (1.0, 1.0, 1.0, _q(0.85 * f))), (0.35, col + (_q(0.5 * f),)), (1.0, col + (0.0,)))))
+                keep(x, y, r)
+            ph = (math.sin(x * 12.9898 + y * 78.233) * 43758.5453) % TAU
+            d = (5.0 + 30.0 * (1.0 - (1.0 - p) ** 2)) * s * k
+            fade = (1.0 - p) ** 1.4
+            n = 7 if k > 0.5 else 5
+            if self.style == "drops":
+                drops, glints = [], []
+                for j in range(n):
+                    a = ph + TAU * j / n
+                    dj = d * (0.75 + 0.5 * ((j * 0.618) % 1.0))
+                    px = x + math.cos(a) * dj
+                    py = y + math.sin(a) * dj - 9.0 * s * k * math.sin(math.pi * min(1.0, p * 1.3))
+                    rr = (2.4 - 1.4 * p) * s * k
+                    drops.append(_ell_pts(px, py, rr * 1.15, rr, a, 8))
+                    glints.append(_ell_pts(px + lx * rr * 0.35, py + ly * rr * 0.35, rr * 0.3, rr * 0.3, 0.0, 6))
+                ops.append(("polys", drops, ink + (_q(0.95 * fade),)))
+                ops.append(("polys", glints, (1.0, 1.0, 1.0, _q(0.7 * fade))))
+            else:
+                streaks = []
+                L = 7.0 * s * (1.0 - p) * k
+                for j in range(n):
+                    a = ph + TAU * j / n
+                    c, sn = math.cos(a), math.sin(a)
+                    streaks.append(_quad((x + c * (d - L), y + sn * (d - L)), (x + c * d, y + sn * d), 0.6 * s, max(0.4 * s, 2.0 * s * (1 - p))))
+                ops.append(("polys", streaks, hot + (_q(0.9 * fade),)))
+            keep(x, y, d + 12 * s)
+        live = set()
+        for i, td in enumerate(geo["tendrils"]):                   # trails and shadows of working tips
+            w = td.get("work", 0.0)
+            if w < 0.08:
+                continue
+            live.add(i)
+            tx, ty = td["tip"]
+            h = self.hist.setdefault(i, [])
+            if not h or h[-1][0] < t:
+                h.append((t, tx, ty))
+            while h and t - h[0][0] > self.TRAIL:
+                h.pop(0)
+            for j in range(len(h) - 1):
+                (t0, x0, y0), (x1, y1) = h[j], h[j + 1][1:]
+                if math.hypot(x1 - x0, y1 - y0) < 0.8 * s:
+                    continue
+                f = 1.0 - (t - t0) / self.TRAIL
+                ops.append(("line", [(x0, y0), (x1, y1)], trail_w * s * (0.35 + 0.65 * f), col + (_q(0.45 * f * w),)))
+                keep(x0, y0, trail_w * s)
+            if shadow:
+                z = td.get("lift", 0.0)
+                a = 0.32 * w * _clamp(1.0 - z / (50.0 * s), 0.0, 1.0)
+                if a > 0.01:
+                    sx, sy = tx + SV[0] * z, ty + SV[1] * z
+                    r = (4.5 + 0.12 * z) * s
+                    ops.append(("radial_ellipse", sx, sy, r, r * 0.8, 0.0, ((0.0, (0.0, 0.0, 0.0, _q(a))), (1.0, (0.0, 0.0, 0.0, 0.0)))))
+                    keep(sx, sy, r)
+        for i in list(self.hist):
+            if i not in live:
+                del self.hist[i]
+
+
+def ink_hand(ops, td, s, a, keep, body=(0.03, 0.042, 0.044), rim=(0.30, 0.95, 0.75)):
+    """An ink tendril's working tip splays into three glossy fingers; they spread when it presses."""
+    tx, ty = td["tip"]
+    ux, uy = _tip_dir(td)
+    z = td.get("lift", 0.0)
+    press = a * _clamp(1.0 - z / (18.0 * s), 0.0, 1.0)
+    spread = 0.38 + 0.42 * press
+    lx, ly = _norm_light()
+    outl, fill, glint = [], [], []
+    base = (tx - ux * 2.5 * s, ty - uy * 2.5 * s)
+    for k in (-1, 0, 1):
+        c, sn = math.cos(k * spread), math.sin(k * spread)
+        dx, dy = ux * c - uy * sn, ux * sn + uy * c
+        L = (7.0 + 2.5 * (k == 0)) * s * (0.55 + 0.45 * a)
+        tip = (tx + dx * L, ty + dy * L)
+        outl.append(_quad(base, tip, 5.4 * s, 2.6 * s))
+        outl.append(_ell_pts(tip[0], tip[1], 1.4 * s, 1.4 * s, 0.0, 8))
+        fill.append(_quad(base, tip, 3.8 * s, 1.4 * s))
+        fill.append(_ell_pts(tip[0], tip[1], 0.8 * s, 0.8 * s, 0.0, 8))
+        glint.append(_quad((base[0] + lx * 0.9 * s, base[1] + ly * 0.9 * s), (tip[0] + lx * 0.5 * s, tip[1] + ly * 0.5 * s), 1.0 * s, 0.4 * s))
+        keep(tip[0], tip[1], 3 * s)
+    ops.append(("polys", outl, (0.0, 0.0, 0.0, _q(0.85 * a))))
+    ops.append(("polys", fill, body + (_q(a),)))
+    ops.append(("polys", glint, (1.0, 1.0, 1.0, _q(0.45 * a))))
+    ops.append(("radial_ellipse", tx, ty, 9 * s, 9 * s, 0.0, ((0.0, rim + (_q(0.35 * press),)), (1.0, rim + (0.0,)))))
+    keep(tx, ty, 10 * s)
+
+
+def open_hand(ops, x, y, ux, uy, size, col, a, keep, side=1.0):
+    """A small hand whose fingertips touch (x, y), fingers pointing along (ux, uy): palm, four
+    fingers and a thumb; side flips which way the thumb points."""
+    tx, ty = x, y
+    x, y = x - ux * size * 0.85, y - uy * size * 0.85
+    nx, ny = -uy * side, ux * side
+    dk = _mix(col, (0.0, 0.0, 0.0), 0.55)
+    hi = _mix(col, (1.0, 1.0, 1.0), 0.55)
+    lx, ly = _norm_light()
+    px, py = x - ux * size * 0.35, y - uy * size * 0.35
+    out, fill = [], []
+    out.append(_ell_pts(px, py, size * 0.62, size * 0.55, math.atan2(uy, ux), 14))
+    fill.append(_ell_pts(px, py, size * 0.52, size * 0.45, math.atan2(uy, ux), 14))
+    for k in (-1.5, -0.5, 0.5, 1.5):
+        b = (px + ux * size * 0.30 - nx * k * size * 0.22, py + uy * size * 0.30 - ny * k * size * 0.22)
+        L = size * (0.95 - 0.12 * abs(k))
+        e = (b[0] + (ux - nx * k * 0.12) * L, b[1] + (uy - ny * k * 0.12) * L)
+        out.append(_quad(b, e, size * 0.30, size * 0.22))
+        fill.append(_quad(b, e, size * 0.20, size * 0.13))
+    tb = (px + nx * size * 0.35, py + ny * size * 0.35)                # thumb
+    te = (tb[0] + (nx * 0.8 + ux * 0.6) * size * 0.6, tb[1] + (ny * 0.8 + uy * 0.6) * size * 0.6)
+    out.append(_quad(tb, te, size * 0.34, size * 0.26))
+    fill.append(_quad(tb, te, size * 0.24, size * 0.16))
+    ops.append(("polys", out, dk + (_q(a),)))
+    ops.append(("polys", fill, col + (_q(a),)))
+    ops.append(("ellipse", px + lx * size * 0.2, py + ly * size * 0.2, size * 0.22, size * 0.11, math.atan2(ly, lx) + math.pi / 2,
+                hi + (_q(0.7 * a),)))
+    keep(x, y, size * 1.6)
+    keep(tx, ty, size * 0.5)
+
+
+def glove(ops, x, y, ux, uy, size, col, a, keep, side=1.0, press=0.0):
+    """A cartoon glove whose fingertips touch (x, y), pointing along (ux, uy): palm, a block of
+    three fingers with two creases, a thumb toward `side` and a rolled cuff; it squashes as it presses."""
+    nx, ny = -uy * side, ux * side
+    ang = math.atan2(uy, ux)
+    dk = _mix(col, (0.0, 0.0, 0.0), 0.72)
+    lx, ly = _norm_light()
+    f = 1.0 - 0.22 * press                                             # fingers squash against the screen
+
+    def at(u, n):
+        return (x + ux * u * size + nx * n * size, y + uy * u * size + ny * n * size)
+    shapes = [(at(-0.62, 0.0), 0.40, 0.40, ang),                     # palm
+              (at(-0.28 * f, 0.0), 0.28 * f, 0.38 + 0.04 * press, ang),  # fingers
+              (at(-0.55, 0.36), 0.24, 0.13, ang + 1.0 * side),          # thumb
+              (at(-1.04, 0.0), 0.12, 0.38, ang)]                         # cuff
+    ol = 0.075 * size
+    ops.append(("polys", [_ell_pts(c[0], c[1], rx * size + ol, ry * size + ol, an, 18) for c, rx, ry, an in shapes], dk + (_q(a),)))
+    ops.append(("polys", [_ell_pts(c[0], c[1], rx * size, ry * size, an, 18) for c, rx, ry, an in shapes[:3]], col + (_q(a),)))
+    c, rx, ry, an = shapes[3]
+    ops.append(("poly", _ell_pts(c[0], c[1], rx * size, ry * size, an, 18), _mix(col, (0.0, 0.0, 0.0), 0.12) + (_q(a),)))
+    for k in (-0.13, 0.13):                                             # finger creases
+        ops.append(("line", [at(-0.40 * f, k), at(-0.12 * f, k * 1.1)], 0.055 * size, dk + (_q(0.8 * a),)))
+    hx, hy = at(-0.70, -0.12)
+    ops.append(("ellipse", hx + lx * 0.12 * size, hy + ly * 0.12 * size, 0.16 * size, 0.08 * size, ang + 0.6, (1.0, 1.0, 1.0, _q(0.8 * a))))
+    keep(*at(-0.6, 0.0), 0.75 * size)
+    keep(*at(-1.04, 0.0), 0.5 * size)
+    keep(x, y, 0.2 * size)
+
+
+def _trim_end(pts, cut):
+    """The polyline without its last `cut` of length (for arms that end inside a hand)."""
+    out = list(pts)
+    while len(out) > 2 and cut > 0:
+        (x0, y0), (x1, y1) = out[-2], out[-1]
+        L = math.hypot(x1 - x0, y1 - y0)
+        if L > cut:
+            k = (L - cut) / L
+            out[-1] = (x0 + (x1 - x0) * k, y0 + (y1 - y0) * k)
+            return out
+        cut -= L
+        out.pop()
+    return out
+
+
+def _thumb_side(ux, uy, x, y, cx, cy):
+    """open_hand side so that the thumb points back toward the body at (cx, cy)."""
+    return 1.0 if (-uy * (cx - x) + ux * (cy - y)) >= 0 else -1.0
+
+
+class Liquid:
+    """The ink spider (spider_core.paint_ops) with visible hands: working tendrils splay into three
+    glossy ink fingers, taps splash ink droplets, a moving working tip leaves a trail."""
+
+    def __init__(self):
+        self.fx = HandFX("drops")
+
+    def __call__(self, geo):
+        ops = sc.paint_ops(geo)
+        s = geo["size"]
+        xs, ys = [], []
+
+        def keep(px, py, r=0.0):
+            xs.extend((px - r, px + r))
+            ys.extend((py - r, py + r))
+        rim = sc.PALETTE["ripple"]
+        for td in geo["tendrils"]:
+            a = min(1.0, td.get("work", 0.0) * 1.4)
+            if a > 0.03:
+                ink_hand(ops, td, s, a, keep, rim=rim)
+        self.fx.draw(ops, geo, rim, keep, shadow=False)
+        bb = geo.get("bbox")
+        if bb:
+            xs.extend((bb[0], bb[2]))
+            ys.extend((bb[1], bb[3]))
+        if xs:
+            geo["bbox"] = (min(xs), min(ys), max(xs), max(ys))
+        return ops
+
+
 class _Aura:
     """Base of the leg-less skins: palette by name, motion state, dirty-rect bookkeeping."""
     PALETTES = {}
@@ -1046,6 +1312,7 @@ class _Aura:
         self.speed = 0.0               # px/s, eased
         self.dist = 0.0                # px walked so far
         self.dt = 0.0
+        self.fx = HandFX("spark")
 
     def begin(self, geo):
         t = geo["t"]
@@ -1066,6 +1333,7 @@ class _Aura:
 
     def finish(self, geo, col):
         ops = self.ops
+        self.fx.draw(ops, geo, col, self.keep)
         glyph_ops(ops, geo, col, self.keep)
         ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
         bb = geo.get("bbox")
@@ -1085,6 +1353,11 @@ class _Aura:
             if w > 0.02:
                 out.append((i, td, min(1.0, w * 1.4)))
         return out
+
+    @staticmethod
+    def press(td, s):
+        """0..1, how hard a working tip presses (1 when it touches the screen)."""
+        return _clamp(1.0 - td.get("lift", 0.0) / (18.0 * s), 0.0, 1.0)
 
     def tip_glow(self, x, y, col, a, s):
         self.ops.append(("radial_ellipse", x, y, 14 * s, 14 * s, 0.0, ((0.0, col + (_q(0.55 * a),)), (1.0, col + (0.0,)))))
@@ -1162,23 +1435,33 @@ class Sunny(_Aura):
         ground_ops(ops, geo, P["glow"], self.keep)
         self.shadow(cx + SV[0] * z, cy + SV[1] * z, R * 1.15 * (1 + hop / (90 * s)), R * 1.0 * (1 + hop / (90 * s)), 0.0,
                     0.30 * (1 - hop / (60 * s)))
-        # arms: the working legs' centre lines, thin and black, with a round hand
+        # arms: the working legs' centre lines, black rubber hoses ending in white cartoon gloves
         fc = P["face"]
+        lx, ly = _norm_light()
+        gloves = []
         for i, td, a in self.working(geo):
             pts = td["center"]
             n = len(pts)
             arm = [(x, y - hop * 0.9 * (1 - j / (n - 1)) ** 2) for j, (x, y) in enumerate(pts)]
             sh = td["shadow"]
-            ops.append(("line", sh, 2.6 * s, (0.0, 0.0, 0.0, _q(0.16 * a))))
-            ops.append(("line", arm, 2.6 * s, fc + (_q(a),)))
+            ops.append(("line", sh, 3.4 * s, (0.0, 0.0, 0.0, _q(0.16 * a))))
+            hose = _trim_end(arm, 12.0 * s)                         # it ends in the glove's cuff
+            ops.append(("line", hose, 4.8 * s, (0.0, 0.0, 0.0, _q(0.45 * a))))    # rubber-hose arm with a shine
+            ops.append(("line", hose, 3.4 * s, fc + (_q(a),)))
+            ops.append(("line", [(x + lx * 0.6 * s, y + ly * 0.6 * s) for (x, y) in hose[1:-1]], 0.8 * s,
+                        _mix(fc, (1.0, 1.0, 1.0), 0.45) + (_q(0.35 * a),)))
             hx, hy = arm[-1]
             if P["emit"]:
                 self.tip_glow(hx, hy, P["glow"], a * 0.8, s)
-            ops.append(("circle", hx, hy, 4.4 * s, fc + (_q(a),)))
-            self.keep(hx, hy, 5 * s)
-            ops.append(("circle", hx - 1.3 * s, hy - 1.4 * s, 1.2 * s, (1.0, 1.0, 1.0, _q(0.6 * a))))
+            gloves.append((hx, hy, _tip_dir({"center": arm}), self.press(td, s) * a, a))
             for (x, y) in arm[::3] + sh[::3]:
                 self.keep(x, y, 5 * s)
+        for hx, hy, (ux, uy), pz, a in gloves:                   # over every arm, so two typing arms never cross a glove
+            ops.append(("radial_ellipse", hx, hy, 7.5 * s, 5.5 * s, 0.0,                # where the glove meets the screen
+                        ((0.0, (0.0, 0.0, 0.0, _q((0.10 + 0.20 * pz) * a))), (1.0, (0.0, 0.0, 0.0, 0.0)))))
+            self.keep(hx, hy, 8 * s)
+            glove(ops, hx, hy, ux, uy, 12.5 * s, (0.97, 0.96, 0.93), a, self.keep,
+                  side=_thumb_side(ux, uy, hx, hy, cx, cy), press=pz)
         self.ball(bx, by, R * sx, R * sy, P["body"], gloss=0.9 if not P["emit"] else 0.5)
         # face: always toward the viewer, drifting toward where it looks
         lu, lv = geo.get("look", (0.0, 0.0))
@@ -1363,7 +1646,19 @@ class Ophan(_Aura):
             tx, ty = td["tip"]
             self.beam((cx, cy), (tx, ty), g, s, a)
             self.tip_glow(tx, ty, g, a, s)
-            ops.append(("ring", tx, ty, 6 * s, 1.4 * s, _mix(g, (1.0, 1.0, 1.0), 0.5) + (_q(0.9 * a),)))
+            ang = math.atan2(ty - cy, tx - cx)
+            for q in range(3):                                     # halos travel down the beam
+                f = (t * 1.4 + q / 3) % 1.0
+                px, py = cx + (tx - cx) * f, cy + (ty - cy) * f
+                rr = (10.0 - 4.0 * f) * s
+                halo = _ell_pts(px, py, rr * 0.32, rr, ang, 18)
+                ops.append(("line", halo + halo[:1], 1.3 * s, _mix(g, (1.0, 1.0, 1.0), 0.4) + (_q(0.7 * a * math.sin(math.pi * f)),)))
+                self.keep(px, py, rr)
+            pz = self.press(td, s)
+            ops.append(("circle", tx, ty, 8.0 * s, (0.0, 0.0, 0.0, _q(0.7 * a))))
+            ops.append(("ring", tx, ty, 8.0 * s, 1.6 * s, _mix(g, (1.0, 1.0, 1.0), 0.5) + (_q(0.95 * a),)))
+            _eye(ops, tx, ty, 6.2 * s, a * blink * (1 - sleep) * (1.0 - 0.45 * pz), look, P["iris"])
+            self.keep(tx, ty, 10 * s)
         return self.finish(geo, g)
 
 
@@ -1426,6 +1721,25 @@ class Singularity(_Aura):
                 px, py = pts[int(f * 24)]
                 ops.append(("circle", px, py, (2.6 - 1.6 * f) * s, _mix(d, (1.0, 1.0, 1.0), 0.6) + (_q(a * (1 - f * 0.6)),)))
             self.tip_glow(tx, ty, d, a, s)
+            pz = self.press(td, s)
+            hot = _mix(d, (1.0, 1.0, 1.0), 0.45)
+            deep = _mix(d, (0.0, 0.0, 0.0), 0.55)
+            arms = []
+            for m in range(4):                                     # a little whirlpool drinks at the tip
+                arm = []
+                for j in range(12):
+                    u = j / 11
+                    ang = t * 6.0 + m * TAU / 4 + u * 3.0
+                    r = (14.0 - 10.0 * u) * s * (1.0 + 0.25 * pz)
+                    arm.append((tx + math.cos(ang) * r, ty + math.sin(ang) * r * 0.72))
+                arms.append(arm)
+            for arm in arms:
+                ops.append(("line", arm, 2.8 * s, deep + (_q(0.45 * a),)))
+            for arm in arms:
+                ops.append(("line", arm, 1.3 * s, hot + (_q(0.95 * a),)))
+            ops.append(("circle", tx, ty, 4.6 * s, _mix(d, (1.0, 1.0, 1.0), 0.7) + (_q(0.95 * a),)))
+            ops.append(("circle", tx, ty, 3.6 * s, (0.0, 0.0, 0.0, _q(a))))
+            self.keep(tx, ty, 17 * s)
             for p in pts[::4]:
                 self.keep(p[0], p[1], 5 * s)
         # accretion disk: streaks on a tilted ellipse; the back half, the lensed arc, the hole, the front half
@@ -1511,6 +1825,17 @@ class Eclipse(_Aura):
             ops.append(("polys", [_ribbon(pts, 9 * s, 3 * s, 0.25, t * 9)], P["plasma"] + (_q(0.35 * a),)))
             ops.append(("line", pts, 2.2 * s, _mix(P["plasma"], (1.0, 1.0, 1.0), 0.5) + (_q(0.9 * a),)))
             self.tip_glow(tx, ty, P["plasma"], a, s)
+            pz = self.press(td, s)
+            spikes = []
+            for m in range(9):                                     # a corona flares at the tip
+                ang = m * TAU / 9 + t * 1.7
+                L = (6.0 + 5.0 * math.sin(t * 15.0 + m * 2.3) ** 2 + 6.0 * pz) * s
+                spikes.append([(tx + math.cos(ang - 0.32) * 2.6 * s, ty + math.sin(ang - 0.32) * 2.6 * s),
+                               (tx + math.cos(ang) * L, ty + math.sin(ang) * L),
+                               (tx + math.cos(ang + 0.32) * 2.6 * s, ty + math.sin(ang + 0.32) * 2.6 * s)])
+            ops.append(("polys", spikes, P["plasma"] + (_q(0.75 * a),)))
+            ops.append(("circle", tx, ty, 3.4 * s, (1.0, 1.0, 1.0, _q(0.95 * a))))
+            self.keep(tx, ty, 18 * s)
             for p in pts[::4]:
                 self.keep(p[0], p[1], 6 * s)
         ops.append(("circle", cx, cy, R + 1.2 * s, _mix(co, (1.0, 1.0, 1.0), 0.6) + (_q(0.9 * k),)))
@@ -1651,6 +1976,12 @@ class Obelisk(_Aura):
             self.beam(src, (tx, ty), g, s, a, 1.6)
             pr = (t * 2.0) % 1.0
             ops.append(("ring", tx, ty, (5 + 14 * pr) * s, 1.6 * s, g + (_q(a * (1 - pr)),)))
+            pz = self.press(td, s)
+            for rot, rr, w in ((t * 1.2, 11.0, 1.5), (-t * 1.9 + math.pi, 7.0, 1.1)):      # the sigil turns
+                tri = _tri(tx, ty, rr * s * (1.0 - 0.15 * pz), rot)
+                ops.append(("line", tri + tri[:1], w * s, _mix(g, (1.0, 1.0, 1.0), 0.35) + (_q(0.9 * a),)))
+            ops.append(("ellipse", tx, ty, 3.8 * s, 2.0 * s * (1.0 - 0.6 * pz) + 0.3 * s, 0.0, (1.0, 1.0, 1.0, _q(0.95 * a))))
+            ops.append(("circle", tx, ty, 1.3 * s, (0.0, 0.0, 0.0, _q(a))))
             self.tip_glow(tx, ty, g, a, s)
             self.keep(tx, ty, 21 * s)
         return self.finish(geo, g)
@@ -1751,6 +2082,9 @@ class Conclave(_Aura):
             ops.append(("line", pts, 3.6 * s, P["glow"] + (_q(0.25 * a),)))
             ops.append(("line", pts, 1.2 * s, P["trim"] + (_q(0.95 * a),)))
             self.tip_glow(tx, ty, P["glow"], a, s)
+            ux, uy = _tip_dir({"center": pts})
+            open_hand(ops, tx, ty, ux, uy, (8.0 - 1.2 * self.press(td, s)) * s, P["trim"], a, self.keep,
+                      side=_thumb_side(ux, uy, tx, ty, src[0], src[1]))
             for p in pts[::3]:
                 self.keep(p[0], p[1], 4 * s)
         return self.finish(geo, P["glow"])
@@ -1815,7 +2149,16 @@ class Seal(_Aura):
             ops.append(("polys", [band], _mix(rib, (0.0, 0.0, 0.0), 0.35) + (_q(a),)))
             ops.append(("polys", [_ribbon(pts, 5 * s, 3 * s, 0.35, t * 4 + i)], rib + (_q(a),)))
             tx, ty = td["tip"]
-            ops.append(("ring", tx, ty, 8 * s, 2 * s, g + (_q(0.8 * a),)))
+            pz = self.press(td, s)
+            wx, wy = 1.0 + 0.18 * pz, 1.0 - 0.22 * pz
+            rim = [(tx + math.cos(u) * (7.6 + 0.8 * math.sin(u * 9 + i)) * s * wx,
+                    ty + math.sin(u) * (7.6 + 0.8 * math.sin(u * 9 + i)) * s * wy) for u in (TAU * j / 36 for j in range(36))]
+            ops.append(("poly", rim, _mix(wax, (0.0, 0.0, 0.0), 0.45) + (_q(a),)))
+            ops.append(("poly", _ell_pts(tx, ty, 6.0 * s * wx, 6.0 * s * wy, 0.0, 20), wax + (_q(a),)))
+            ops.append(("poly", _tri(tx, ty + 0.8 * s, 3.4 * s, 0.0), _mix(wax, (0.0, 0.0, 0.0), 0.5) + (_q(0.8 * a),)))
+            ops.append(("circle", tx - 2.4 * s, ty - 2.6 * s, 1.3 * s, (1.0, 1.0, 1.0, _q(0.45 * a))))
+            ops.append(("ring", tx, ty, 9.5 * s, 1.4 * s, g + (_q(0.7 * a),)))
+            self.keep(tx, ty, 11 * s)
             self.tip_glow(tx, ty, g, a, s)
             for p in pts[::3]:
                 self.keep(p[0], p[1], 8 * s)
@@ -1971,6 +2314,24 @@ class Pendulum(_Aura):
             tx, ty = td["tip"]
             self.beam((ex, ey), (tx, ty), e, s, a, 1.4)
             self.tip_glow(tx, ty, e, a, s)
+            ang = math.atan2(ty - ey, tx - ex)
+            L = math.hypot(tx - ex, ty - ey)
+            hw = min(10 * s, 0.09 * L)
+            c0 = (tx - math.sin(ang) * hw, ty + math.cos(ang) * hw)
+            c1 = (tx + math.sin(ang) * hw, ty - math.cos(ang) * hw)
+            ops.append(("poly", [(ex, ey), c0, c1], e + (_q(0.12 * a),)))
+            pz = self.press(td, s)
+            rr = (8.0 - 2.0 * pz) * s
+            ops.append(("ring", tx, ty, rr, 1.2 * s, e + (_q(0.9 * a),)))
+            ticks = []
+            for m in range(4):                                     # the reticle turns and tightens
+                q = geo["t"] * 1.6 + m * math.pi / 2
+                ticks.append(_quad((tx + math.cos(q) * rr * 0.55, ty + math.sin(q) * rr * 0.55),
+                                   (tx + math.cos(q) * rr * 1.45, ty + math.sin(q) * rr * 1.45), 1.2 * s, 1.2 * s))
+            ops.append(("polys", ticks, e + (_q(0.9 * a),)))
+            for p in (c0, c1):
+                self.keep(p[0], p[1], 2 * s)
+            self.keep(tx, ty, rr * 1.5 + 2 * s)
         return self.finish(geo, g)
 
 
@@ -2057,6 +2418,24 @@ class Swarm(_Aura):
                          (1.0, dark + (1.0,)))))
             ops.append(("circle", x - lx * r * 0.25, y - ly * r * 0.25, r * 0.32, P["core"] + (_q((0.6 + 0.4 * hap) * (1 - 0.6 * sleep)),)))
             self.keep(x, y, r + 1 * s)
+        for i, td, a in work:                                      # the beads at the tip gather into a claw
+            tx, ty = td["tip"]
+            ux, uy = _tip_dir(td)
+            nx, ny = -uy, ux
+            sp = 0.45 + 0.35 * self.press(td, s)
+            for m in (-2, -1, 0, 1, 2):
+                for j, (d, r) in enumerate(((3.5, 2.6), (7.5, 2.1), (10.5, 1.6))):
+                    q = m * sp * (0.6 + 0.4 * j)
+                    c, sn = math.cos(q), math.sin(q)
+                    dx, dy = ux * c - nx * sn, uy * c - ny * sn
+                    x = tx - ux * 6 * s + dx * d * s + nx * m * 1.5 * s * (1 - j / 3)
+                    y = ty - uy * 6 * s + dy * d * s + ny * m * 1.5 * s * (1 - j / 3)
+                    rr = r * s * (0.7 + 0.3 * a)
+                    ops.append(("circle", x, y, rr + 0.6 * s, (0.0, 0.0, 0.0, _q(0.6 * a))))
+                    ops.append(("radial", _ell_pts(x, y, rr, rr, 0.0, 10), (x + lx * rr * 0.45, y + ly * rr * 0.45, 0.0), (x, y, rr * 1.1),
+                                ((0.0, (1.0, 1.0, 1.0, _q(a))), (0.45, ch + (_q(a),)), (1.0, dark + (_q(a),)))))
+                    self.keep(x, y, rr + 1 * s)
+            ops.append(("circle", tx, ty, 2.2 * s, P["core"] + (_q(0.9 * a),)))
         return self.finish(geo, P["core"])
 
 
@@ -2084,4 +2463,4 @@ def painter(name=None):
     for cls in AURA_SKINS:
         if name in cls.PALETTES:
             return cls(name)
-    return sc.paint_ops
+    return Liquid()
