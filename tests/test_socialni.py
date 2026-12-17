@@ -239,8 +239,8 @@ def fake_run(client, spider, task, extra=None):
     seen["task"], seen["round"], seen["extra"] = task, pol.social_round, extra
     seen["spider_soc"] = spider.socialni is extra
     seen["klik"] = klik(pol, "Odeslat")
-    extra.handle("sit_nalez", {"odkaz": "https://www.facebook.com/g/1", "autor": "Farma G", "o_cem": "krávy na pastvě"}, spider)
-    extra.handle("sit_komentar", {"odkaz": "https://www.facebook.com/g/1", "autor": "Farma G", "o_cem": "krávy",
+    extra.handle("sit_nalez", {"odkaz": "https://www.facebook.com/g/posts/1", "autor": "Farma G", "o_cem": "krávy na pastvě"}, spider)
+    extra.handle("sit_komentar", {"odkaz": "https://www.facebook.com/g/posts/1", "autor": "Farma G", "o_cem": "krávy",
                                   "text": "Krávy na pastvě v zimě, to je krásný pohled."}, spider)
     return {"answer": "Našel jsem 1 příspěvek a připravil 1 komentář."}
 
@@ -637,6 +637,59 @@ ok(sf.win == 99 and any(c[0] == "S_NEW" for c in calls), "Safari bez oken: teprv
 calls.clear()
 sf.open("https://www.facebook.com/", timeout=0.01)
 ok(not any(c[0] in ("S_ADOPT", "S_NEW") for c in calls), "jednou nalezené okno se používá dál")
+
+
+# ------------------------------------------------------------------------------- odkaz musí vést na příspěvek
+fresh()
+H = "https://www.facebook.com/search/posts/?q=chov%20skotu&filters=abc"
+ok(SO.je_hledani(H) and not SO.je_prispevek(H), "výsledky hledání nejsou příspěvek")
+for u in ("https://www.facebook.com/", "https://www.facebook.com/groups/feed/", "https://www.facebook.com/hashtag/kone",
+          "https://www.instagram.com/explore/tags/kone/", "https://www.tiktok.com/search?q=kone",
+          "https://www.tiktok.com/tag/kone"):
+    ok(SO.je_hledani(u) and not SO.je_prispevek(u), "hledání/feed: " + u)
+for u in ("https://www.facebook.com/zemedelec.cz/posts/pfbid02abcDEF", "https://www.facebook.com/groups/123/posts/456/",
+          "https://www.facebook.com/groups/123/permalink/456/", "https://www.facebook.com/permalink.php?story_fbid=1&id=2",
+          "https://www.facebook.com/photo/?fbid=789&set=a.1", "https://www.facebook.com/watch/?v=555",
+          "https://www.facebook.com/reel/987", "https://www.facebook.com/share/p/AbC12/",
+          "https://www.facebook.com/farma/videos/321/", "https://www.instagram.com/p/Cx1y2/",
+          "https://www.instagram.com/reel/Cx1y2/", "https://www.tiktok.com/@farma/video/7311"):
+    ok(SO.je_prispevek(u) and not SO.je_hledani(u), "příspěvek: " + u)
+ok(not SO.je_prispevek("https://www.facebook.com/farmaslavosov") and not SO.je_hledani(
+    "https://www.facebook.com/farmaslavosov"), "stránka autora: ani příspěvek, ani hledání")
+ok(SO.norm_url("https://www.facebook.com/watch/?v=1") != SO.norm_url("https://www.facebook.com/watch/?v=2"),
+   "dvě videa z /watch se nepletou dohromady")
+ok(SO.norm_url("https://www.facebook.com/photo/?fbid=1&set=x") == SO.norm_url("https://facebook.com/photo?fbid=1"),
+   "fotka: na sledovacích parametrech nezáleží")
+ok(SO.norm_url("https://www.facebook.com/f/posts/6?__cft__=x#y") == "facebook.com/f/posts/6", "balast z odkazu pryč")
+
+ex = SO.Extra(cekej=lambda s: None)
+ex.adresa = lambda: ""
+sp = FakeSpider()
+r = ex.handle("sit_nalez", {"odkaz": H, "autor": "Zemědělec", "o_cem": "redholštýnky a dojicí roboti"}, sp)
+ok(r.startswith("NE") and "čas" in r and not ex.nalezy, "nález s adresou hledání se nezapíše, Tvor ví, jak to opravit")
+r = ex.handle("sit_komentar", {"odkaz": H, "autor": "Zemědělec", "text": "Deset robotů, to je pořádná dojírna!"}, sp)
+ok(r.startswith("NE") and not SO.fronta(), "komentář s adresou hledání nevznikne")
+r = ex.handle("sit_komentar", {"odkaz": "https://www.facebook.com/zemedelec.cz", "text": "Pěkná práce!"}, sp)
+ok(r.startswith("NE") and "přímo na příspěvek" in r and not SO.fronta(), "komentář jen s adresou stránky nevznikne")
+r = ex.handle("sit_nalez", {"odkaz": "https://www.facebook.com/farmaslavosov", "o_cem": "koňské solárium"}, sp)
+ok(r.startswith("Zapsáno"), "nález smí mít adresu stránky autora (když jinou nemá)")
+
+P = "https://www.facebook.com/zemedelec.cz/posts/pfbid02abcDEF"
+ex.adresa = lambda: P + "?__cft__[0]=xyz"
+r = ex.handle("sit_nalez", {"odkaz": H, "autor": "Zemědělec", "o_cem": "redholštýnky a dojicí roboti"}, sp)
+ok(r.startswith("Zapsáno") and SO.norm_url(ex.nalezy[-1]["url"]) == SO.norm_url(P),
+   "adresa se vezme z adresního řádku, když Tvor příspěvek otevřel")
+r = ex.handle("sit_komentar", {"odkaz": H, "autor": "Zemědělec", "o_cem": "dojírna",
+                               "text": "Deset robotů a jeden člověk na dojírně, klobouk dolů."}, sp)
+ok(r.startswith("Připraveno") and SO.norm_url(SO.fronta()[-1]["url"]) == SO.norm_url(P),
+   "komentář dostane odkaz přímo na příspěvek, majitel se k němu dostane")
+ex.adresa = lambda: "https://www.instagram.com/p/Cx1y2/"
+r = ex.handle("sit_komentar", {"odkaz": H, "text": "Krásná kobyla."}, sp)
+ok(r.startswith("NE"), "adresa z jiné sítě se nepoužije")
+ex.adresa = lambda: (_ for _ in ()).throw(RuntimeError("osascript"))
+r = ex.handle("sit_komentar", {"odkaz": "https://www.facebook.com/groups/9/posts/10/", "text": "Hezká hříbata, ať rostou."}, sp)
+ok(r.startswith("Připraveno"), "přímý odkaz na příspěvek projde i bez adresního řádku")
+ok(SO.aktualni_url("neznamy") == "", "neznámý prohlížeč: žádná adresa, žádná chyba")
 
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)
