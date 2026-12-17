@@ -1279,7 +1279,15 @@ class Extra:
             if len(cim) < 8 or len(proc) < 8:
                 return ("NE – nejdřív účet otevři a projdi (čím se zabývá, poslední příspěvky, jak je aktivní) a pak se "
                         "zeptej znovu i s cim_se_zabyva a proc_k_nam. Sledujeme jen účty, které k nám opravdu sedí.")
-            r = self.smim_sledovat(url, spider)
+            ted = self._adresa()           # stránka musí být opravdu otevřená v prohlížeči (Tvor ji prošel)
+            if not ted or sit_z_url(ted) != self.sit or je_hledani(ted) or je_prispevek(ted):
+                return ("NE – nejdřív tu stránku nebo profil otevři v prohlížeči (klik na název, ve stejné kartě) a "
+                        "projdi ho. Adresa z vyhledávače nestačí – sledujeme jen to, co jsi opravdu viděl.")
+            u = self.odkaz_uctu(url) if url and not je_hledani(url) else None
+            if u and norm_url(u) != norm_url(ted) and (koren(u) is None or koren(u) != koren(ted)):
+                return ("NE – v prohlížeči je otevřená jiná stránka (%s), ne %s. Otevři tu, kterou chceš sledovat, "
+                        "projdi ji a zeptej se znovu." % (_t(ted, 80), _t(url, 80)))
+            r = self.smim_sledovat(ted, spider)
             if r.startswith("ANO"):
                 self.posouzeni[norm_url(r.rsplit(": ", 1)[-1])] = (cim, proc)
             return r

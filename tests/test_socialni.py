@@ -343,6 +343,14 @@ POS = {"cim_se_zabyva": "jezdecká stáj, minulý týden fotky z výcviku", "pro
 r = ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/stajnapoli"}, sp)
 ok(r.startswith("NE") and "projdi" in r, "bez posouzení účtu sledovat nesmí")
 ok(klik(pol2, "Sledovat") == P.CONFIRM, "a Sledovat pořád neprojde")
+ex.adresa = lambda: ""
+r = ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/stajnapoli"), sp)
+ok(r.startswith("NE") and "otevři" in r, "bez otevřené stránky (jen adresa z vyhledávače) sledovat nesmí")
+ex.adresa = lambda: "https://www.facebook.com/jinastranka"
+r = ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/stajnapoli"), sp)
+ok(r.startswith("NE") and "jiná stránka" in r, "otevřená jiná stránka: sledovat nesmí")
+ok(klik(pol2, "Sledovat") == P.CONFIRM, "a Sledovat pořád neprojde")
+ex.adresa = lambda: "https://www.facebook.com/stajnapoli?ref=search"
 r = ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/stajnapoli"), sp)
 ok(r.startswith("ANO"), "sledovat stránku z oboru po posouzení smí (%s)" % r[:40])
 ok(klik(pol2, "Sledovat") == P.ALLOW, "po schválení kódem Sledovat projde")
@@ -359,8 +367,10 @@ ok(ex.handle("sit_smim_sledovat", dict(POS, odkaz="https://example.com/x"), sp).
 ok(SO.LIMIT_SLED == 0 and SO.SLED_NA_KOLO == 0 and SO.PAUZA_SLED_S == 0, "sledování bez limitu a bez pauz (majitel)")
 cekal = []
 exr = SO.Extra(cekej=lambda s: cekal.append(s), policy=pol2)
-exr.adresa = lambda: ""
+ADR = [""]
+exr.adresa = lambda: ADR[0]
 for i in range(25):
+    ADR[0] = "https://www.facebook.com/farma%d" % i
     r = exr.handle("sit_smim_sledovat", dict(POS, odkaz="https://www.facebook.com/farma%d" % i), sp)
     exr.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/farma%d" % i}, sp)
 ok(r.startswith("ANO") and len(exr.sledovane) == 25 and not cekal, "25 sledování v jednom kole, žádné čekání")

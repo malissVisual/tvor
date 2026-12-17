@@ -4563,6 +4563,12 @@ def _run_task(client, spider, task, history=None, extra=None):
                     text = ("Odpověď se nevešla do limitu – zkus úkol zúžit (nebo zvyš SPIDER_MAX_TOKENS)."
                             if why == "max_tokens" else "Pavouk se vrátil bez odpovědi – zkus to prosím znovu.")
                 return {"task": task, "answer": text, "sources": [], "visited": visited}
+            if extra is not None and (getattr(extra, "majitel", False) or getattr(extra, "varovani", False)):
+                # majitel začal pracovat / síť varovala → konec hned, model už nic dalšího nezkouší (ani web_search)
+                why = ("Kolo jsem přerušil – síť ukázala varování." if getattr(extra, "varovani", False)
+                       else "Kolo jsem přerušil – pracuješ na Macu.")
+                dlog("SÍTĚ:", why)
+                return {"task": task, "answer": why, "sources": [], "visited": visited}
             if dozor is not None and dozor.kdy(spider.trace):   # trenér se dívá přes rameno (každých ~10 s)
                 fix = dozor.zkontroluj(spider.trace, snimek_obrazovky())
                 if fix:
