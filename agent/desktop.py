@@ -31,6 +31,7 @@ import tempfile
 import threading
 import time
 import unicodedata
+MYS_TEMPO = float(os.getenv("TVOR_MYS_TEMPO", "1") or 1)    # 1 = lidské tempo pohybu myši; 0.3 = rychle
 
 IS_MAC = sys.platform == "darwin"
 EVENT_TAG = 0x54564F52                      # „TVOR“ – kCGEventSourceUserData našich událostí
@@ -1368,17 +1369,30 @@ class MacDesktop:
             self.m.release(ev)
 
     def move(self, x, y, glide=True, flags=0):
-        """Kurzor plynule (≈0,1 s) na (x, y); s drženým tlačítkem jde o tažení."""
+        """Kurzor jako ruka člověka: mírný oblouk, rozjezd a dobrzdění, 0,2–0,7 s podle vzdálenosti
+        (žádné teleporty – majitel má vidět, kam Tvor jede).  S drženým tlačítkem jde o tažení."""
         self._require_control()
         etype = EV_LDRAG if self._left_down else EV_MOVED
         x0, y0 = self.cursor_position()
         dist = math.hypot(x - x0, y - y0)
-        steps = max(1, min(14, int(dist / 40))) if glide else 1
+        if not glide or dist < 3:
+            self._mouse(etype, x, y, 0, flags=flags)
+            return
+        dur = min(0.7, max(0.2, 0.15 + dist / 2600.0)) * MYS_TEMPO
+        steps = max(6, int(dur * 60))
+        ohyb = min(60.0, dist * 0.08) * (1 if (int(x0 + y0) % 2) else -1)     # lehký oblouk, ne pravítko
+        nx, ny = (-(y - y0) / dist, (x - x0) / dist)
+        cx, cy = (x0 + x) / 2 + nx * ohyb, (y0 + y) / 2 + ny * ohyb
+        t0 = time.monotonic()
         for i in range(1, steps):
             t = i / steps
             t = t * t * (3 - 2 * t)
-            self._mouse(etype, x0 + (x - x0) * t, y0 + (y - y0) * t, 0, flags=flags)
-            time.sleep(0.008)
+            px = (1 - t) ** 2 * x0 + 2 * (1 - t) * t * cx + t * t * x
+            py = (1 - t) ** 2 * y0 + 2 * (1 - t) * t * cy + t * t * y
+            self._mouse(etype, px, py, 0, flags=flags)
+            zbyva = t0 + dur * (i / steps) - time.monotonic()
+            if zbyva > 0:
+                time.sleep(zbyva)
         self._mouse(etype, x, y, 0, flags=flags)
 
     def click(self, x, y, button="left", count=1, mods=()):
