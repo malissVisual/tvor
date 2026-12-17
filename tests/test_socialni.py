@@ -718,5 +718,25 @@ ok(r == "Zapsáno." and SO.norm_url(ex.ucty[-1]["url"]) == "facebook.com/dvorka"
 ok(ex.handle("sit_ucet", {"odkaz": "https://www.instagram.com/stajmorava", "nazev": "Stáj Morava"}, sp).startswith("NE"),
    "účet z jiné sítě v tomhle kole ne")
 
+
+# ------------------------------------------------------------------------------- staré položky s odkazem na hledání
+fresh()
+SO.zapni()
+HQ = "https://www.facebook.com/search/posts/?q=chov%20skotu"
+x = SO.pripravit("komentar", "facebook", HQ, "Deset robotů a jediný člověk na dojírně, to je změna.", autor="Zemědělec.cz",
+                 o_cem="farma v Senožatech")
+kq = [q for q in SO.karta()["k_odeslani"] if q["id"] == x["id"]][0]
+ok("výsledky hledání" in kq.get("proc", ""), "karta u staré položky upozorní, že odkaz vede jen na hledání")
+sp = FakeSpider()
+SCHRANKA.clear(); OTEVRENO.clear()
+ok(SO.z_okna({"action": "odeslat", "id": x["id"]}, sp) == "odesli", "Odeslat jde kliknout")
+r = SO.odesli(None, sp)
+ok(not sp.ucalls, "ovládání počítače se nespustí – příspěvek by hádalo mezi výsledky")
+ok(SO.polozka(x["id"])["stav"] == "rucne" and SCHRANKA[-1].startswith("Deset robotů") and OTEVRENO[-1][0] == HQ,
+   "text jde do schránky, otevře se hledání, odešle majitel")
+ok("Zemědělec" in SO.polozka(x["id"]).get("proc", ""), "u položky je napsané, čí příspěvek hledat")
+y = SO.pripravit("komentar", "facebook", "https://www.facebook.com/zemedelec.cz/posts/pfbid0X", "Krásná práce.")
+ok(not [q for q in SO.karta()["k_odeslani"] if q["id"] == y["id"]][0].get("proc"), "s pořádným odkazem žádné upozornění")
+
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)

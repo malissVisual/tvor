@@ -859,6 +859,22 @@ def dalsi_cs(t=None):
 
 
 # --------------------------------------------------------------------------------------------- karta v Doupěti
+BEZ_ODKAZU = ("Odkaz vede jen na výsledky hledání, ne přímo na příspěvek. Po Odeslat ho Tvor sám neodešle: dá text "
+              "do schránky a otevře hledání, příspěvek najdeš a vložíš sám.")
+
+
+def _bez_odkazu(x):
+    """Komentář nebo odpověď, u kterých odkaz nevede přímo na příspěvek (vznikly před opravou odkazů)."""
+    return x.get("druh") in ("komentar", "odpoved") and not je_prispevek(x.get("url"))
+
+
+def _k_odeslani_karta(x):
+    d = {k: x.get(k) for k in ("id", "druh", "sit", "url", "autor", "o_cem", "text", "stav", "proc") if x.get(k)}
+    if x.get("stav") == "ceka" and _bez_odkazu(x):
+        d["proc"] = BEZ_ODKAZU
+    return d
+
+
 def karta(note=""):
     st = stav()
     c = cinnosti()
@@ -879,8 +895,7 @@ def karta(note=""):
             "limit": LIMIT_DEN * n, "dalsi": dalsi_cs(), "ucet": ucet(),
             "sled": dnes_sledovani(), "limit_sled": LIMIT_SLED * n, "odp": dnes_odpovedi(),
             "ceka": sum(1 for v in navrhy.values() if v == "ceka"),
-            "k_odeslani": [{k: x.get(k) for k in ("id", "druh", "sit", "url", "autor", "o_cem", "text", "stav", "proc")
-                            if x.get(k)} for x in reversed(fronta()) if x.get("stav") in ZIVE][:30],
+            "k_odeslani": [_k_odeslani_karta(x) for x in reversed(fronta()) if x.get("stav") in ZIVE][:30],
             "cinnosti": c, "site": site, "klony": _klony(),
             "uctu": sum(1 for z in vse if z.get("druh") in ("ucet", "sledovani")),
             "nalezu": sum(1 for z in vse if z.get("druh") == "nalez"),
@@ -1591,6 +1606,9 @@ def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep,
         return {"answer": "Sociální sítě: nic schváleného k odeslání.", "sources": []}
     x = xs[0]
     sit = x.get("sit") or "facebook"
+    if _bez_odkazu(x):                          # ovládání by příspěvek hádalo mezi výsledky – může to být jiný
+        return _rucne(x, spider, "odkaz vede jen na výsledky hledání – příspěvek od %s najdi sám"
+                      % (_t(x.get("autor"), 60) or "autora"))
     posl = float(sst(sit).get("posledni_komentar") or 0)
     _cekej(spider, cekej, posl + PAUZA_S, "Sociální sítě · odešlu za %d s (tempo člověka)")
     if stav().get("odmita") == _den():          # ovládání dnes odeslání odmítlo: žádné přemlouvání, rovnou majiteli

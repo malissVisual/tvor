@@ -1329,6 +1329,7 @@ section.live .mark{border-radius:7px}
       r.appendChild(e); return e;
     }
     if (x.stav === 'ceka') {
+      if (x.proc) row.insertBefore(el('p', 'site-w sel', oneLine(x.proc, 200)), t);
       btn('Odeslat', '', function () { var m = { action: 'odeslat' }; if (trim(t.value) !== trim(orig)) m.text = oneLine(t.value, 600); return m; });
       btn('Zahodit', 'o', function () { return { action: 'zahodit' }; });
     } else if (x.stav === 'rucne') {
