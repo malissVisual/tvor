@@ -223,6 +223,17 @@ ok("Safari" not in seen["task"] and "JSI KLON TVORA" in seen["system"] and "Safa
 ex = Ex()
 KL.run_task_klona(rt0, chrome=False)(None, None, "V Safari otevři x", extra=ex)
 ok(seen["task"] == "V Safari otevři x" and seen["system"] == Ex.system, "klon v Safari nic nepřepisuje")
+
+class KartaM:
+    vlastni_mys = True
+    def info(self):
+        return "https://www.instagram.com/p/ABC123/", "Instagram"
+class SpM:
+    sf = KartaM()
+ex = Ex()
+ex.adresa = lambda: "https://cizi.okno/"
+KL.run_task_klona(rt0, chrome=True, system_klon=KL.ROLE_KLON)(None, SpM(), "x", extra=ex)
+ok(ex.adresa() == "https://www.instagram.com/p/ABC123/", "odkaz na příspěvek bere klon z adresního řádku svého okna")
 ok("obejd" not in KL.ROLE_KLON.lower() and "odmít" not in KL.ROLE_KLON.lower(),
    "role klona nic neobchází (žádné „když odmítne“)")
 

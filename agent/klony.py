@@ -215,6 +215,9 @@ def run_task_klona(run_task, chrome, system_klon=""):
                 extra.system = pro_chrome(extra.system) + system_klon
                 if isinstance(getattr(extra, "pc_rules", None), str):
                     extra.pc_rules = pro_chrome(extra.pc_rules)
+            sf = getattr(spider, "sf", None)
+            if extra is not None and hasattr(extra, "adresa") and getattr(sf, "vlastni_mys", False):
+                extra.adresa = lambda: (sf.info() or ("",))[0]     # adresní řádek vlastního okna, ne předního
         return run_task(client, spider, task, history=history, extra=extra) if history is not None else \
             run_task(client, spider, task, extra=extra)
     return rt
