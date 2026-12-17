@@ -78,7 +78,8 @@ SLED_NA_KOLO = int(_num("SITE_SLEDOVANI_NA_KOLO", 0, 0, 100))
 PAUZA_SLED_S = _num("SITE_PAUZA_SLED_S", 0, 0, 1800)
 # Varování sítě (spam, omezení akcí, blokace, ověření účtu) → Tvor hned přestane pracovat a ohlásí to majiteli.
 VAROVANI_RX = re.compile(
-    r"tuto funkci (ted|momentalne|zatim) nemuzete|docasne (zablokovan|omezen)|omezili jsme,? jak casto|"
+    r"tuto funkci (ted|momentalne|zatim) nemuzete|docasne (jsme )?(zablokova|omezi|omezen)|(zablokovali|omezili) jsme (vam|vas)|"
+    r"omezili jsme,? jak casto|(toto|nektere aktivity|urcite aktivity) omezujeme|omezujeme[^.]{0,60}komunit|"
     r"vas ucet (je|byl) (docasne )?omezen|zneuzival[ia]? tuto funkci|vypada (to )?jako spam|oznacen[aoy]? jako spam|"
     r"porusuje (nase )?(zasady|standardy) komunity|potvrdte, ze jste to vy|omezujeme urcite aktivity|"
     r"you can.t use this feature|temporarily (blocked|restricted)|we limit how often|account (has been |is )?restricted|"

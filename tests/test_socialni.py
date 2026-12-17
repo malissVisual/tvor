@@ -816,5 +816,9 @@ SO._sset("facebook", dalsi=round(time.time() + 1800))
 SO.po_startu(FakeSpider())
 ok(float(SO.sst("facebook").get("dalsi") or 0) == 0, "po restartu se kolo naplánované se starou pauzou pustí hned")
 
+for t in ("Toto omezujeme, abychom ochránili naši komunitu", "Váš účet jsme dočasně zablokovali",
+          "Některé aktivity omezujeme, abychom chránili naši komunitu", "Dočasně jsme omezili některé funkce"):
+    ok(SO.varovani_v_textu(t) != "", "české varování FB: " + t)
+
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)
