@@ -1452,8 +1452,9 @@ details.grp .site-ur:first-of-type{border-top:0}
       var foot = el('div', 'pv-foot');
       b.later = el('button', 'pv-later', 'Později'); b.later.type = 'button';
       b.go = el('button', 'pv-go', 'Hotovo – začít'); b.go.type = 'button';
-      b.later.addEventListener('click', function () { post({ setup: { action: 'pozdeji' } }); });
-      b.go.addEventListener('click', function () { if (!b.go.disabled) post({ setup: { action: 'hotovo' } }); });
+      // průvodce jde zavřít VŽDY, hned (i když agent zrovna pracuje nebo něco selže); agent ho případně vrátí
+      b.later.addEventListener('click', function () { post({ setup: { action: 'pozdeji' } }); setupCard({ close: true }); });
+      b.go.addEventListener('click', function () { if (!b.go.disabled) { post({ setup: { action: 'hotovo' } }); setupCard({ close: true }); } });
       foot.appendChild(b.later); foot.appendChild(b.go);
       b.box.appendChild(top); b.box.appendChild(b.list); b.box.appendChild(foot);
       document.body.appendChild(b.box);

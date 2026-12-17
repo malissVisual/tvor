@@ -1071,6 +1071,27 @@ class Overlay:
     # proto dřív nereagovaly (17. 12.)
     INBOX_KEYS = ("task", "key", "settings_saved", "request_permissions", "permissions_request", "permissions_check", "biz",
                   "social", "setup", "queue", "ucty", "ztlumit")
+    # tyhle zprávy vyřizuje vlastní vlákno hned – hlavní smyčka je během úkolu (klony čekají na přihlášení…) nečte,
+    # a tlačítka průvodce pak „nereagovala“ (17. 12.)
+    SIDE_KEYS = ("setup", "ucty", "ztlumit", "queue", "social", "settings_saved", "request_permissions",
+                 "permissions_request", "permissions_check")
+    side_handler = None
+
+    def set_side_handler(self, fn):
+        """fn(m) → True, když zprávu vyřídil; jinak půjde do hlavní fronty."""
+        import queue as _q
+        self._side_q = _q.Queue()
+        self.side_handler = fn
+
+        def run():
+            while True:
+                m = self._side_q.get()
+                try:
+                    if not fn(m):
+                        self.inbox.put(m)
+                except Exception as e:
+                    dlog("[side]", repr(e)[:300])
+        threading.Thread(target=run, daemon=True, name="panel-side").start()
 
     def __init__(self, cmd=None, timeout_scale=None):
         self.proc = None
@@ -1193,6 +1214,8 @@ class Overlay:
                         if self.task_active:             # zavřený panel / Cmd+Q: ani ovládání plochy nepokračuje
                             CA.request_stop("panel zavřen")
                         self.inbox.put({"quit": True})
+                    elif self.side_handler is not None and any(k in m for k in self.SIDE_KEYS):
+                        self._side_q.put(m)              # průvodce, Účty, Sítě…: vyřídit hned, i když běží úkol
                     elif any(k in m for k in self.INBOX_KEYS):
                         self.inbox.put(m)
                     self._cond.notify_all()
@@ -6003,6 +6026,8 @@ class App:
     def serve_panel(self, initial_task=None, max_tasks=None):
         """Úkoly/klíč z nativního panelu. Vrací 'quit' | 'gone' (overlay spadl) | 'done'."""
         ov = self.overlay
+        if hasattr(ov, "set_side_handler") and ov.side_handler is None:
+            ov.set_side_handler(self.handle_side)   # tlačítka panelu fungují i během úkolu
         socialni.po_startu(self.spider)      # karta SÍTĚ v Doupěti a štos dnešních úlovků u pavouka
         try:                                  # Esc + hlídání kláves a kliků majitele běží od startu (SÍTĚ mu uhýbají)
             self.spider.esc_ok = self._ensure_esc()

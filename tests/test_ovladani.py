@@ -136,5 +136,19 @@ chybi = emit - reader - set(AG.Overlay.INBOX_KEYS)
 ok(not chybi, "každá zpráva z overlaye má cestu k agentovi (chybí: %s)" % sorted(chybi))
 ok("self.setup =" not in src_ov, "data průvodce nepřepisují metodu Panel.setup")
 
+# ------------------------------------------------------------------ tlačítka panelu fungují i během úkolu
+import queue as _queue, time as _time
+ok(set(AG.Overlay.SIDE_KEYS) <= set(AG.Overlay.INBOX_KEYS), "boční zprávy jsou i mezi známými")
+ov_ = AG.Overlay.__new__(AG.Overlay)
+ov_.inbox = _queue.Queue()
+dosly = []
+ov_.set_side_handler(lambda m: dosly.append(m) or ("setup" in m))
+ov_._side_q.put({"setup": {"action": "pozdeji"}})
+ov_._side_q.put({"social": {"action": "start"}})
+_time.sleep(0.3)
+ok(len(dosly) == 2, "boční vlákno vyřídí kliky hned (hlavní smyčka může mít rozdělaný úkol)")
+ok(ov_.inbox.qsize() == 1, "co boční vlákno nevyřídí, jde do hlavní fronty")
+ok("setupCard({ close: true })" in h, "průvodce jde zavřít vždy hned (Později / Hotovo)")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
