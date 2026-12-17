@@ -1067,8 +1067,10 @@ class Overlay:
     potvrzení ze stdout."""
     T_WALK, T_CLICK, T_SCROLL_EXTRA, T_READY = 6.0, 5.0, 3.0, 15.0
     T_TYPE_START, T_TYPE_FIRST, T_TYPE_STALL, T_TYPE_DONE, T_CONFIRM = 6.0, 2.5, 2.0, 2.0, 60.0
+    # co z panelu jde do hlavní smyčky (handle_side): co tu chybí, agent tiše zahodí – průvodce, Ke schválení a Účty
+    # proto dřív nereagovaly (17. 12.)
     INBOX_KEYS = ("task", "key", "settings_saved", "request_permissions", "permissions_request", "permissions_check", "biz",
-                  "social")
+                  "social", "setup", "queue", "ucty")
 
     def __init__(self, cmd=None, timeout_scale=None):
         self.proc = None

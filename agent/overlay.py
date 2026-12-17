@@ -951,7 +951,7 @@ class Panel:
     def handle(self, m):
         c = m.get("cmd")
         if c == "setup":                      # průvodce prvním spuštěním: kreslí ho jen doupě (bez WebKitu nativní okno)
-            self.setup = None if m.get("close") else m
+            self.setup_msg = None if m.get("close") else m
             if getattr(self, "web", None) is None:          # bez doupěte: starý nativní návod jen k oprávněním
                 if not m.get("close") and m.get("chybi"):
                     self.show_permissions(m.get("chybi"), str(m.get("text") or ""))
@@ -1880,8 +1880,8 @@ class DenPanel(Panel):
             self.den_send({"cmd": "computer", "on": True})
         if getattr(self, "social", None):
             self.den_send(self.social)
-        if getattr(self, "setup", None):
-            self.den_send(self.setup)
+        if getattr(self, "setup_msg", None):     # (ne self.setup – to je metoda Panel.setup)
+            self.den_send(self.setup_msg)
 
     # --- page -> agent ------------------------------------------------------------------------------
     def den_trusted(self):
