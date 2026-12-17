@@ -584,10 +584,10 @@ class SpiderSim:
                            "y": None if x is None or y is None else _num(y), "speed": m.get("speed")})
         elif c == "plan":
             try:
-                self.plan = {"rects": [tuple(r) for r in (m.get("rects") or [])][:6],
+                self.plan = None if (not m.get("rects") and not m.get("hide")) else {"rects": [tuple(r) for r in (m.get("rects") or [])][:6],
                              "old": [tuple(r) for r in (m.get("old") or [])][:6],
                              "hide": int(_num(m.get("hide", 0))), "t0": self.t,
-                             "dur": clamp(_num(m.get("dur", 2.5)), 0.5, 8.0)}
+                             "dur": clamp(_num(m.get("dur", 2.5)), 0.5, 90.0)}
             except (TypeError, ValueError):
                 self.plan = None
         elif c == "drag":

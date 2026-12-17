@@ -484,7 +484,31 @@ class HitView(NSView):
         return True
 
     def mouseDown_(self, event):
+        # klik = otevřít bublinu; tažení = přenést pavouka jinam (pustí se, kde chceš)
+        self._down = AK.NSEvent.mouseLocation()
+        self._drag = False
+
+    def mouseDragged_(self, event):
         try:
+            p = AK.NSEvent.mouseLocation()
+            d = getattr(self, "_down", None)
+            if not self._drag and d is not None and math.hypot(p.x - d.x, p.y - d.y) > 5.0:
+                self._drag = True
+                cb = getattr(self, "_on_carry", None)
+                if cb is not None:
+                    cb(True)
+        except Exception:
+            report("hitDrag")
+
+    def mouseUp_(self, event):
+        try:
+            if getattr(self, "_drag", False):
+                self._drag = False
+                p = AK.NSEvent.mouseLocation()
+                cb = getattr(self, "_on_drop", None)
+                if cb is not None:
+                    cb(float(p.x), float(p.y))
+                return
             cb = getattr(self, "_on_click", None)
             if cb is not None:
                 cb()
@@ -883,6 +907,9 @@ class Panel:
     # --- geometry for the creature -------------------------------------
     def perch(self, screen_h, s):
         si = getattr(self.owner, "status_item", None)
+        up = getattr(self.owner, "_user_perch", None)
+        if up is not None and (not self.win.isVisible() or self.win.isMiniaturized()):
+            return up                              # majitel ho sám položil: zůstane tam
         if si is not None and (not self.win.isVisible() or self.win.isMiniaturized()):
             # bublina schovaná: pavouk si po práci lehne do pravého dolního rohu (nad Dock, ne přes okna)
             try:
@@ -1275,6 +1302,14 @@ class Panel:
             self.owner.emit({"reply": ask_id, "text": ""})
 
     def creature_clicked(self):
+        o = self.owner
+        if getattr(o, "status_item", None) is not None:
+            # klik na pavouka = malé menu s tlačítky hned vedle něj (žádné okno „Napiš tvorovi“)
+            if self.win.isVisible():
+                self.win.orderOut_(None)
+            else:
+                o.menubar_show(focus=True, at=(float(o.sim.x), float(o.sh) - float(o.sim.y)))
+            return
         if self.confirm_id is not None or self.bubble_win is not None or self.mode != "task":
             return                               # a question is already open (or the key is missing): nothing new
         self.show_bubble()
@@ -1813,9 +1848,21 @@ class DenPanel(Panel):
             key = "".join(str(m.get("key") or "").split())
             if key:
                 self.submit_key(key)
+        elif "height" in m:
+            try:
+                self.owner.den_height(max(80.0, min(900.0, float(m.get("height") or 0))))
+            except (TypeError, ValueError):
+                pass
         elif "reply" in m:
             text = str(m.get("text") or "").strip()[:4000]
             rid = m.get("reply")
+            if str(rid or "").startswith("uk-"):      # otázka overlaye (úklid, pomoc po položení): odpověď si nechá sám
+                q = getattr(self.owner, "_uk_replies", {}).get(str(rid))
+                self.asking = None
+                self.den_send({"cmd": "ask_close", "id": rid})
+                if q is not None:
+                    q.put(text)
+                return
             if self.asking is None or not text or (rid is not None and str(rid) != str(plain(self.asking))):
                 return                        # the question is gone (timeout, Stop) - nobody waits for this
             self.submit_reply(text)           # emits the id the agent sent, not the page's copy of it
@@ -2147,7 +2194,7 @@ class Overlay:
                     except OSError:
                         pass
                 elif uklid.zapnuto():
-                    self.uklid_plochy(delay=2.5)       # „pořádný“ Tvor: po startu srovná plochu
+                    self.uklid_plochy(delay=2.5, zeptat=True)   # po startu jen NABÍDNE úklid, vybereš si sám
             except Exception:
                 report("menubar")
                 self.status_item = None
@@ -2278,19 +2325,40 @@ class Overlay:
         except Exception:
             report("menubar.monitor")
 
-    def menubar_place(self):
-        """Doupě přesně pod ikonu v liště."""
+    def menubar_place(self, at=None):
+        """Malé menu pod ikonou v liště (nebo u pavouka, když se na něj kliklo).  Výška podle obsahu."""
         w = self.panel.win
-        f = self.status_item.button().window().frame()
-        W, H = 372.0, min(600.0, self.sh - 80.0)
-        x = f.origin.x + f.size.width / 2.0 - W / 2.0
+        W = 330.0
+        H = max(120.0, min(float(getattr(self, "_den_h", 230.0)), self.sh - 80.0))
         scr = NSScreen.mainScreen().visibleFrame()
+        if at is not None:
+            self._menu_at = at                     # (x, y) AppKit souřadnice: menu vedle pavouka
+        at = getattr(self, "_menu_at", None)
+        if at is not None:
+            x = at[0] + 40.0 * self.s
+            if x + W > scr.origin.x + scr.size.width - 8.0:
+                x = at[0] - 40.0 * self.s - W
+            top = at[1] + 60.0 * self.s
+        else:
+            f = self.status_item.button().window().frame()
+            x = f.origin.x + f.size.width / 2.0 - W / 2.0
+            top = f.origin.y - 6.0
         x = max(scr.origin.x + 8.0, min(x, scr.origin.x + scr.size.width - W - 8.0))
-        y = f.origin.y - H - 6.0
-        w.setFrame_display_(NSMakeRect(x, y, W, H), True)
+        top = max(scr.origin.y + H + 8.0, min(top, scr.origin.y + scr.size.height - 6.0))
+        w.setFrame_display_(NSMakeRect(x, top - H, W, H), True)
 
-    def menubar_show(self, focus=True):
-        self.menubar_place()
+    def den_height(self, h):
+        try:
+            self._den_h = float(h)
+            if self.status_item is not None and self.panel.win.isVisible():
+                self.menubar_place()
+        except Exception:
+            report("denHeight")
+
+    def menubar_show(self, focus=True, at=None):
+        if at is None:
+            self._menu_at = None                   # z lišty: pod ikonou
+        self.menubar_place(at)
         if focus:
             self.panel.show()
         else:
@@ -2375,7 +2443,71 @@ class Overlay:
                 break
         self._uk_q.pop(aid, None)
 
-    def uklid_plochy(self, delay=0.0):
+    # --- přenášení pavouka myší ------------------------------------------------------------
+    def carry_start(self, on=True):
+        self._carry = bool(on)
+        self._user_perch = None
+        try:
+            if self.sim.asleep:
+                self.sim._wake(stretch=False)
+        except Exception:
+            pass
+
+    def carry_drop(self, x, y):
+        """Pavouk puštěný myší: zůstane, kde je.  Když přistál v okně, nabídne pomoc – nejdřív se zeptá."""
+        self._carry = False
+        sim = self.sim
+        sim.set_hang(None, None)
+        ty = self.sh - y
+        self._user_perch = (float(x), float(ty) + 40.0 * self.s)
+        busy = bool(self.panel is not None and (self.panel.busy or getattr(self.panel, "computer", False)))
+        if busy:
+            return
+        self.inq.put({"cmd": "mode", "mode": "rest"})
+
+        def look():
+            try:
+                import desktop as D
+                info = D.MacDesktop(own_pids=(os.getpid(), os.getppid())).app_at(float(x), float(ty))
+            except Exception:
+                report("carry.app_at")
+                return
+            if not info or info.get("own"):
+                return
+            name = str(info.get("name") or "").strip()
+            title = " ".join(str(info.get("window_title") or "").split())[:80]
+            if not name or name in ("Dock", "Window Server") or (name == "Finder" and not title):
+                return                              # plocha / Dock: jen si tam lehne
+            self.inq.put({"cmd": "mood", "mood": "focused"})
+            ans = self.uk_ask("uk-pomoc", "Mám se podívat, na čem v %s pracuješ, a poradit?" % name,
+                              ["Jo, poraď", "Ne, jen tu seď"], timeout=120.0)
+            if ans and ans.lower().startswith("jo"):
+                okno = name + (" – " + title if title else "")
+                self.inq.put({"cmd": "__task__", "task":
+                              "Majitel mě položil do okna „%s“. Podívej se na obrazovku (use_computer: jen se dívej, "
+                              "nic neklikej ani nepiš), co v tom okně právě dělá, a krátce navrhni 2–3 konkrétní "
+                              "věci, se kterými mu můžu pomoct. Nic nedělej sám – jen navrhni a zeptej se, "
+                              "co z toho chce." % okno})
+        threading.Thread(target=look, daemon=True).start()
+
+    def uk_ask(self, aid, question, options, timeout=120.0):
+        """Otázka overlaye v bublině pod ikonou (možnosti = tlačítka).  Vrací text odpovědi | None."""
+        if self.panel is None:
+            return None
+        if not hasattr(self, "_uk_replies"):
+            self._uk_replies = {}
+        q = queue.Queue()
+        self._uk_replies[aid] = q
+        self.inq.put({"cmd": "ask", "id": aid, "question": question, "options": list(options)[:4]})
+        try:
+            return q.get(timeout=timeout)
+        except queue.Empty:
+            self.inq.put({"cmd": "ask_close", "id": aid})
+            return None
+        finally:
+            self._uk_replies.pop(aid, None)
+
+    def uklid_plochy(self, delay=0.0, zeptat=False):
         """Viditelný úklid: pavouk ťukne na žluté tlačítko oken, které nepotřebuješ (minimalizuje je), zavře složky
         Finderu, chytí hlavní okno za titulek a odnese ho na místo, pak ho za roh roztáhne.  Plný koš:
         zeptá se.  Napřed pohyb pavouka, teprve pak změna – nic se neteleportuje."""
@@ -2410,11 +2542,36 @@ class Overlay:
                     msg = err
                     return
                 ax, steps, lay = res
+                if zeptat:
+                    # po startu nic sám nedělá: ukáže plán a zeptá se, jak (nebo jestli) uklidit
+                    if not steps:
+                        return
+                    moves = [st for st in steps if st["op"] == "move"]
+                    skryt = [st for st in steps if st["op"] != "move"]
+                    if moves:
+                        self.inq.put({"cmd": "plan", "dur": 20.0,
+                                      "rects": [list(st["to"]) + [st.get("app", "")] for st in moves],
+                                      "old": [list(st["from"]) for st in moves], "hide": len(skryt)})
+                    moznosti = []
+                    if moves and skryt:
+                        moznosti.append("Srovnat a schovat zbytek")
+                    if moves:
+                        moznosti.append("Jen srovnat okna")
+                    elif skryt:
+                        moznosti.append("Schovat nepotřebná okna")
+                    moznosti.append("Nech to být")
+                    ans = self.uk_ask("uk-uklid", "Uspořádat plochu? Hologram ukazuje, kam co půjde.", moznosti,
+                                      timeout=90.0) or ""
+                    self.inq.put({"cmd": "plan", "dur": 0.1, "rects": [], "old": [], "hide": 0})
+                    if not ans or ans.startswith("Nech"):
+                        return
+                    if ans.startswith("Jen srovnat"):
+                        steps = moves
                 if not steps:                              # už je uklizeno: pavouk to dá najevo radostí, ne textem
                     self.inq.put({"cmd": "mood", "mood": "happy"})
                     self.inq.put({"cmd": "wave", "on": True, "dur": 1.6})
                 moves = [st for st in steps if st["op"] == "move"]
-                if moves:                                  # nejdřív hologram s plánem: kam co půjde
+                if moves and not zeptat:                   # nejdřív hologram s plánem: kam co půjde
                     self.inq.put({"cmd": "plan", "dur": 2.6,
                                   "rects": [list(st["to"]) + [st.get("app", "")] for st in moves],
                                   "old": [list(st["from"]) for st in moves],
@@ -2625,6 +2782,15 @@ class Overlay:
             if isinstance(m, dict) and m.get("cmd") == "__eof__":
                 self.want_quit = True
                 continue
+            if isinstance(m, dict) and m.get("cmd") == "__task__":
+                if self.panel and not self.panel.busy:
+                    try:
+                        if self.status_item is not None and not self.panel.win.isVisible():
+                            self.menubar_show(focus=False)
+                        self.panel.submit_task(str(m.get("task") or "")[:4000])
+                    except Exception:
+                        report("panel.task")
+                continue
             if isinstance(m, dict) and m.get("cmd") in PANEL_CMDS:
                 if self.panel:
                     try:
@@ -2764,6 +2930,10 @@ class Overlay:
                 self.win.setAlphaValue_(nxt)
             except Exception:
                 pass
+        if getattr(self, "_carry", False):
+            sim.set_selection(None)
+            sim.set_hang(mx, my)               # neseš ho: visí na vlákně pod kurzorem
+            return
         if not self._torcka_on:
             sim.set_hang(None, None)
             self._warp = None
@@ -2808,6 +2978,8 @@ class Overlay:
                                    | NSWindowCollectionBehaviorFullScreenAuxiliary)
         view = HitView.alloc().initWithFrame_(NSMakeRect(0, 0, d, d))
         view._on_click = self.panel.creature_clicked
+        view._on_carry = self.carry_start
+        view._on_drop = self.carry_drop
         win.setContentView_(view)
         self.hit, self._hit_at = win, None
         self.move_hit()
@@ -2819,6 +2991,8 @@ class Overlay:
         busy = bool(getattr(self.panel, "busy", False) or getattr(self.panel, "computer", False))
         # majitel táhne myší (přesouvá složku, označuje text): klikací místo na pavoukovi nesmí chytit puštění
         busy = busy or getattr(self, "_press_at", None) is not None or self.sim.sel is not None
+        if getattr(self, "_carry", False):
+            busy = False                       # právě ho neseš: klikací místo musí zůstat pod myší
         if busy != getattr(self, "_hit_busy", None):
             self.hit.setIgnoresMouseEvents_(busy)
             self._hit_busy = busy
