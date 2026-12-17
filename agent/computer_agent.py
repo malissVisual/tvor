@@ -57,6 +57,12 @@ OBSERVE_MEMBERS = ("screenshot", "zoom", "cursor_position", "wait")
 NOT_EXECUTED = "Not executed: an earlier computer action in this turn failed."
 NOT_EXECUTED_STOP = "Not executed: majitel tvora zastavil (Stop/Esc)."
 STOP_TEXT = "Zastaveno – majitel zmáčkl Stop/Esc."
+SCROLL_RUN_MAX = 12          # v automatice (SÍTĚ): nejvýš tolik posunů za sebou bez jiné akce, pak vrátit výsledek
+SCROLL_RUN_TEXT = ("Neposouvej dál – posouval jsi už %d× za sebou bez jiné akce. Vrať hned, co jsi na stránce "
+                   "našel (odkazy na příspěvky a účty, autory, o čem to je), nebo napiš, že tu nic vhodného není. "
+                   "Další stránku vybere hlavní agent.")
+SCROLL_STUCK_TEXT = ("⚠️ Obrazovka se po posunu nezměnila – stránka se neposunula (kurzor je asi nad postranním "
+                     "panelem nebo je to konec stránky). Posouvej nad středem příspěvků, nebo vrať, co máš.")
 IMAGE_PLACEHOLDER = "[starší snímek obrazovky vynechán]"
 
 _LEGACY_PREFIXES = ("claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-sonnet-4-6")
@@ -336,6 +342,7 @@ class Executor:
         self.target_app = ()
         self.owner_busy = False
         self._act_t = time.time()
+        self._scroll_run = 0              # posuny za sebou bez jiné akce (automatika se nesmí zaseknout na scrollu)
 
     # ---------------------------------------------------------------- základ
     @property
@@ -717,6 +724,8 @@ class Executor:
             raise ValueError(f"{name} potřebuje text.")
         if name == "scroll" and a.get("scroll_direction") not in ("up", "down", "left", "right"):
             raise ValueError("scroll_direction musí být up/down/left/right.")
+        if name == "scroll" and self.yield_owner and self._scroll_run >= SCROLL_RUN_MAX:
+            return _err(SCROLL_RUN_TEXT % self._scroll_run, kind=name)
         region = None
         if name == "zoom":
             r = a.get("region")
@@ -839,7 +848,12 @@ class Executor:
         if kind not in P.OBSERVE:
             self._owner_check()                          # i během dotazu / animace chapadla
             self._act_t = time.time()
+        pred = self._tiny() if name == "scroll" and self.yield_owner else None
         result = self._perform(name, a, pt, start, end, mods, region)
+        if name == "scroll":
+            self._scroll_run += 1
+        elif kind not in P.OBSERVE and kind != "move":
+            self._scroll_run = 0
         if kind in P.POINTER and p0 is not None:
             self._last_point = end or p0
         if kind not in P.OBSERVE:
@@ -849,8 +863,20 @@ class Executor:
         out = ToolOutput([text_block("OK" + (" – " + snap_note if snap_note else ""))], changed=True, kind=name)
         if screenshot_after and self.policy.can_see:
             self.settle_wait()
+            if pred is not None and pred == self._tiny():
+                out.content[0] = text_block("OK – " + SCROLL_STUCK_TEXT)
             out.content += self.screenshot_blocks()
         return out
+
+    def _tiny(self):
+        """Otisk malého snímku obrazovky (pozná se, jestli se po posunu vůbec něco pohnulo); None = nejde."""
+        snap = getattr(self.desktop, "screenshot", None)
+        if not snap or not self.policy.can_see:
+            return None
+        try:
+            return hash(snap(96, 60))
+        except Exception:
+            return None
 
     def _perform(self, name, a, pt, start, end, mods, region):
         """Skutečná akce. Vrací ToolOutput pro pozorovací akce, jinak None."""

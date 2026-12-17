@@ -186,6 +186,49 @@ def test_skutecny_dock_pod_pruhlednym_oknem_porad_blokuje():
     assert out.is_error and "Dock" in str(out.content)
     assert not desk.clicks
 
+
+# --- automatika se nezasekne na posouvání -------------------------------------------------------------------
+class DeskScroll(Desk):
+    def __init__(self, hybe=True):
+        super().__init__()
+        self.hybe, self.posun, self.scrolls = hybe, 0, []
+
+    def scroll(self, x, y, direction, amount, mods=(), stop=None):
+        self.scrolls.append((direction, amount))
+        if self.hybe:
+            self.posun += 1
+
+    def screenshot(self, w, h): return b"\x89PNG%d" % self.posun
+
+
+def test_posouvani_ma_strop_pak_vratit_vysledek():
+    D.OWNER_INPUT[0] = 0.0
+    desk = DeskScroll()
+    ex = _ex(desk)
+    sc = {"action": "scroll", "coordinate": _xy(ex, 600, 500), "scroll_direction": "down", "scroll_amount": 5}
+    for _ in range(CA.SCROLL_RUN_MAX):
+        out = ex.execute(dict(sc), screenshot_after=False)
+        assert not out.is_error, out.content
+    out = ex.execute(dict(sc), screenshot_after=False)
+    assert out.is_error and "Neposouvej dál" in str(out.content), out.content
+    assert len(desk.scrolls) == CA.SCROLL_RUN_MAX
+    ex.execute({"action": "left_click", "coordinate": _xy(ex, 600, 500)}, screenshot_after=False)
+    out = ex.execute(dict(sc), screenshot_after=False)
+    assert not out.is_error, "po kliknutí se smí posouvat znovu"
+
+
+def test_posun_bez_zmeny_obrazovky_se_rekne():
+    D.OWNER_INPUT[0] = 0.0
+    desk = DeskScroll(hybe=False)
+    ex = _ex(desk)
+    out = ex.execute({"action": "scroll", "coordinate": _xy(ex, 600, 500), "scroll_direction": "down"})
+    assert "neposunula" in str(out.content), out.content
+    desk.hybe = True
+    out = ex.execute({"action": "scroll", "coordinate": _xy(ex, 600, 500), "scroll_direction": "down"})
+    assert "neposunula" not in str(out.content), out.content
+    D.OWNER_INPUT[0] = 0.0
+
+
 # --- kolo SÍTĚ: když majitel sáhne na Mac, plánovač nic dalšího nezkouší (open_url, open_app, odmítnutý finish) --
 def _kolo(script, vstup):
     import tempfile
