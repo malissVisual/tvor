@@ -2423,8 +2423,10 @@ class Overlay:
         self._t0 = time.perf_counter()
         try:     # dokud Tvor běží, Mac neusne a monitor nezhasne (caffeinate skončí sám s overlayem)
             if nastaveni_bool("nezhasinat", True):
-                subprocess.Popen(["/usr/bin/caffeinate", "-d", "-i", "-w", str(os.getpid())],
-                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                # ... a ještě 2 min po konci: restart Tvora tak nenechá mezeru, ve které by displej zhasl a Mac se zamkl
+                subprocess.Popen(["/bin/sh", "-c", "/usr/bin/caffeinate -d -i -w %d; /usr/bin/caffeinate -d -i -t 120"
+                                  % os.getpid()], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                                 start_new_session=True)
         except Exception:
             report("caffeinate")
         self.sim = sc.SpiderSim(self.sw, self.sh, size=self.s, mode="rest" if self.panel else "follow")
