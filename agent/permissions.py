@@ -220,6 +220,21 @@ PUBLISH_RX = _rx(r"\b(publikovat|publikuj|zverejnit|zverejni|uverejnit|post|post
                  r"pridat prispevek|vlozit prispevek)\b")
 SEND_RX = _rx(r"\b(odeslat|odesli|odeslete|odeslani|poslat|posli|poslete|send|send now|submit|reply all|"
               r"publikovat|zverejnit|post|tweet|sdilet|share)\b")
+# sociální sítě v prohlížeči: lajk / sledování / přidání do skupiny / sdílení jen na výslovné přání majitele,
+# komentář (tlačítko Odeslat/Komentovat) bez ptaní jen u úkolu, který o příspěvky/komentáře žádá, a mimo zprávy (Messenger)
+BROWSER_APPS = {fold(x) for x in (
+    "Safari", "com.apple.Safari", "Google Chrome", "com.google.Chrome", "Firefox", "org.mozilla.firefox",
+    "Microsoft Edge", "com.microsoft.edgemac", "Arc", "company.thebrowser.Browser", "Brave Browser",
+    "com.brave.Browser", "Opera", "com.operasoftware.Opera", "Chromium", "org.chromium.Chromium",
+)}
+SOCIAL_TITLE_RX = _rx(r"(facebook|instagram|linkedin|tiktok|youtube|threads|\bx\.com\b|twitter)")
+DM_TITLE_RX = _rx(r"(messenger|zpravy|messages|inbox|chat|direct)")
+ENGAGE_RX = _rx(r"^(to se mi libi|libi se mi|like|liked|sledovat|follow|follow back|odebirat|pridat se ke skupine|"
+                r"pridat se|join|join group|pridat do pratel|add friend|potvrdit zadost|reagovat|react)$")
+SHARE_RX = _rx(r"^(sdilet|sdilet ted|share|share now|sdilet do kanalu|sdilet jako prispevek|repost)$")
+ENGAGE_ASK_RX = _rx(r"(^|[^a-z])(lajkni|lajkuj|olajkuj|dej like|dej lajk|sleduj|zacni sledovat|follow|pridej se|pridat se|"
+                    r"pridej do pratel|odebirej)")
+SHARE_ASK_RX = _rx(r"(^|[^a-z])(sdilej|nasdilej|sdilet|share|repostni)")
 BUY_RX = _rx(r"\b(koupit|kup|kupte|zakoupit|nakoupit|objednat|objednej|objednejte|zaplatit|zaplat|zaplatte|pay|"
              r"pay now|buy|buy now|purchase|checkout|check out|place order|complete order|dokoncit objednavku|"
              r"dokoncit nakup|predplatit|subscribe|donate|darovat|prevest penize|platebni prikaz|zadat prikaz|"
@@ -369,6 +384,19 @@ def app_label(app):
     return (a["name"] or a["bundle_id"]) if a else "neznámá aplikace"
 
 
+def own_label(el):
+    """Jen vlastní popisek prvku (bez rodiče a hodnoty) – na co se doopravdy kliká."""
+    if not el:
+        return ""
+    if isinstance(el, str):
+        return fold(el)
+    for k in ("title", "description", "label"):
+        v = el.get(k) if isinstance(el, dict) else getattr(el, k, None)
+        if v and str(v).strip():
+            return " ".join(fold(v).split())
+    return ""
+
+
 def element_text(el):
     """Všechny popisky prvku (a rodiče) jako jeden složený řetězec."""
     if not el:
@@ -404,6 +432,7 @@ class Policy:
 
     def __init__(self, data=None, path=None):
         self.publish_task = False         # běžící úkol majitele žádá o příspěvek (nastavuje agent u každého úkolu)
+        self.task_text = ""               # zadání běžícího úkolu majitele (lajk/sledování/sdílení jen na výslovné přání)
         self.path = path                  # None = jen v paměti (testy); load() dává DEFAULT_PATH
         self._lock = threading.RLock()
         self._mtime = None
@@ -734,11 +763,22 @@ class Policy:
             m = BUY_RX.search(texts)
             if m:
                 return CONFIRM, f"„{m.group(0)}“ vypadá na nákup nebo platbu – bez tvého souhlasu nic nekoupím."
+            in_browser = bool(akeys & BROWSER_APPS)
+            label = own_label(a.get("target"))
+            ukol = fold(self.task_text)
+            if in_browser and SHARE_RX.search(label) and not SHARE_ASK_RX.search(ukol):
+                return CONFIRM, "Sdílet cizí příspěvek budu, jen když o sdílení výslovně požádáš."
+            if in_browser and ENGAGE_RX.search(label) and not ENGAGE_ASK_RX.search(ukol):
+                return CONFIRM, "Lajky, sledování a přidávání do skupin dělám, jen když o ně výslovně požádáš."
             m = PUBLISH_RX.search(texts)
             if m and self.data.get("publish_own") and self.publish_task:
                 return None                        # majitel o příspěvek požádal a zveřejňování bez ptaní má zapnuté
             m = SEND_RX.search(texts)
             if m:
+                title = fold(a.get("window_title"))
+                if (in_browser and self.data.get("publish_own") and self.publish_task and SOCIAL_TITLE_RX.search(title)
+                        and not DM_TITLE_RX.search(title)):
+                    return None                    # komentář na síti, o který majitel v úkolu žádá (ne soukromá zpráva)
                 return CONFIRM, f"„{m.group(0)}“ vypadá na odeslání – bez tvého souhlasu nic neodešlu."
             m = DELETE_RX.search(texts)
             if m:

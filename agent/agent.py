@@ -220,7 +220,7 @@ VISIBLE_WORK_CS = """Majitel chce tvoji práci VIDĚT na monitoru – nic neděl
 - Ve Finderu se proklikávej složkami a skroluj seznamem, dokud věc nenajdeš; soubor otevři dvojklikem. Zkratky typu „Otevřít složku…“ nebo Spotlight použij, jen když to myší nejde.
 - Věci přesouvej přetažením myší (soubor do složky, okno na stranu). Do koše nic nedávej.
 - Po každé skupině akcí si udělej snímek, podívej se, co se na ploše opravdu stalo, a podle toho pokračuj; když se něco teprve načítá, počkej (wait) a podívej se znovu.
-- Až skončíš, zavři okna, která jsi kvůli úkolu otevřel, a nech plochu srovnanou."""
+- Okno Safari, ve kterém tvor pracuje, ani stránku, na které je výsledek, nezavírej – majitel se na ni dívá a další krok na ní navazuje. Zavři jen dialogy a jiná okna, která jsi kvůli tomuhle kroku otevřel a už nejsou potřeba."""
 
 
 def tools_for(policy=None):
@@ -3685,7 +3685,8 @@ class Spider:
         try:
             biz = getattr(self, "obchod", None)        # sezení obchodníka: nic nevratného bez potvrzení majitele
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
-            return CA.run_computer_task(ThinkingClient(client), COMPUTER_MODEL, pc_task, ex, say_cb=self.say,
+            return CA.run_computer_task(ThinkingClient(client, on_think=self.thinking), COMPUTER_MODEL, pc_task, ex,
+                                        say_cb=self.say,
                                         max_steps=COMPUTER_MAX_STEPS, max_tokens=MAX_TOKENS,
                                         # rychlý model míří méně přesně → na ovládání plochy jen na výslovné přání
                                         fast_model=(FAST_MODEL if os.getenv("SPIDER_COMPUTER_FAST") == "1"
@@ -4078,14 +4079,30 @@ def _with_thinking_raw(create, kw):
 
 
 class ThinkingClient:
-    """Klient pro computer_agent: messages.create (i beta) se stejným nastavením přemýšlení a fallbackem."""
+    """Klient pro computer_agent: messages.create (i beta) se stejným nastavením přemýšlení a fallbackem.
+    on_think(True/False) = model právě přemýšlí → tvor se mezitím viditelně hýbe (nestojí jako zamrzlý)."""
 
-    def __init__(self, client):
-        self.messages = SimpleNamespace(create=lambda **kw: _with_thinking(client.messages.create, kw))
+    def __init__(self, client, on_think=None):
+        def wrap(create):
+            def call(**kw):
+                if on_think is not None:
+                    try:
+                        on_think(True)
+                    except Exception:
+                        pass
+                try:
+                    return _with_thinking(create, kw)
+                finally:
+                    if on_think is not None:
+                        try:
+                            on_think(False)
+                        except Exception:
+                            pass
+            return call
+        self.messages = SimpleNamespace(create=wrap(client.messages.create))
         beta = getattr(client, "beta", None)
         if beta is not None:
-            self.beta = SimpleNamespace(messages=SimpleNamespace(
-                create=lambda **kw: _with_thinking(beta.messages.create, kw)))
+            self.beta = SimpleNamespace(messages=SimpleNamespace(create=wrap(beta.messages.create)))
 
 
 ACTIVE_NOTE = ""             # dodatek k systémovému promptu podle toho, v čem tvor právě pracuje (Safari majitele)
@@ -4217,6 +4234,9 @@ def _run_task(client, spider, task, history=None, extra=None):
     extra = role navíc s vlastními nástroji (.system, .tools, .names, .max_steps, .handle(name, args, spider))."""
     reload_policy()
     POLICY.publish_task = extra is None and publish_task(task, history)   # obchodník: vše jen s potvrzením
+    POLICY.task_text = "" if extra is not None else " ".join(
+        [str(task)] + [str(m.get("content")) for m in (history or []) if m.get("role") == "user"
+                       and isinstance(m.get("content"), str)][-3:])[:3000]
     spider.tree = Tree(f"[bold magenta]🕷️ {task}[/]")
     spider._last_search = None
     if extra is None:                                # paměť rozpracovaného úkolu (navázání po přerušení)

@@ -17,7 +17,17 @@ PATH = os.environ.get("TVOR_DOVEDNOSTI") or os.path.join(os.path.dirname(os.path
 MAX_SKILLS = 200
 _LOCK = threading.Lock()
 _STOP = {"a", "i", "o", "u", "v", "z", "s", "k", "na", "do", "se", "si", "to", "ten", "ta", "je", "mi", "me", "mne",
-         "jak", "pro", "po", "od", "za", "the", "and", "udelej", "prosim", "muj", "moje", "nejaky", "nejakou"}
+         "jak", "pro", "po", "od", "za", "the", "and", "udelej", "prosim", "muj", "moje", "nejaky", "nejakou",
+         # obecná slovesa a místa – podle nich se postupy nepodobají (jinak se k úkolu na Facebooku přimíchá cnb.cz)
+         "najdi", "najit", "vyhledej", "hledej", "otevri", "otevrit", "klikni", "kliknout", "napis", "napsat", "zjisti",
+         "ukaz", "dej", "jdi", "nech", "zkontroluj", "over", "pak", "potom", "nebo", "kde", "kdy", "co", "ktery",
+         "ktera", "ktere", "safari", "web", "webu", "stranka", "stranku", "strance", "okno", "okne", "aplikace",
+         "aplikaci", "mac", "macu", "obrazovka", "obrazovce", "prohlizec", "prohlizeci", "tam", "tady", "ted", "jen",
+         "vsechno", "nic", "chci", "potrebuji", "muzes", "bude", "byt", "jsi", "jsem", "ze", "aby", "ale", "kdyz",
+         "nejdriv", "nejdrive", "potom", "hotovo", "krok", "kroky", "ukol"}
+_DOMAIN_RX = re.compile(r"\b([a-z0-9-]+\.(?:cz|sk|com|org|net|eu|io|de|uk|gov|info|app))\b")
+_SITES = ("facebook", "instagram", "linkedin", "youtube", "tiktok", "gmail", "google", "seznam", "gumroad", "shopify",
+          "etsy", "twitter", "whatsapp", "messenger", "finder", "mail", "zpravy", "kalendar", "poznamky", "terminal")
 
 
 def _words(text):
@@ -59,16 +69,30 @@ def add(task, steps=(), note="", path=None):
     return rec
 
 
+def _mista(text):
+    """Weby a aplikace, o kterých text mluví (cnb.cz, facebook, finder…) – bez diakritiky, malými písmeny."""
+    t = unicodedata.normalize("NFKD", str(text or "").lower())
+    t = "".join(c for c in t if not unicodedata.combining(c))
+    out = {m.split(".")[-2] if m.count(".") else m for m in _DOMAIN_RX.findall(t)}
+    out |= {s for s in _SITES if re.search(r"\b%s" % s, t)}
+    return out
+
+
 def relevant(task, k=3, path=None):
-    """Nejpodobnější ukázky k zadání (shoda slov bez diakritiky; aspoň 2 společná slova, nebo 1 u krátkých)."""
+    """Nejpodobnější ukázky k zadání (shoda slov bez diakritiky; aspoň 2 společná věcná slova, nebo 1 u krátkých).
+    Ukázka z jiného webu / jiné aplikace (cnb.cz × Facebook) se nepřimíchá, ani když se slova shodují."""
     want = _words(task)
     if not want:
         return []
+    kde = _mista(task)
     scored = []
     for i, d in enumerate(load(path)):
         have = _words(d.get("task", "")) | _words(d.get("note", ""))
         common = len(want & have)
         need = 1 if min(len(want), len(have)) <= 2 else 2
+        jeho = _mista(" ".join([d.get("task", ""), d.get("note", "")] + [str(x) for x in d.get("steps") or []]))
+        if jeho and kde and not (jeho & kde):
+            continue                               # jiný web / jiná aplikace
         if common >= need:
             scored.append((common, i, d))
     scored.sort(key=lambda x: (-x[0], -x[1]))
