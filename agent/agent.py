@@ -4781,6 +4781,11 @@ def _run_task(client, spider, task, history=None, extra=None):
                             out = json.dumps(pages, ensure_ascii=False)
                         elif name == "list_apps":
                             out = spider.list_apps()
+                        elif (name == "open_app" and JEN_OBRAZOVKA[0] and BEZ_MYSI_WEB
+                              and re.search(r"safari|chrome|firefox|prohl[ií]ž", str(args.get("name", "")), re.I)):
+                            err = True
+                            out = ("Prohlížeč neotvírej – web děláš use_computer ve svém vlastním okně Chromu "
+                                   "(tam otevřeš adresu nástrojem otevri_adresu). Majitelovo Safari nech být.")
                         elif name == "open_app":
                             out = spider.open_app(str(args.get("name", "")))
                         elif name == "ask_user":
@@ -6155,7 +6160,7 @@ class App:
                 JEN_OBRAZOVKA[0] = True
                 _bez_mysi(True)                    # web ve vlastním okně; aplikace Macu si myš řeknou samy
                 try:
-                    r = run_task(self.client, self.spider, uceni.VIZUALNE + ukol)
+                    r = run_task(self.client, self.spider, uceni.VIZUALNE + (KL.pro_chrome(ukol) if BEZ_MYSI_WEB else ukol))
                 finally:
                     JEN_OBRAZOVKA[0] = False
                     _bez_mysi(False)
