@@ -422,7 +422,7 @@ def _do_zitrka(stop, oznam):
 
 VIZUALNE = ("[Trénink: udělej to na obrazovce jako člověk – podívej se, najdi to očima, klikej a posouvej "
             "(use_computer); jen čtení stránek bez obrazovky nestačí.  Web děláš ve SVÉM okně Chromu (ne v Safari "
-            "majitele, to nech být).]  ")
+            "majitele, to nech být).  Odpověz přesně na zadání – tolik položek, kolik chce, ve stejném formátu, nic navíc.]  ")
 
 
 def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
