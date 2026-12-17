@@ -68,7 +68,7 @@ sám najde na snímku, kam kliknout, plynule posouvá a čte, nepřeskakuje to s
 našel se na obrazovce rychle?  klikal přesně a napoprvé?  netočil se v kruhu?  dokončil bez chyby?  bylo to rychlé
 jako u člověka?  Za úkol vyřešený jen přes web_search/read_pages bez práce na obrazovce dej nejvýš 5.
 „dalsi_ukol“ volej tak, aby procvičil orientaci na obrazovce (najít tlačítko, menu, pole, posunout k údaji, přepnout
-okno/aplikaci) – vždy bezpečně, nic neodesílat ani nemazat.  Web dělá tvor ve SVÉM okně Chromu, ne v Safari
+okno/aplikaci) – vždy bezpečně, nic neodesílat, nemazat a v aplikacích majitele nic nevytvářet (poznámky, soubory).  Web dělá tvor ve SVÉM okně Chromu, ne v Safari
 majitele – v zadání „dalsi_ukol“ Safari nezmiňuj a za práci v Chromu ho nekárej.""" % PRANI
 
 
@@ -390,7 +390,8 @@ VYCHOZI_UKOLY = (
     "najdi zítřejší předpověď počasí pro Prahu na dvou různých webech a porovnej je",
     "najdi na Seznam Zprávách hlavní zprávu dne, otevři ji a shrň ji ve třech větách",
     "najdi tři firmy, které v Česku prodávají ocelové haly, a dej mi jejich weby",
-    "otevři Poznámky, vytvoř poznámku „Test Tvora“ s dnešním datem a pak mi ukaž, kde je",
+    "otevři Kalkulačku, spočítej 23 × 47 a řekni výsledek (nic neukládej)",
+    "v Nastavení systému zjisti, jakou verzi macOS mám (nic neměň)",
 )
 
 
