@@ -266,5 +266,17 @@ for _i in range(5):
 ok(_r == [1, 2, 3, 4, 5] and _CA.KRUH_VAROVANI == 3 and _CA.KRUH_STOP == 5, "kruh: stejný skrol dokola se pozná (čekání se nepočítá)")
 ok("točil jsem se v kruhu" in open(_CA.__file__).read(), "kruh: po 5 opakováních skončí")
 
+import uceni as _U
+_U._today = lambda: "2026-01-01"
+_U.dnes = lambda: {"den": "2026-01-01", "tokeny": 10**12, "kola": 0}
+_U.time.sleep = lambda s: None
+_msgs = []
+_n = [0]
+def _st():
+    _n[0] += 1
+    return _n[0] > 2
+ok(_U._do_zitrka(_st, _msgs.append) is False and "zítra" in _msgs[0], "učení bez konce: po limitu čeká na zítřek, Esc ukončí")
+ok(len(_U.VYCHOZI_UKOLY) >= 8, "učení: různé druhy úkolů (web, mapy, Finder, Poznámky…)")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

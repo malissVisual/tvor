@@ -26,7 +26,7 @@ import time
 import unicodedata
 
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doupe", "uceni")
-DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "20000000") or 0)
+DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "40000000") or 0)
 DENNI_KOLA = int(os.getenv("TVOR_UCENI_KOL", "0") or 0)          # 0 = kola nehlídat, hlídá se jen limit tokenů
 MAX_LEKCI = 30
 KONTROLA_TOKENY = 2500            # max. délka odpovědi trenéra
@@ -370,7 +370,25 @@ VYCHOZI_UKOLY = (
     "najdi tři české články o tom, kolik kávy denně je zdravé, a porovnej, co v nich stojí",
     "zjisti dnešní kurz eura v ČNB a ukaž zdroj",
     "najdi otevírací dobu nejbližší pošty v Praze 1 a ověř ji na dvou webech",
+    "najdi na webu halytexas.cz, jaké typy hal nabízí, a ukaž mi stránku s nimi",
+    "otevři v Safari mapy.cz, najdi cestu z Prahy do Brna autem a řekni, jak dlouho trvá",
+    "najdi ve Finderu tři naposledy upravené soubory ve Stažených a řekni, co to je",
+    "najdi zítřejší předpověď počasí pro Prahu na dvou různých webech a porovnej je",
+    "najdi na Seznam Zprávách hlavní zprávu dne, otevři ji a shrň ji ve třech větách",
+    "najdi tři firmy, které v Česku prodávají ocelové haly, a dej mi jejich weby",
+    "otevři Poznámky, vytvoř poznámku „Test Tvora“ s dnešním datem a pak mi ukaž, kde je",
 )
+
+
+def _do_zitrka(stop, oznam):
+    """Bez konce: když dojde denní limit, počkat do půlnoci (Esc dál funguje) a jet dál.  → False při Esc."""
+    oznam("Učení: dnešní limit je vyčerpaný – pokračuju zítra (Esc = konec).")
+    den = _today()
+    while _today() == den:
+        if stop():
+            return False
+        time.sleep(30)
+    return True
 
 
 def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
@@ -383,6 +401,8 @@ def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
     while kol == 0 or i + 1 < kol:
         i += 1
         ok, why = zbyva()
+        if not ok and kol == 0 and _do_zitrka(stop, oznam):
+            ok, why = zbyva()
         if not ok:
             duvod = why
             break
@@ -399,6 +419,8 @@ def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
             break
         oznam("Učení – trenér kontroluje kolo %d" % (i + 1))
         h = kontroluj(z, snimek)
+        if not h and not stop():                  # trenér nevrátil JSON → jednou znovu
+            h = kontroluj(z, snimek)
         n = uloz_vysledek(z, h)
         hotovo += 1
         nove += n
@@ -411,6 +433,9 @@ def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
             ukol = h.get("dalsi_ukol") or ""
         else:
             ukol = ""
+        if kol == 0:                                # bez konce: jede, dokud majitel neřekne dost (Esc / „uč se stop“)
+            if i % 3 == 2:                          # každé 3. kolo jiný druh úkolu (pohyb, soubory, aplikace…)
+                ukol = VYCHOZI_UKOLY[(dnes().get("kola", 0) + i) % len(VYCHOZI_UKOLY)]
     if not duvod:
         duvod = "hotovo"
     out = ["**Učení: %d kol, %d nových lekcí** (%s)." % (hotovo, nove, duvod)]
