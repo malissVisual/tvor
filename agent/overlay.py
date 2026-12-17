@@ -3256,13 +3256,22 @@ class Overlay:
         geo = sim.geometry()
         self.view._ops = self.paint(geo)
         if self.klon:
+            if now - getattr(self, "_okno_t", -9.0) > 0.4:
+                self._okno_t = now
+                try:
+                    self.klon_okno()
+                except Exception:
+                    report("klon_okno")
             p = klon_bidlo(self.klon, self.s)
             if p:
                 sim.set_perch(*p)
-            try:
-                self.view._ops = list(self.view._ops) + klon_ops(self.klon, self._kurzor, now, self.s)
-            except Exception:
-                report("klon_ops")
+            if self.klon.get("vidi", True):
+                try:
+                    self.view._ops = list(self.view._ops) + klon_ops(self.klon, self._kurzor, now, self.s)
+                except Exception:
+                    report("klon_ops")
+            else:                                # okno klona zakryté / pryč: nic nekreslit (ani tvora, ani kurzor)
+                self.view._ops = []
         if self.locker is not None:
             try:
                 self.locker.tick(now)
@@ -3429,7 +3438,7 @@ class Overlay:
                             "akce": str(m.get("akce") or "move")}
             self.klon["aktivni"] = now
             return
-        for k in ("name", "stav", "text"):
+        for k in ("name", "stav", "text", "prohlizec"):
             if m.get(k) is not None:
                 self.klon[k] = str(m[k])[:40]
         if m.get("rect"):
@@ -3438,6 +3447,30 @@ class Overlay:
             except (TypeError, ValueError):
                 pass
         self._klon_dirty = True
+
+    def klon_okno(self):
+        """Najde skutečné okno klona (Chrome / Safari), rámeček ho sleduje; zakryté okno = klon se schová."""
+        import Quartz
+        import klony
+        info = Quartz.CGWindowListCopyWindowInfo(
+            Quartz.kCGWindowListOptionOnScreenOnly | Quartz.kCGWindowListExcludeDesktopElements, 0) or []
+        okna = []
+        for d in info:
+            b = d.get("kCGWindowBounds") or {}
+            okna.append({"num": int(d.get("kCGWindowNumber", 0)), "owner": str(d.get("kCGWindowOwnerName", "")),
+                         "pid": int(d.get("kCGWindowOwnerPID", 0)), "layer": int(d.get("kCGWindowLayer", 0)),
+                         "x": float(b.get("X", 0)), "y": float(b.get("Y", 0)),
+                         "w": float(b.get("Width", 0)), "h": float(b.get("Height", 0))})
+        num, r, vidi = klony.okno_klona(okna, self.klon.get("prohlizec") or "chrome", self.klon.get("rect"),
+                                        self.klon.get("num"), os.getpid())
+        if num is not None:
+            self.klon["num"] = num
+            if r and [round(v) for v in r] != [round(v) for v in (self.klon.get("rect") or [])]:
+                self.klon["rect"] = [float(v) for v in r]
+                self._klon_dirty = True
+        if bool(vidi) != bool(self.klon.get("vidi", True)):
+            self.klon["vidi"] = bool(vidi)
+            self._klon_dirty = True
 
     def klon_invalidate(self, now):
         if self._klon_dirty:                      # jmenovka / rámeček se změnily → jednou celé překreslit

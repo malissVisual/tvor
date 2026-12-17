@@ -292,6 +292,58 @@ def odesilac(socialni):
     return odesli
 
 
+# --------------------------------------------------------------------------------------------- okno klona
+APLIKACE = {"chrome": ("Google Chrome", "Chromium", "Google Chrome for Testing", "Google Chrome Canary"),
+            "safari": ("Safari", "Safari Technology Preview")}
+ZAKRYTO = 0.15          # klon kreslí rámeček, jmenovku, kurzor i sebe jen u okna, které je vidět (zakryto < 15 %)
+
+
+def _prunik(a, b):
+    w = min(a[0] + a[2], b[0] + b[2]) - max(a[0], b[0])
+    h = min(a[1] + a[3], b[1] + b[3]) - max(a[1], b[1])
+    return w * h if w > 0 and h > 0 else 0.0
+
+
+def okno_klona(okna, prohlizec, rect, num=None, vlastni_pid=None):
+    """Které skutečné okno je klonovo a je vidět?
+    okna: seznam {num, owner, pid, layer, x, y, w, h} odpředu dozadu (CGWindowListCopyWindowInfo, jen na obrazovce).
+    Okno se najde podle čísla (už známé), jinak podle aplikace a překryvu s dlaždicí klona, u Safari případně
+    přední okno Safari.  → (num, (x, y, w, h), viditelne) – num None, když okno na obrazovce není."""
+    jmena = APLIKACE.get(prohlizec, (prohlizec,))
+    norm = []
+    for o in okna or ():
+        try:
+            if int(o.get("layer", 0)) != 0:
+                continue
+            r = (float(o["x"]), float(o["y"]), float(o["w"]), float(o["h"]))
+        except (KeyError, TypeError, ValueError):
+            continue
+        if r[2] < 60 or r[3] < 60:
+            continue
+        norm.append((o, r))
+    idx = None
+    if num is not None:
+        idx = next((i for i, (o, _) in enumerate(norm) if o.get("num") == num and o.get("owner") in jmena), None)
+    if idx is None and rect:
+        best = 0.0
+        for i, (o, r) in enumerate(norm):
+            if o.get("owner") not in jmena:
+                continue
+            p = _prunik(r, rect) / max(1.0, min(r[2] * r[3], rect[2] * rect[3]))
+            if p > best:
+                best, idx = p, i
+        if best < 0.5:
+            idx = None
+    if idx is None and prohlizec == "safari":
+        idx = next((i for i, (o, _) in enumerate(norm) if o.get("owner") in jmena), None)
+    if idx is None:
+        return None, tuple(rect) if rect else None, False
+    me, r = norm[idx]
+    plocha = max(1.0, r[2] * r[3])
+    kryje = sum(_prunik(r, r2) for o2, r2 in norm[:idx] if vlastni_pid is None or o2.get("pid") != vlastni_pid)
+    return me.get("num"), r, kryje / plocha < ZAKRYTO
+
+
 # --------------------------------------------------------------------------------------------- ruce
 class Ruce:
     """Jedna myš a klávesnice pro všechny klony.  Drží je vždy jen jeden; ostatní čekají ve frontě podle
@@ -523,11 +575,7 @@ class Hejno:
                     t.join(0.5)
         finally:
             for k in self.klony:
-                if k.spider is not None and self.zrus is not None:
-                    try:
-                        self.zrus(k)
-                    except Exception:
-                        pass
+                self._zrus(k)
             with _ALOCK:
                 if self in _AKTIVNI:
                     _AKTIVNI.remove(self)
@@ -547,6 +595,17 @@ class Hejno:
         except BaseException as e:            # noqa: B036 – vlákno nesmí spadnout potichu
             klon.chyba = e
             klon.nastav("konec" if _je_stop(e) else "chyba")
+        finally:                              # hotový klon se hned vrátí (nečeká na ostatní u prázdného okna)
+            self._zrus(klon)
+
+    def _zrus(self, klon):
+        if klon.spider is None or self.zrus is None or getattr(klon, "zrusen", False):
+            return
+        klon.zrusen = True
+        try:
+            self.zrus(klon)
+        except Exception:
+            pass
 
     # --- vlastní procesy -----------------------------------------------------------------------------
     def pidy(self):

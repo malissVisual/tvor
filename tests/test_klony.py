@@ -316,6 +316,37 @@ ok(cdp.rozloz_klavesu("ctrl+shift+Tab")[0] == 10, "ctrl+shift → modifikátory 
 ok(cdp.rozloz_klavesu("BackSpace")[1] == "Backspace" and cdp.rozloz_klavesu("Page_Down")[1] == "PageDown",
    "názvy kláves z computer use (xdotool)")
 
+# ------------------------------------------------------------------------------- skutečné okno klona (CGWindowList)
+def W(num, owner, x, y, w, h, layer=0, pid=1):
+    return {"num": num, "owner": owner, "pid": pid, "layer": layer, "x": x, "y": y, "w": w, "h": h}
+DLAZ = (500, 60, 480, 800)
+okna = [W(1, "Tvor", 0, 0, 1470, 956, layer=25, pid=99), W(2, "Google Chrome", 500, 60, 480, 800),
+        W(3, "Safari", 20, 40, 1400, 880), W(4, "Google Chrome", 20, 60, 400, 700)]
+ok(KL.okno_klona(okna, "chrome", DLAZ) == (2, (500.0, 60.0, 480.0, 800.0), True),
+   "okno klona vepředu: rámeček u něj (overlay a lišta se nepočítají)")
+okna2 = [W(3, "Safari", 20, 40, 1400, 880), W(2, "Google Chrome", 500, 60, 480, 800)]
+ok(KL.okno_klona(okna2, "chrome", DLAZ)[2] is False, "okno klona zakryté jiným oknem → klon nic nekreslí")
+okna3 = [W(2, "Google Chrome", 520, 100, 480, 800)]
+num, r, vidi = KL.okno_klona(okna3, "chrome", DLAZ, num=2)
+ok(num == 2 and r[:2] == (520.0, 100.0) and vidi, "majitel okno posunul → rámeček jede s ním")
+ok(KL.okno_klona([W(3, "Safari", 20, 40, 1400, 880)], "chrome", DLAZ)[0] is None,
+   "okno klona na obrazovce není (zavřené / minimalizované) → nic nekreslit")
+ok(KL.okno_klona([W(5, "Claude", 0, 0, 900, 900), W(3, "Safari", 20, 40, 1400, 880)], "safari", DLAZ)[1:] ==
+   ((20.0, 40.0, 1400.0, 880.0), False), "klon v Safari: jeho okno Safari, zakryté aplikací Claude → schovaný")
+
+class FakeSp2(FakeSp):
+    pass
+zruseno.clear()
+def kolo_rychle(client, spider, run_task, policy=None, sit=None, **kw):
+    if sit == "facebook":
+        return {"answer": "fb"}
+    time.sleep(0.4)
+    ok("facebook" in zruseno, "hotový klon zmizí hned, nečeká na ostatní")
+    return {"answer": sit}
+h = KL.Hejno(postav, zrus=zrus)
+h.kolo(None, None, ["facebook", "instagram"], kolo_rychle)
+ok(sorted(zruseno) == ["facebook", "instagram"], "každý klon se vrátí právě jednou")
+
 LSOF = ("COMMAND     PID   USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME\n"
         "Google    13346 maliss   45u  IPv4 0x1234      0t0  TCP 127.0.0.1:9222 (LISTEN)\n"
         "rapportd    500 maliss   4u   IPv4 0x1        0t0  TCP *:49152 (LISTEN)\n"
@@ -363,6 +394,7 @@ else:
         k.na_kurzor = lambda x, y, ms, akce: pohyby.append((round(x), round(y), akce))
         ok(k.open(url) and k.info()[1] == "Klon · Facebook", "okno klona otevře stránku a čte titulek")
         ok(k.rect()[:2] == (10.0, 60.0), "okno je ve své dlaždici")
+        ok(k.dopredu(), "okno klona jde dopředu (Page.bringToFront)")
         d = PK.PlochaKarty(k)
         w, hgt = d.screen_size()
         png = d.screenshot(w // 2, hgt // 2)
