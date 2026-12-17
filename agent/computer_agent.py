@@ -974,8 +974,11 @@ class Executor:
 def system_prompt(policy, geometry, mode="toolset", extra=""):
     rules = "\n".join("- " + r for r in P.HARD_RULES_CS)
     zoom = " Malý text si přibliž akcí zoom." if mode != "legacy_2501" else ""
-    publish = (" Majitel o příspěvek požádal a zveřejňování na svých účtech má povolené: dokonči ho až po kliknutí na "
-               "Zveřejnit/Přidat/Publikovat a neptej se." if getattr(policy, "publish_task", False)
+    publish = (" Majitel o příspěvek nebo komentář požádal a zveřejňování na svých účtech má povolené: dokonči ho až "
+               "po kliknutí na Zveřejnit/Přidat/Publikovat (u komentáře po odeslání Enterem nebo tlačítkem Odeslat/"
+               "Komentovat) a neptej se. Komentář pod cizím příspěvkem za majitelův účet je zveřejnění na jeho účtu, "
+               "ne soukromá zpráva – napiš ho a odešli, když to krok zadává. Lajky, sledování, sdílení a soukromé "
+               "zprávy jen tehdy, když o ně krok výslovně žádá." if getattr(policy, "publish_task", False)
                and getattr(policy, "data", {}).get("publish_own") else "")
     return f"""Jsi „tvor“ – malý černý lesklý pavouk se zelenýma očima a osmi nožičkami, který žije na obrazovce Macu svého \
 majitele a pomáhá mu. Na snímcích se tak i vidíš (někdy poloprůhledný); svou polohu na snímku hledat nemusíš – \

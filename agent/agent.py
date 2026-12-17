@@ -327,7 +327,9 @@ def system_for(policy=None):
              "ne testovací stránku) – kam, napiš ve finish.")
     if getattr(pol, "publish_own", False):
         s.append("Příspěvky na majitelových účtech (sítě, blog, web) ZVEŘEJŇUJ SÁM bez ptaní, když o příspěvek "
-                 "žádá – majitel to má zapnuté v Nastavení. " + where)
+                 "žádá – majitel to má zapnuté v Nastavení. Totéž platí pro komentáře, které majitel v úkolu chce "
+                 "(komentář pod cizím příspěvkem za jeho účet je zveřejnění na jeho účtu, ne soukromá zpráva): "
+                 "use_computer zadej celý krok včetně napsání a odeslání komentáře, ne jen hledání. " + where)
     else:
         s.append("Příspěvek připrav až ke zveřejnění; zveřejnění samo potvrdí majitel (okno Ano/Ne se ukáže samo). "
                  + where)
