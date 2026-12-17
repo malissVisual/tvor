@@ -1305,6 +1305,8 @@ class Panel:
         o = self.owner
         if getattr(o, "status_item", None) is not None:
             # klik na pavouka = malé menu s tlačítky hned vedle něj (žádné okno „Napiš tvorovi“)
+            o._user_perch = (float(o.sim.x), float(o.sim.y))   # klik = chce si s ním hrát: zůstane, kde je
+            o.inq.put({"cmd": "mood", "mood": "happy"})
             if self.win.isVisible():
                 self.win.orderOut_(None)
             else:
