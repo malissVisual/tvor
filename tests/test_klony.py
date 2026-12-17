@@ -316,6 +316,14 @@ ok(cdp.rozloz_klavesu("ctrl+shift+Tab")[0] == 10, "ctrl+shift → modifikátory 
 ok(cdp.rozloz_klavesu("BackSpace")[1] == "Backspace" and cdp.rozloz_klavesu("Page_Down")[1] == "PageDown",
    "názvy kláves z computer use (xdotool)")
 
+LSOF = ("COMMAND     PID   USER   FD   TYPE  DEVICE SIZE/OFF NODE NAME\n"
+        "Google    13346 maliss   45u  IPv4 0x1234      0t0  TCP 127.0.0.1:9222 (LISTEN)\n"
+        "rapportd    500 maliss   4u   IPv4 0x1        0t0  TCP *:49152 (LISTEN)\n"
+        "Google    13346 maliss   47u  IPv4 0x1236      0t0  TCP 127.0.0.1:52011 (LISTEN)\n")
+ok(cdp.porty_chromu(LSOF) == [9222, 52011], "port ladění Chromu i bez čtení jeho dat (lsof)")
+d0 = tempfile.mkdtemp()
+ok(cdp._port_soubor(d0) == (None, None) and cdp.PORT_CHYBA[0].startswith("ladění"), "chybějící soubor = ladění vypnuté")
+
 # ------------------------------------------------------------------------------- skutečný Chrome (když je)
 exe = cdp.najdi_chrome()
 if not exe:

@@ -22,6 +22,7 @@ import json
 import math
 import os
 import random
+import re
 import shutil
 import socket
 import struct
@@ -327,6 +328,25 @@ def _port_soubor(slozka):
         return None, None
 
 
+def porty_chromu(vystup=None):
+    """Porty, na kterých Chrome naslouchá (lsof – nepotřebuje číst data Chromu).  vystup = text lsof (testy)."""
+    if vystup is None:
+        try:
+            vystup = subprocess.run(["/usr/sbin/lsof", "-nP", "-iTCP", "-sTCP:LISTEN"], capture_output=True,
+                                    text=True, timeout=8).stdout
+        except (OSError, subprocess.SubprocessError):
+            return []
+    out = []
+    for r in str(vystup or "").splitlines():
+        p = r.split()
+        if len(p) < 9 or not (p[0].startswith("Google") or p[0].startswith("Chromium") or p[0].startswith("Chrome")):
+            continue
+        m = re.search(r"(?:127\.0\.0\.1|localhost|\[::1\]|\*):(\d+)$", p[8])
+        if m and int(m.group(1)) not in out:
+            out.append(int(m.group(1)))
+    return out
+
+
 class Prohlizec:
     """Chrome, ve kterém klony pracují – každý klon v něm má svoje okno na majitelově monitoru.
 
@@ -380,8 +400,10 @@ class Prohlizec:
         port, cesta = _port_soubor(self.profil)
         if port and self._pripoj(port, cesta):
             return self
-        if self.majitel and port is None and PORT_CHYBA[0].startswith("nesmím") and self._pripoj(9222, None):
-            return self                       # soubor nejde číst, ale ladění běží na výchozím portu
+        if self.majitel and port is None and PORT_CHYBA[0].startswith("nesmím"):
+            for p_ in [9222] + [x for x in porty_chromu() if x != 9222]:   # soubor nejde číst: port jinak
+                if self._pripoj(p_, None):
+                    return self
         if self.majitel:
             raise NeniZapnuto("Chrome neběží, nebo v něm není zapnuté vzdálené ladění. " + NAVOD)
         exe = self.exe or najdi_chrome()
