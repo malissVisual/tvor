@@ -100,7 +100,7 @@ button:focus:not(:focus-visible),[role=link]:focus:not(:focus-visible){outline:n
 .who h1{margin:0;font:600 17px/1.2 var(--round);letter-spacing:.01em;color:#f3fbf7}
 .status{display:flex;align-items:center;margin:3px 0 0;min-width:0;font-size:12.5px;line-height:1.35;color:var(--mist)}
 .status .dot{flex:0 0 auto;width:7px;height:7px;margin-right:7px;border-radius:50%;background:var(--teal);opacity:.75}
-#statusText{min-width:0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+#statusText{min-width:0;overflow:hidden;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;word-break:break-word}
 .den[data-state=busy] .status .dot{background:var(--glow);opacity:1;box-shadow:0 0 8px rgba(93,255,158,.8);animation:pulse 1.25s ease-in-out infinite}
 .den[data-state=ask] .status .dot{background:var(--glow);opacity:1;box-shadow:0 0 10px rgba(93,255,158,.9);animation:pulse .8s ease-in-out infinite}
 .den[data-state=key] .status .dot{background:var(--amber);opacity:1}
@@ -377,7 +377,6 @@ section.live{margin:10px 12px 0;padding:10px 12px}
 .pref[aria-checked=true] .sw{background:var(--teal,#2ec4aa)}
 .pref[aria-checked=true] .sw::after{transform:translateX(14px)}
 .clr{margin-top:8px;padding:5px 10px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);font:500 11.5px/1.2 var(--round);color:var(--bone)}
-.den.has-feed .prefs,.den.has-feed .presets{display:none}
 
 /* ---- malé rozbalovací menu: jen tlačítka, zbytek schovaný pod ikonkami ---- */
 .den:not(.open-chat){height:auto}
@@ -618,6 +617,7 @@ section.live{padding-right:150px !important;cursor:default}
 .qa:disabled{opacity:.35}
 .qa-chat{background:#fff !important;color:#000 !important}
 .qa[hidden]{display:none !important}
+.qa{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:30px !important;padding:0 8px !important;min-width:0}
 .actions.quick .act[hidden]{display:none !important}
 .actions.quick .act.xx{width:28px;justify-content:center;padding:0 !important;font:600 13px/24px var(--sans) !important}
 .actions.quick .act.zz{background:#fff !important;color:#000 !important}
@@ -879,6 +879,12 @@ details.grp .site-ur:first-of-type{border-top:0}
   var MAX_ITEMS = 240, LIVE_NOTES = 4, MAX_GROW = 132;
 
   // ------------------------------------------------------------------ bridge to the host
+  // klik do pole: Doupě je panel bez aktivace – bez tohohle by psaní šlo do aplikace vepředu
+  document.addEventListener('mousedown', function (e) {
+    var t = e.target;
+    if (t && t.closest && t.closest('input,textarea,select,[contenteditable]')) post({ klavesnice: true });
+  }, true);
+
   function post(obj) {
     try {
       var w = window.webkit, h = w && w.messageHandlers && w.messageHandlers.den;
