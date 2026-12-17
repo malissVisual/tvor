@@ -6285,5 +6285,30 @@ def main():
         overlay.close()
 
 
+_ZAMEK = None
+
+
+def jedina_instance(cesta=None):
+    """Na Macu smí běžet jen jeden Tvor (Tvor.app, start.sh, přihlášení po startu…).  → True = jsme jediní."""
+    global _ZAMEK
+    import fcntl
+    cesta = cesta or os.path.join(os.path.expanduser("~"), ".tvor-agent.lock")
+    f = open(cesta, "a+")
+    try:
+        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        f.close()
+        return False
+    f.seek(0)
+    f.truncate()
+    f.write(str(os.getpid()))
+    f.flush()
+    _ZAMEK = f                                    # zámek drží otevřený soubor do konce procesu
+    return True
+
+
 if __name__ == "__main__":
+    if not jedina_instance():
+        print("🕷️  Tvor už běží – druhá kopie se nespouští.")
+        sys.exit(0)
     main()

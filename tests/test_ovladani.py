@@ -229,5 +229,13 @@ ok('data-key="mys_po_kliku"' in h, "v Nastavení jde vypnout")
 
 ok("schovaný / ztlumený Tvor na myš nikdy nesahá" in src_ov and "not self._skryty()" in src_ov, "schovaný Tvor myš nebere")
 ok("nikdy přes něj" in src_ov and "x = f.origin.x - 70.0 * s" in src_ov, "pavouk v rohu neleží přes otevřené Doupě")
+# jen jeden Tvor naráz
+import tempfile as _tf
+_lk = os.path.join(_tf.mkdtemp(), "l")
+ok(AG.jedina_instance(_lk) is True, "první Tvor se spustí")
+import subprocess as _sp
+_r = _sp.run([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import fcntl;f=open(%r,'a+');\ntry:\n fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB);print('volno')\nexcept OSError:\n print('obsazeno')" % (os.path.dirname(AG.__file__), _lk)], capture_output=True, text=True)
+ok(_r.stdout.strip() == "obsazeno", "druhá kopie Tvora se nespustí")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
