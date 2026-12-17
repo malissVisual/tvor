@@ -1912,7 +1912,16 @@ class DenPanel(Panel):
         elif isinstance(m.get("setting"), dict):
             k = str(m["setting"].get("key") or "")
             if k in NASTAVENI_KLICE:
-                nastaveni_uloz(k, bool(m["setting"].get("value")))
+                on = bool(m["setting"].get("value"))
+                nastaveni_uloz(k, on)
+                popis = {"uklid_po_startu": "Úklid po spuštění", "drzi_kurzor": "Držení kurzoru při práci",
+                         "chyta_vyber": "Chytání výběru myší", "pruhledny": "Průhlednost u kurzoru"}[k]
+                self.set_status("%s: %s ✓" % (popis, "zapnuto" if on else "vypnuto"))
+                try:                                  # pavouk dá najevo, že to slyšel
+                    self.owner.inq.put({"cmd": "mood", "mood": "happy"})
+                    self.owner.inq.put({"cmd": "wave", "on": True, "dur": 0.9})
+                except Exception:
+                    pass
                 try:
                     self.owner._torcka_chk = self.owner._vyber_chk = 0.0
                     self.owner.menubar_refresh()
