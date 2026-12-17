@@ -58,7 +58,7 @@ FPS = 60.0
 PANEL_W, PANEL_H = 400.0, 300.0
 PANEL_CMDS = ("need_key", "status", "answer", "busy", "panel",
               "confirm", "confirm_close", "computer", "permissions", "settings", "ask", "ask_close", "biz",
-              "note", "user", "queue", "social", "ucty", "setup")
+              "note", "user", "queue", "social", "ucty", "setup", "uhni")
 # the den (DenPanel): commands the HTML page renders itself ("status" reaches it through set_status)
 DEN_CMDS = ("answer", "busy", "need_key", "ask", "ask_close", "computer", "note", "user", "biz", "queue", "social",
             "setup")
@@ -950,6 +950,12 @@ class Panel:
     # --- commands from the agent ----------------------------------------
     def handle(self, m):
         c = m.get("cmd")
+        if c == "uhni":                       # majitel se přihlašuje v oknech klonů: Doupě za ně, nic nezakrývá
+            try:
+                self.win.orderBack_(None)
+            except Exception:
+                pass
+            return
         if c == "setup":                      # průvodce prvním spuštěním: kreslí ho jen doupě (bez WebKitu nativní okno)
             self.setup_msg = None if m.get("close") else m
             if getattr(self, "web", None) is None:          # bez doupěte: starý nativní návod jen k oprávněním
@@ -2505,7 +2511,7 @@ def klon_bidlo(klon, s=1.0):
     r = (klon or {}).get("rect")
     if not r or len(r) < 4:
         return None
-    return (r[0] + r[2] * 0.82, max(30.0 * s, r[1] - 4.0 * s))
+    return (r[0] + r[2] * 0.82, max(30.0 * s, r[1] - 22.0 * s))      # nad oknem, ne přes karty a tlačítka
 
 
 def _ease(t):
@@ -2577,9 +2583,13 @@ def klon_ops(klon, kurzor, now, s=1.0):
         text = KLON_STAVY["ruce"]
     if r and len(r) == 4:
         x, y, w, h = r
-        box = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
-        ops.append(("line", box, 3.0 * s, (0.0, 0.0, 0.0, 0.35)))
-        ops.append(("line", box, (2.0 if aktivni else 1.0) * s, (1.0, 1.0, 1.0, 0.95 if aktivni else 0.6)))
+        # jen rohy (okna klonů se na úzké ploše překrývají – celý rámeček by dělal čáry přes cizí okna)
+        c = min(22.0 * s, w / 4.0, h / 4.0)
+        rohy = ([(x, y + c), (x, y), (x + c, y)], [(x + w - c, y), (x + w, y), (x + w, y + c)],
+                [(x + w, y + h - c), (x + w, y + h), (x + w - c, y + h)], [(x + c, y + h), (x, y + h), (x, y + h - c)])
+        for roh in rohy:
+            ops.append(("line", roh, 3.0 * s, (0.0, 0.0, 0.0, 0.35)))
+            ops.append(("line", roh, (2.0 if aktivni else 1.4) * s, (1.0, 1.0, 1.0, 0.95 if aktivni else 0.7)))
         label = "%s · %s" % (klon.get("name") or "KLON", text)
         tw = (len(label) * 6.4 + 18.0) * s
         th = 19.0 * s
@@ -3566,6 +3576,9 @@ class Overlay:
         busy = bool(getattr(self.panel, "busy", False) or getattr(self.panel, "computer", False))
         # majitel táhne myší (přesouvá složku, označuje text): klikací místo na pavoukovi nesmí chytit puštění
         busy = busy or getattr(self, "_press_at", None) is not None or self.sim.sel is not None
+        # tvor přišel sám pod kurzor (majitel míří na tlačítko pod ním): klik propustit, dokud myš z tvora neodjede;
+        # chytá jen když majitel najede myší na tvora, ne když tvor najede pod myš
+        busy = busy or self._prisel_pod_mys()
         if getattr(self, "_carry", False):
             busy = False                       # právě ho neseš: klikací místo musí zůstat pod myší
         if busy != getattr(self, "_hit_busy", None):
@@ -3576,6 +3589,33 @@ class Overlay:
             r = HIT_R * self.s
             self.hit.setFrameOrigin_((x - r, y - r))
             self._hit_at = (x, y)
+
+    def _prisel_pod_mys(self):
+        """True, když se tvor posunul pod myš (ne myš na něj) – pak klik patří tomu, co je pod ním."""
+        try:
+            mp = AK.NSEvent.mouseLocation()
+            mx, my = float(mp.x), float(self.sh) - float(mp.y)
+        except Exception:
+            return False
+        r = HIT_R * self.s
+        x, y = float(self.sim.x), float(self.sim.y)
+        uvnitr = (mx - x) ** 2 + (my - y) ** 2 <= r * r
+        st = getattr(self, "_pod_mys", None)
+        if not uvnitr:
+            self._pod_mys = None
+            self._pod_last = (mx, my, x, y)
+            return False
+        if st is None:
+            last = getattr(self, "_pod_last", None)
+            # kdo se pohnul víc od posledního snímku mimo tvora: myš → majitel míří na tvora, jinak tvor přišel
+            if last is None:
+                st = "tvor"
+            else:
+                dm = abs(mx - last[0]) + abs(my - last[1])
+                dt_ = abs(x - last[2]) + abs(y - last[3])
+                st = "mys" if dm > dt_ else "tvor"
+            self._pod_mys = st
+        return st == "tvor"
 
     # --- klon: jmenovka, rámeček okna a vlastní kurzor -------------------------------------------------
     def klon_cmd(self, m, now):

@@ -5483,7 +5483,22 @@ class App:
                 k.nastav("premysli")
 
         dlog("[klony] pouštím:", ", ".join("%s=%s" % (s_, kde.get(s_)) for s_ in site))
-        hejno.kolo(self.client, rt, site, kolo_klona, argumenty=argumenty, prohlizece=kde)
+        if "prihlasit" in kde.values():            # přihlašování: průvodce i Doupě pryč z oken klonů
+            pv = getattr(self, "_pv", None)
+            if pv and pv.get("open") and not pv.get("schovany"):
+                pv["schovany"] = "klony"
+                self.overlay.send("setup", close=True)
+            self.overlay.send("uhni")
+        try:
+            hejno.kolo(self.client, rt, site, kolo_klona, argumenty=argumenty, prohlizece=kde)
+        finally:
+            pv = getattr(self, "_pv", None)
+            if pv and pv.get("schovany") == "klony":      # klony skončily → průvodce zpátky
+                pv["schovany"] = False
+                try:
+                    self.setup_posli(force=True)
+                except Exception as e:
+                    dlog("[pruvodce] zpět:", repr(e)[:160])
         out = KL.souhrn(hejno)
         if pozn:
             out += "\n\n" + "\n".join("- " + p_ for p_ in pozn)
