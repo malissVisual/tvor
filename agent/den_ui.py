@@ -546,6 +546,7 @@ button:focus{outline-color:rgba(255,255,255,.6)}
       <button class="chip" type="button" data-task="Kdo má dnes svátek a co zajímavého se dnes stalo v historii? Krátce.">Dnešek</button>
       <button class="chip" type="button" data-fill="Najdi na Macu soubor ">Najdi soubor…</button>
       <button class="chip" type="button" data-fill="Najdi na webu ">Najdi na webu…</button>
+      <button class="chip" type="button" data-fill="Podle videa: ">Podle videa…</button>
       <button class="chip" type="button" data-link="shop">Obchod</button>
     </div>
   </section>

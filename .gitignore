@@ -16,5 +16,6 @@ tests/live/hodnoceni.jsonl
 agent/dovednosti.json
 agent/doupe/nalezy/
 agent/doupe/uceni/
+agent/doupe/videa/
 agent/.autostart
 agent/nastaveni.json

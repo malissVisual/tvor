@@ -48,6 +48,7 @@ import obchod  # noqa: E402
 import prodej  # noqa: E402
 import video as VID  # noqa: E402
 import tvorweb as TW  # noqa: E402
+import navod  # noqa: E402
 import ucet  # noqa: E402
 import safari as SF  # noqa: E402
 import desktop as D  # noqa: E402
@@ -4765,6 +4766,9 @@ class App:
                 uc = None if night else uceni.prikaz(task)      # „uč se“, „uč se 5“, „co ses naučil“, „uč se stop“
                 if uc:
                     night = uc
+                nav = None if night else navod.prikaz(task)     # odkaz na YouTube, „video pokračuj“, „video“
+                if nav:
+                    night = nav
                 biz = None if night else obchod.prikaz(task)     # „obchod [N]“, „obchod zpráva“
                 sale = None if (night or biz) else (prodej.prikaz(task) or TW.prikaz(task))  # „fronta“, „natoč: …“, „vytvoř web“
                 if sale:
@@ -4772,6 +4776,12 @@ class App:
                 where = None if (night or biz) else SF.prikaz(task)   # „pracuj v safari“ / „pracuj ve svém okně“
                 if uc:
                     self.answer = {"answer": self.uceni(uc), "sources": []}
+                elif nav:                          # podle videa: rozbor → plán → schválení → kroky
+                    self.answer = navod.proved(nav, self.client, self.spider, run_task, MODEL)
+                    if self.answer and self.answer.get("answer"):   # na plán jde navázat otázkou („proč krok 3?“)
+                        self.history = (self.history + [
+                            {"role": "user", "content": task},
+                            {"role": "assistant", "content": navod.pro_historii(self.answer["answer"])}])[-12:]
                 elif where:
                     self.answer = {"answer": self.spider.use_browser(where), "sources": []}
                     night = where
