@@ -1263,11 +1263,11 @@ section.live .mark{border-radius:7px}
     var on = !!m.on, run = !!m.running, items = Array.isArray(m.items) ? m.items : [], list = $('siteL'), seen = {}, i, row, go = $('siteGo');
     S.soc = m;
     $('siteDot').className = 'site-dot' + (run ? ' run' : on ? ' on' : '');
-    $('siteSt').textContent = run ? 'Právě loví' : on ? 'Běží' : 'Vypnuto';
+    $('siteSt').textContent = run ? 'Právě loví' : on ? 'Běží' : m.varovani ? oneLine('Zastaveno – varování: ' + m.varovani, 90) : 'Vypnuto';
     var c = m.cinnosti || {}, site = Array.isArray(m.site) ? m.site : [], parts = ['dnes'];
     $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + (site.length ? site.join(' + ') : 'žádná síť'), 60);
     if (c.komentovat) parts.push((m.dnes || 0) + '/' + (m.limit || 10) + ' kom.');
-    if (c.sledovat && m.limit_sled) parts.push((m.sled || 0) + '/' + m.limit_sled + ' sled.');
+    if (c.sledovat) parts.push((m.sled || 0) + (m.limit_sled ? '/' + m.limit_sled : '') + ' sled.');
     if (c.odpovidat) parts.push((m.odp || 0) + ' odp.');
     if (m.ceka) parts.push(m.ceka + ' ke schválení');
     var cq = (Array.isArray(m.k_odeslani) ? m.k_odeslani : []).filter(function (x) { return x && (x.stav === 'ceka' || x.stav === 'rucne'); }).length;
@@ -1329,6 +1329,7 @@ section.live .mark{border-radius:7px}
       r.appendChild(e); return e;
     }
     if (x.stav === 'ceka') {
+      if (x.proc) row.insertBefore(el('p', 'site-w sel', oneLine(x.proc, 200)), t);
       btn('Odeslat', '', function () { var m = { action: 'odeslat' }; if (trim(t.value) !== trim(orig)) m.text = oneLine(t.value, 600); return m; });
       btn('Zahodit', 'o', function () { return { action: 'zahodit' }; });
     } else if (x.stav === 'rucne') {

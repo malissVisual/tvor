@@ -3709,6 +3709,8 @@ class Spider:
         task = str(task or "").strip()
         if not task:
             return "Chyba: use_computer potřebuje konkrétní úkol."
+        if getattr(getattr(self, "socialni", None), "varovani", False):     # síť ukázala varování → konec práce
+            return socialni.STOP_VAROVANI
         reload_policy()
         if not POLICY.can_see:
             self.mood("confused")
