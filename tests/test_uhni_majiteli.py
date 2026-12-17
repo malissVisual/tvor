@@ -158,6 +158,66 @@ def test_escwatcher_zapise_vstup_majitele_ne_tvoruv():
     D.OWNER_INPUT[0] = 0.0
 
 
+
+# --- kolo SÍTĚ: když majitel sáhne na Mac, plánovač nic dalšího nezkouší (open_url, open_app, odmítnutý finish) --
+def _kolo(script, vstup):
+    import tempfile
+    from types import SimpleNamespace as NS
+    import agent as A
+    import socialni as SO
+    SO.BASE = tempfile.mkdtemp()
+    ex = SO.Extra(cekej=lambda s: None, plan=["komentovat"])
+    ex.adresa = lambda: ""
+    ex.text_stranky = lambda: ""
+    ex.vstup = lambda: vstup[0]
+    calls, opened = [], []
+
+    class Ov:
+        def take_hints(self): return []
+        def send(self, *a, **k): return True
+
+    def use(client, task):
+        calls.append(task)
+        vstup[0] = time.time() + 1          # majitel během ovládání pohnul myší → pomocník skončil
+        ex.majitel = True
+        return SO.STOP_MAJITEL
+
+    sp = NS(tree=None, _last_search=None, busy=False, overlay=Ov(), mood=lambda m: None, note=lambda t: None,
+            thinking=lambda on: None, my_browser=lambda: None, say=lambda t: None, use_computer=use, trace=[],
+            open=lambda u: opened.append(u) or "stránka", open_app=lambda n: opened.append(n) or "ok")
+    asked = []
+
+    def ask(client, messages, policy=None, extra=None):
+        asked.append(1)
+        return NS(content=script[len(asked) - 1], stop_reason="tool_use")
+    orig = A.ask_claude
+    A.ask_claude = ask
+    try:
+        r = A.run_task(None, sp, "kolo SÍTĚ", extra=ex)
+    finally:
+        A.ask_claude = orig
+    return r, calls, opened, asked
+
+
+def test_kolo_po_majiteli_nic_dalsiho_nezkousi():
+    from types import SimpleNamespace as NS
+
+    def tu(name, inp, i):
+        return NS(type="tool_use", name=name, input=inp, id="t%d" % i)
+    script = [[tu("use_computer", {"task": "projdi feed"}, 1), tu("open_url", {"url": "https://facebook.com"}, 2),
+               tu("open_app", {"name": "Safari"}, 3), tu("finish", {"answer": "x", "status": "hotovo"}, 4)],
+              [tu("open_url", {"url": "https://facebook.com/x"}, 5)]]
+    r, calls, opened, asked = _kolo(script, [0.0])
+    assert len(calls) == 1 and opened == [] and len(asked) == 1, (calls, opened, asked)
+    assert "pracuješ na Macu" in r["answer"], r
+
+
+def test_kolo_po_vstupu_majitele_se_modelu_ani_nezepta():
+    r, calls, opened, asked = _kolo([], [time.time() + 60])
+    assert asked == [] and calls == [] and opened == [], (calls, opened, asked)
+    assert "pracuješ na Macu" in r["answer"], r
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
