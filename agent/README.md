@@ -92,6 +92,10 @@ zkalibruje podle skutečné myši.
   dvě povolení pro Terminál – **Záznam obrazovky** a **Zpřístupnění** (okénko tě k nim při startu dovede).
 - **Okna:** když tvorovi zakryješ okno, ve kterém pracuje, chytí ho chapadlem za titulek a odnese na volné
   místo vedle (nebo ho dá dopředu, když místo není). Nepracuje schovaně.
+- **Vizuální vrstva** (`src/visual_agent.py`): svítící rámeček kolem oblasti, na kterou se tvor dívá, ukázání
+  chapadlem, krátké zprávy v bublině. Kreslí ji overlay, sama nikdy neklikne ani nepíše – skutečnou akci dělá
+  agent přes pravidla v Nastavení. Ukázka (nic nekliká): `.venv/bin/python src/visual_agent.py --kola 2`.
+  Barva rámečku: `COLOR_HIGHLIGHT` v `.env` (např. `cyan`, `#ff8800`), jinak barva tvora.
 
 ## Noční směna – tvor vylepšuje sám sebe
 

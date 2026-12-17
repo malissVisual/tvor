@@ -137,6 +137,7 @@ class Trigon:
             ops.append(("ring", x, y, 12 * s, 2.0 * s, glow + (0.9 * a,)))
             ops.append(("ring", x, y, 18 * s, 1.0 * s, glow + (0.4 * a,)))
             keep(x, y, 20 * s)
+        ops.extend(sc.highlight_ops(geo, glow))     # frames around highlighted areas (bbox: geometry())
 
         # ---- shards: front task tendrils -> shards L and R, the third always floats
         tds = geo.get("tendrils") or []

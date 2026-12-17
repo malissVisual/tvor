@@ -17,6 +17,7 @@ Protocol (one JSON object per line, see SPEC.md):
   {"cmd":"type","id":..,"x":..,"y":..,"w":..,"text":..[,"cps":..][,"cw":..]}
                                                               -> start, keys(from,to)..., done
   {"cmd":"say","text":..[,"for":s]}   {"cmd":"mode","mode":"wander|follow|rest"}
+  {"cmd":"highlight","x":..,"y":..,"w":..,"h":..[,"for":s][,"rgb":[r,g,b]]}   (no ack; without w/h = clear)
   {"cmd":"mood","mood":"happy|confused|focused|neutral"}
   {"cmd":"wave","on":true,"dur":30}          waves one front leg at the owner (on:false stops)
   {"cmd":"stop"}  {"cmd":"quit"}
@@ -103,6 +104,12 @@ TOSS_GAP = 0.13                         # s between droplets thrown in one go
 TOSS_LIMIT = 8                          # at most this many in the air / waiting
 TOSS_R = 4.6                            # px droplet radius at size 1
 TOSS_TRAIL = (0.025, 0.05, 0.08, 0.115, 0.155, 0.20)   # how far behind (fraction of the flight) the tail reaches
+# "highlight": a glowing frame around a screen area the creature is looking at, no ack
+HIGHLIGHT_DUR = 1.6                     # s a frame stays by default
+HIGHLIGHT_MIN, HIGHLIGHT_MAX = 0.3, 30.0
+HIGHLIGHT_FADE = 0.22                   # s fade in / out
+HIGHLIGHT_LIMIT = 6                     # at most this many frames at once (the oldest goes first)
+HIGHLIGHT_PAD = 6.0                     # px at size 1 the glow reaches outside the frame
 
 # ---- typing ("type" command)
 TYPE_RATE = 12.0                        # taps/s for short texts (one character per tap)
@@ -378,6 +385,7 @@ class SpiderSim:
         self.web_at = None
         self.tosses = []                    # [x0, y0, x1, y1, t_start, dur, arc] findings flying home (x0 None = waiting)
         self._toss_next = 0.0
+        self.highlights = []                # [x, y, w, h, age, dur, rgb|None] frames around screen areas
         # ---- alive layer
         self.cursor = None                  # mouse pointer (screen coords) fed by the renderer
         self._cursor_moved = -1e9           # sim time of the last pointer movement
@@ -557,6 +565,9 @@ class SpiderSim:
                 self._abort_act()
         elif c == "stop":
             self._cancel_all()
+            self.highlights = []
+        elif c == "highlight":
+            self._highlight(m)
         elif c == "toss":
             x, y = m.get("x"), m.get("y")
             if x is not None and y is not None:    # no target = nowhere to fly (overlay.py fills in its panel)
@@ -655,6 +666,45 @@ class SpiderSim:
         t0 = max(self.t, self._toss_next)
         self._toss_next = t0 + TOSS_GAP
         self.tosses.append([None, None, clamp(x, 0.0, self.w), clamp(y, 0.0, self.h), t0, 0.0, 0.0])
+
+    def _highlight(self, m):
+        """A frame around a screen area (what the creature is looking at / about to touch).  Purely visual:
+        no ack, no task.  Without a usable w/h (or with "clear") every frame goes away."""
+        if m.get("clear") or m.get("w") is None or m.get("h") is None:
+            self.highlights = []
+            return
+        x, y, w, h = _num(m.get("x", 0)), _num(m.get("y", 0)), _num(m["w"]), _num(m["h"])
+        if not all(math.isfinite(v) for v in (x, y, w, h)):
+            raise ValueError("highlight needs finite x, y, w, h")
+        if w < 0:
+            x, w = x + w, -w
+        if h < 0:
+            y, h = y + h, -h
+        x0, y0 = clamp(x, 0.0, self.w), clamp(y, 0.0, self.h)       # only the part that is on screen
+        x1, y1 = clamp(x + w, 0.0, self.w), clamp(y + h, 0.0, self.h)
+        if x1 - x0 < 2.0 or y1 - y0 < 2.0:
+            return
+        dur = m.get("for")
+        dur = HIGHLIGHT_DUR if dur in (None, "") else clamp(_num(dur), HIGHLIGHT_MIN, HIGHLIGHT_MAX)
+        rgb = m.get("rgb")
+        try:
+            rgb = tuple(clamp(_num(v), 0.0, 1.0) for v in rgb)[:3] if rgb is not None else None
+        except (TypeError, ValueError):
+            rgb = None
+        if rgb is not None and len(rgb) != 3:
+            rgb = None
+        same = [hl for hl in self.highlights if abs(hl[0] - x0) < 1 and abs(hl[1] - y0) < 1
+                and abs(hl[2] - (x1 - x0)) < 1 and abs(hl[3] - (y1 - y0)) < 1]
+        if same:                                     # the same area again: keep it lit, no second frame
+            hl = same[0]
+            left = hl[5] - hl[4]
+            hl[4] = min(hl[4], HIGHLIGHT_FADE)
+            hl[5] = hl[4] + max(left, dur)
+            hl[6] = rgb
+            return
+        self.highlights.append([x0, y0, x1 - x0, y1 - y0, 0.0, dur, rgb])
+        if len(self.highlights) > HIGHLIGHT_LIMIT:
+            self.highlights = self.highlights[-HIGHLIGHT_LIMIT:]
 
     def _update_tosses(self):
         keep = []
@@ -801,6 +851,10 @@ class SpiderSim:
             for r in self.ripples:
                 r[2] += h
             self.ripples = [r for r in self.ripples if r[2] < RIPPLE_LIFE]
+        if self.highlights:
+            for hl in self.highlights:
+                hl[4] += h
+            self.highlights = [hl for hl in self.highlights if hl[4] < hl[5]]
         if self.bubble and self.t > self.bubble[2]:
             self.bubble = None
         self._sel_a = clamp(self._sel_a + (h if self.sel is not None else -h) / 0.18, 0.0, 1.0)
@@ -2663,6 +2717,11 @@ class SpiderSim:
                     trail.append((tx, ty, r * (0.18 + 0.62 * f), a * 0.7 * f * f))
             tx, ty = self._toss_at(ts, p)
             tosses.append((tx, ty, r, a, tuple(trail)))
+        highlights = []
+        for (hx, hy, hw, hh, age, dur, rgb) in self.highlights:
+            a = clamp(min(age, dur - age) / HIGHLIGHT_FADE, 0.0, 1.0)
+            if a > 0.0:
+                highlights.append((hx, hy, hw, hh, a, rgb))
 
         kbd = None
         if self.kbd is not None and self.kbd_a > 0.0:
@@ -2714,6 +2773,7 @@ class SpiderSim:
             "eyes": eyes, "look": (self.look_u, self.look_v),
             "shadow": shadow,
             "ripples": [tuple(r) for r in self.ripples],
+            "highlights": highlights,
             "grip": tuple(self.grip) if self.grip else None,
             "bubble": bub,
             "glow": 0.5 + 0.5 * self.act,
@@ -2740,6 +2800,10 @@ class SpiderSim:
             rr = 30 * s
             xs += [r[0] - rr, r[0] + rr]
             ys += [r[1] - rr, r[1] + rr]
+        for (hx, hy, hw, hh, _a, _rgb) in highlights:
+            rr = HIGHLIGHT_PAD * s
+            xs += [hx - rr, hx + hw + rr]
+            ys += [hy - rr, hy + hh + rr]
         if self.grip:
             rr = 90 * s
             xs += [self.grip[0] - rr, self.grip[0] + rr]
@@ -3089,7 +3153,8 @@ def paint_ops(geo):
                 pts.append((wx + r * math.cos(a), wy + r * math.sin(a)))
             if len(pts) > 1:
                 ops.append(("line", pts, 0.8 * s, (0.9, 0.95, 1.0, 0.36)))
-    # ---- ground: ripples, droplets, soft shadows -----------------------------------
+    # ---- ground: highlighted areas, ripples, droplets, soft shadows -----------------
+    ops.extend(highlight_ops(geo, P["ripple"]))
     for rp in geo["ripples"]:
         x, y, age = rp[0], rp[1], rp[2]
         sc = rp[3] if len(rp) > 3 else 1.0          # key taps / pokes make smaller ripples
@@ -3299,6 +3364,25 @@ def paint_ops(geo):
                     ((0.0, rc + (ga,)), (0.45, rc + (round(ga * 0.36, 2),)), (1.0, rc + (0.0,)))))
         ops.append(("circle", x, y, r, eye[:3] + (round(a, 2),)))
         ops.append(("circle", x - r * 0.3, y - r * 0.35, r * 0.32, (1.0, 1.0, 1.0, round(0.85 * a, 2))))
+    return ops
+
+
+def highlight_ops(geo, rgb):
+    """Frames around highlighted screen areas (geometry "highlights"), shared by every skin.  rgb = the
+    skin's own glow colour, used unless the command brought its own.  Everything stays within
+    HIGHLIGHT_PAD * size of the frame (the bbox in geometry() counts on it)."""
+    s = geo["size"]
+    t = geo["t"]
+    ops = []
+    for (x, y, w, h, a, own) in geo.get("highlights", ()):
+        c = tuple(own) if own else tuple(rgb[:3])
+        pulse = 0.85 + 0.15 * math.sin(t * 4.2)
+        rect = [(x, y), (x + w, y), (x + w, y + h), (x, y + h), (x, y)]
+        ops.append(("line", rect, 2.0 * (HIGHLIGHT_PAD - 1.0) * s, c + (round(0.14 * a, 2),)))   # soft glow
+        ops.append(("line", rect, 1.6 * s, c + (round(0.85 * a * pulse, 2),)))
+        L = min(18.0 * s, w / 3.0, h / 3.0)                  # brighter corner brackets
+        for (cx, cy, dx, dy) in ((x, y, 1, 1), (x + w, y, -1, 1), (x + w, y + h, -1, -1), (x, y + h, 1, -1)):
+            ops.append(("line", [(cx + dx * L, cy), (cx, cy), (cx, cy + dy * L)], 3.2 * s, c + (round(a, 2),)))
     return ops
 
 
