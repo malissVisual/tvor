@@ -350,5 +350,13 @@ ok(_AG.finish_problem({"answer": "Americký Kongres…"}, True, _ev) is None
    and _AG.finish_problem({"answer": "x", "status": "hotovo"}, True, ["…"]) is not None,
    "finish: zapomenutý status/proof doplní poslední popis obrazovky; prázdná práce dál neprojde")
 
+ok(not _AG.mac_aplikace("najdi otevírací dobu nejbližší pošty v Praze 1 a ověř ji na dvou webech")
+   and not _AG.mac_aplikace("Česká pošta Praha 1 Jindřišská, otevírací doba")
+   and _AG.mac_aplikace("spočítej 23 × 47 v Kalkulačce") and _AG.mac_aplikace("Otevři Mail")
+   and not _AG.mac_aplikace("najdi e-mail firmy"),
+   "„pošta“ (Česká pošta) není aplikace Mail → web ve vlastním okně, ne plocha majitele")
+ok("bez_tazeni = True" in open(_AG.__file__, encoding="utf-8").read() and "aktualni" in _PK.OTEVRI_TOOL["description"],
+   "trénink: žádné tažení v aplikacích, adresa vlastního okna přes otevri_adresu aktualni")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

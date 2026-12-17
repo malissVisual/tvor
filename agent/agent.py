@@ -268,8 +268,11 @@ def tools_for(policy=None):
 
 
 BEZ_MYSI_WEB = os.getenv("TVOR_BEZ_MYSI_WEB", "1").strip().lower() not in ("0", "off", "ne", "false", "")
-_APLIKACE_RX = re.compile(r"finder|pozn[aá]mk|kalend|mail\b|po[sš]t[ayu]\b|nastaven[ií] syst|syst[eé]mov|"
-                          r"terminal|soubor|slo[zž]k|plo[sš]e|plochu|dock|spotlight|aplikac", re.I)
+_APLIKACE_RX = re.compile(r"finder|pozn[aá]mk|kalend|kalkul|textedit|n[aá]hled\b|o tomto macu|informace o syst|"
+                          r"nastaven[ií] syst|syst[eé]mov|terminal|plo[sš]e|plochu|dock|spotlight|launchpad|"
+                          r"p[rř]ipom[ií]nk|(?<![-\w])mail\b", re.I)
+# slova, která můžou znamenat aplikaci Macu, ale i web („pošta“ = Česká pošta, „aplikace Chrome“, „soubor ke stažení“)
+_APLIKACE_SLABE_RX = re.compile(r"aplikac|soubor|slo[zž]k|fotky|hudb", re.I)   # „pošta“ ne: Česká pošta
 _WEB_RX = re.compile(r"web|str[aá]nk|google|seznam|hledej|vyhledej|najdi|http|www\.|\.cz|\.com|safari|chrome|"
                      r"[cč]l[aá]n[ek]|zpr[aá]v|po[cč]as[ií]|kurz|mapy|odkaz", re.I)
 
@@ -296,12 +299,9 @@ def mac_aplikace(task):
     """Úkol míří do aplikace Macu (Finder, Poznámky…).  „v aplikaci Google Chrome“ aplikace Macu NENÍ –
     to je web a patří do Tvorova vlastního okna (jinak by si zbytečně vzal majitelovu myš)."""
     t = str(task or "")
-    m = [x.group(0).lower() for x in _APLIKACE_RX.finditer(t)]
-    if not m:
-        return False
-    if all(x.startswith("aplikac") for x in m) and _PROHLIZEC_RX.search(t):
-        return False
-    return True
+    if _APLIKACE_RX.search(t):
+        return True
+    return bool(_APLIKACE_SLABE_RX.search(t)) and not (_PROHLIZEC_RX.search(t) or _WEB_RX.search(t))
 
 
 def bez_mysi_web(task):
@@ -4078,6 +4078,7 @@ class Spider:
             if JEN_OBRAZOVKA[0] and not vlastni_okno and karta is None:
                 # trénink v aplikaci Macu: tlačítka a menu mačkat přes Zpřístupnění, myš si vzít, až když to jinak nejde
                 ex.desktop_ax = True
+                ex.bez_tazeni = True                   # trénink je jen čtení: nic nepřetahovat (soubory, okna)
                 ex.chci_mys_cb = lambda: _bez_mysi(False)
                 _bez_mysi(True)
             else:
