@@ -27,8 +27,6 @@ if [ -f "$DIR/icon.png" ]; then
   done
   iconutil -c icns "$ICONSET" -o "$TMP/Contents/Resources/applet.icns" 2>/dev/null || true
 fi
-# otisk = skript + ikona: když se změní jedno z nich, aplikace se vyrobí znovu
-{ printf '%s\n' "$SCRIPT"; [ -f "$DIR/icon.png" ] && shasum "$DIR/icon.png" | cut -c1-40; } > "$TMP/Contents/Resources/tvor-src.txt"
 # Stálý podpis: místní certifikát „Tvor (mistni)“ v Klíčence (vyrobí se jednou).  macOS pak pozná, že nová
 # Tvor.app je pořád ten samý Tvor, a nechá jí Zpřístupnění i Záznam obrazovky.  Ad-hoc podpis („-“) se
 # mění s každou přestavbou → macOS povolení zapomene.  Když místní certifikát nejde, zůstane ad-hoc.
@@ -55,7 +53,12 @@ CNF
   fi
   rm -rf "$CT"
 fi
-if ! codesign --force --deep -s "$IDENT" "$TMP" >/dev/null 2>&1; then
+SIG="-"
+security find-certificate -c "$IDENT" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1 && SIG="$IDENT"
+# otisk = skript + ikona + podpis: když se změní něco z toho, aplikace se vyrobí znovu
+{ printf '%s\n' "$SCRIPT"; [ -f "$DIR/icon.png" ] && shasum "$DIR/icon.png" | cut -c1-40; echo "podpis $SIG"; } \
+  > "$TMP/Contents/Resources/tvor-src.txt"
+if ! codesign --force --deep -s "$SIG" "$TMP" >/dev/null 2>&1; then
   codesign --force --deep -s - "$TMP" >/dev/null 2>&1 || true
 fi
 
