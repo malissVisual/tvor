@@ -228,7 +228,7 @@ ok(PK2.ExecutorKlona.ceka_na_mys is False, "klon s vlastní myší nečeká")
 ok('data-key="mys_po_kliku"' in h, "v Nastavení jde vypnout")
 
 ok("schovaný / ztlumený Tvor na myš nikdy nesahá" in src_ov and "not self._skryty()" in src_ov, "schovaný Tvor myš nebere")
-ok("nikdy přes něj" in src_ov and "x = f.origin.x - 70.0 * s" in src_ov, "pavouk v rohu neleží přes otevřené Doupě")
+ok("nikdy přes něj" in src_ov and "x = f.origin.x - 170.0 * s" in src_ov, "pavouk v rohu neleží přes otevřené Doupě")
 # jen jeden Tvor naráz
 import tempfile as _tf
 _lk = os.path.join(_tf.mkdtemp(), "l")
