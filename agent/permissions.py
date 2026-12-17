@@ -266,7 +266,7 @@ PAYMENT_FIELD_RX = _rx(r"(cislo karty|cislo platebni karty|card number|cardnumbe
                        r"account number|routing number|sort code|drzitel karty|cardholder)")
 BANK_RX = _rx(r"(internetove bankovnictvi|internet ?banking|online banking|e-?banking|mobilni bankovnictvi|"
               r"ceska sporitelna|komercni banka|moje kb|\bcsob\b|air bank|fio banka|raiffeisen|moneta money|"
-              r"unicredit|\bmbank\b|creditas|revolut|paypal)")
+              r"unicredit|\bmbank\b|creditas|\brevolut\b|\bpaypal\b)")
 DANGEROUS_CMD_RX = _rx(r"(^|[;&|`(\n]|\$\()\s*(sudo|su|rm|rmdir|unlink|shred|srm|trash|diskutil|csrutil|spctl|"
                        r"tccutil|fdesetup|security|dd|mkfs\S*|newfs\S*|systemsetup|pfctl|nvram|chflags|launchctl|"
                        r"defaults\s+delete)\b|\s-delete\b|-exec\s+rm\b|git\s+clean\b|"
