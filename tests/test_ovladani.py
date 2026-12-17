@@ -79,8 +79,12 @@ ok(SO.cinnosti("facebook")["lajkovat"] is False and SO.cinnosti("tiktok")["lajko
 
 # ------------------------------------------------------------------ Doupě: menu a sekce
 h = den_ui.DEN_HTML
-for t in ("presets", "site", "klony", "ucty", "prefs"):
+for t in ("presets", "site", "ucty", "prefs"):
     ok('data-open="%s"' % t in h, "menu: %s" % t)
+ok('data-open="klony"' not in h and "if (name === 'klony')" in h, "klony jsou v záložce Sítě a klony")
+ok("Počasí" not in h and "Zprávy dne" not in h and "Odpověz na poptávky" in h, "Teď: rychlé úkoly pro byznys, ne počasí")
+ok('id="tedQ"' not in h and h.index('id="siteQ"') < h.index('<section class="prefs"'), "Ke schválení je na Teď")
+ok('details class="pokr"' in h and 'aria-label="CLOVV"' in h, "Pokročilé schované, nové logo")
 ids_h = set(re.findall(r'id="([^"]+)"', h))
 ok(not (set(re.findall(r"\$\('([^']+)'\)", h)) - ids_h), "každé $('id') v Doupěti existuje")
 ok(h.index('class="bar"') < h.index('class="tabs menu"'), "příkazová řádka je nad menu (vždy po ruce)")
