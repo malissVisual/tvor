@@ -3711,6 +3711,8 @@ class Spider:
             return "Chyba: use_computer potřebuje konkrétní úkol."
         if getattr(getattr(self, "socialni", None), "varovani", False):     # síť ukázala varování → konec práce
             return socialni.STOP_VAROVANI
+        if getattr(self, "klon", None) is not None and KL.ma_varovani(socialni):   # varovala jiná síť → stop všem
+            return socialni.STOP_VAROVANI
         reload_policy()
         if not POLICY.can_see:
             self.mood("confused")
@@ -4858,7 +4860,7 @@ class App:
                     if klid is None or klid >= 20.0:
                         self._soc_tick = now + 100.0
                         self.overlay.inbox.put({"task": "sítě zveřejni"})
-                elif socialni.na_rade() and not (KL.zapnute() and KL.pockej_na_ostatni(socialni)):
+                elif socialni.na_rade():
                     klid = socialni.klid_s()
                     if klid is None or klid >= socialni.KLID_S:
                         self._soc_tick = now + 100.0       # než se kolo rozjede, nic dalšího nezařazovat

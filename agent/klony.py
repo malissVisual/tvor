@@ -119,34 +119,6 @@ def site_na_rade(socialni, start=False, t=None):
     return out
 
 
-SPOLECNE_S = 600     # smyčka: na síť, která přijde na řadu do 10 minut, ostatní počkají (běží pak najednou)
-
-
-def pockej_na_ostatni(socialni, t=None, okno=SPOLECNE_S):
-    """Smyčka s klony: síť už je na řadě, ale jiná zapnutá přijde do `okno` s → chvíli počkat, ať běží spolu.
-    Jen odklad (nikdy nic nepouští dřív, limity a pauzy ze Sítí platí) a nejvýš o `okno` s."""
-    t = t or time.time()
-    site = zapnute_site(socialni)
-    if len(site) < 2:
-        return False
-
-    def na_rade(s, kdy):
-        try:
-            return socialni.na_rade(t=kdy, sit=s) == s
-        except Exception:
-            return False
-
-    def dalsi(s):
-        try:
-            return float(socialni.sst(s).get("dalsi") or 0)
-        except Exception:
-            return 0.0
-    due = [s for s in site if na_rade(s, t)]
-    if not due or len(due) == len(site) or t - min(dalsi(s) for s in due) >= okno:
-        return False
-    return any(t < dalsi(s) <= t + okno and na_rade(s, dalsi(s) + 1) for s in site if s not in due)
-
-
 # --------------------------------------------------------------------------------------------- Chrome
 PRIHLASENI = {"facebook": ("facebook.com", "c_user"), "instagram": ("instagram.com", "sessionid"),
               "tiktok": ("tiktok.com", "sessionid")}
@@ -216,8 +188,11 @@ def run_task_klona(run_task, chrome, system_klon=""):
                 if isinstance(getattr(extra, "pc_rules", None), str):
                     extra.pc_rules = pro_chrome(extra.pc_rules)
             sf = getattr(spider, "sf", None)
-            if extra is not None and hasattr(extra, "adresa") and getattr(sf, "vlastni_mys", False):
-                extra.adresa = lambda: (sf.info() or ("",))[0]     # adresní řádek vlastního okna, ne předního
+            if extra is not None and getattr(sf, "vlastni_mys", False):
+                if hasattr(extra, "adresa"):          # adresní řádek vlastního okna, ne předního okna Chromu
+                    extra.adresa = lambda: (sf.info() or ("",))[0]
+                if hasattr(extra, "text_stranky"):    # text vlastní karty: varování sítě klon pozná sám
+                    extra.text_stranky = lambda: sf.text()[:200000]
         return run_task(client, spider, task, history=history, extra=extra) if history is not None else \
             run_task(client, spider, task, extra=extra)
     return rt
@@ -251,6 +226,13 @@ def prikaz(task):
 
 
 # --------------------------------------------------------------------------------------------- K odeslání
+def ma_varovani(socialni):
+    try:
+        return bool(getattr(socialni, "ma_varovani", lambda: False)())
+    except Exception:
+        return False
+
+
 def k_odeslani_chrome(socialni):
     """Text z K odeslání, který majitel odklikl a který vznikl v klonu (Chrome) a je na řadě (po pauze)."""
     f = getattr(socialni, "k_odeslani", None)
@@ -266,6 +248,8 @@ def dalsi_k_odeslani(socialni):
     """Odkliknutý text z klona, který se odešle teď: nejdřív ten, jehož síť má po pauze, jinak první v řadě
     (socialni.odesli na pauzu té sítě počká).  Podle jeho sítě se staví okno klona."""
     if not prijima(getattr(socialni, "odesli", None), "prohlizec"):
+        return None
+    if ma_varovani(socialni):                 # síť varovala: nic se neodesílá, dokud majitel Sítě znovu nezapne
         return None
     x = k_odeslani_chrome(socialni)
     if x is not None:

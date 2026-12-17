@@ -234,6 +234,11 @@ ex = Ex()
 ex.adresa = lambda: "https://cizi.okno/"
 KL.run_task_klona(rt0, chrome=True, system_klon=KL.ROLE_KLON)(None, SpM(), "x", extra=ex)
 ok(ex.adresa() == "https://www.instagram.com/p/ABC123/", "odkaz na příspěvek bere klon z adresního řádku svého okna")
+ex = Ex()
+ex.text_stranky = lambda: ""
+KartaM.text = lambda self: "Tuto funkci teď nemůžete používat"
+KL.run_task_klona(rt0, chrome=True, system_klon=KL.ROLE_KLON)(None, SpM(), "x", extra=ex)
+ok(ex.text_stranky() == "Tuto funkci teď nemůžete používat", "varování sítě čte klon z textu své karty")
 ok("obejd" not in KL.ROLE_KLON.lower() and "odmít" not in KL.ROLE_KLON.lower(),
    "role klona nic neobchází (žádné „když odmítne“)")
 
@@ -243,26 +248,8 @@ SO.zapni()
 SO.nastav_cinnost("instagram", True)
 ok(KL.zapnute_site(SO) == ["facebook", "instagram"], "zapnuté sítě z karty SÍTĚ")
 ok(KL.site_na_rade(SO, start=True) == ["facebook", "instagram"], "Spustit: obě sítě najednou")
-# smyčka: síť na řadě chvíli počká na druhou, ať klony běží spolu (jen odklad, nikdy nic dřív)
-import datetime
-t0 = datetime.datetime.now().replace(hour=12, minute=0, second=0, microsecond=0).timestamp()   # v pracovní době
-if hasattr(SO, "_sset") and SO.v_case(t0):
-    SO._sset("facebook", dalsi=t0 - 60)
-    SO._sset("instagram", dalsi=t0 + 300)
-    ok(KL.pockej_na_ostatni(SO, t0), "Facebook na řadě, Instagram za 5 min → počkat a pustit je spolu")
-    ok(KL.site_na_rade(SO, t=t0) == ["facebook"], "Instagram se dřív nepustí (pauza ze Sítí platí)")
-    SO._sset("instagram", dalsi=t0 + 3600)
-    ok(not KL.pockej_na_ostatni(SO, t0), "Instagram až za hodinu → Facebook nečeká")
-    SO._sset("instagram", dalsi=t0 + 300)
-    SO._sset("facebook", dalsi=t0 - KL.SPOLECNE_S - 5)
-    ok(not KL.pockej_na_ostatni(SO, t0), "čeká nejvýš 10 minut")
-    SO._sset("facebook", dalsi=0)
-    SO._sset("instagram", dalsi=0)
-else:
-    print("skip: mimo pracovní dobu Sítí – čekání na společné kolo nezkoušeno")
 SO.nastav_cinnost("instagram", False)
 ok(KL.zapnute_site(SO) == ["facebook"], "vypnutý Instagram → bez klona")
-ok(not KL.pockej_na_ostatni(SO), "jedna síť → nikdy nečeká")
 
 # ------------------------------------------------------------------------------- K odeslání: texty z klonů
 ok(KL.prikaz("klony odešli") == ("odesli", None), "„klony odešli“ = odeslat odkliknutý text v okně klona")
@@ -295,9 +282,12 @@ if hasattr(SO, "pripravit"):
        "klon odesílá přes socialni.odesli se svou politikou, prohlížečem chrome a jen svou síť")
     kf = SO.pripravit("komentar", "facebook", "https://www.facebook.com/p/3", "Super!", prohlizec="chrome")
     SO.z_okna({"action": "odeslat", "id": kf["id"]}, Sp())
-    SO._sset("instagram", posledni_komentar=time.time())          # Instagram má pauzu, Facebook ne
-    ok(KL.dalsi_k_odeslani(SO)["id"] == kf["id"], "napřed text sítě, která má po pauze (Facebook čeká na řadu dřív)")
-    SO._sset("instagram", posledni_komentar=0)
+    if hasattr(SO, "zastav_varovani"):
+        SO.zastav_varovani("instagram", "Tuto funkci teď nemůžete používat", Sp())
+        ok(KL.dalsi_k_odeslani(SO) is None and KL.k_odeslani_chrome(SO) is None,
+           "síť varovala → klony nic neodešlou, dokud majitel Sítě znovu nezapne")
+        SO.zapni()
+        ok(KL.dalsi_k_odeslani(SO) is not None, "po zapnutí Sítí zase odesílá")
 
 # ------------------------------------------------------------------------------- klávesy
 ok(cdp.rozloz_klavesu("cmd+a")[:2] == (4, "a"), "cmd+a → Meta + a")
