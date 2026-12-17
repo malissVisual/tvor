@@ -3554,7 +3554,7 @@ class Overlay:
             return
         # na kurzoru visí jen při práci (majitel mu myš vzal); v klidu za myší nechodí, leží v rohu
         sim.set_hang(mx, my) if (user and busy and sim.task is None and sim.sel is None) else sim.set_hang(None, None)
-        leg = sim.holding_leg() if busy and not user and self._mys_ok else None
+        leg = sim.holding_leg() if busy and not user and self._mys_ok and not self._skryty() else None
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)
             if self._warp is None or math.hypot(tx - mx, ty - my) > 0.7:
@@ -3586,12 +3586,25 @@ class Overlay:
         self._mys_cislo = None
         self.inq.put({"cmd": "mood", "mood": "happy"})
 
+    def _skryty(self):
+        try:
+            return not self.win.isVisible()
+        except Exception:
+            return False
+
     def _mys_tick(self, now, user, busy):
         if not hasattr(self, "_mys_ok"):
             self._mys_ok, self._mys_za, self._mys_cislo, self._mys_pref_t, self._mys_pref = False, None, None, 0.0, True
         if now - self._mys_pref_t > 2.0:
             self._mys_pref_t = now
             self._mys_pref = nastaveni_bool("mys_po_kliku", True)
+        try:
+            skryty = not self.win.isVisible()
+        except Exception:
+            skryty = False
+        if skryty:                                # schovaný / ztlumený Tvor na myš nikdy nesahá
+            self._mys_ok, self._mys_za = False, None
+            return
         if not self._mys_pref:                    # staré chování: bere si ji sám
             self._mys_ok, self._mys_za = True, None
             return
