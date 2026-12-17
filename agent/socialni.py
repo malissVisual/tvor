@@ -1331,6 +1331,8 @@ class Extra:
             zastav_varovani(self.sit, var, spider)
             return STOP_VAROVANI
         url = _t(args.get("odkaz"), 300)
+        if "&amp;" in url:                   # model adresu občas „zahtmlí“ (…&amp;id=…)
+            url = url.replace("&amp;", "&")
         if name in TOOL_CINNOST and TOOL_CINNOST[name] and TOOL_CINNOST[name] not in self.plan:
             return "NE – tohle majitel v SÍTÍCH nezapnul. Dělej jen: %s." % ", ".join(CINNOSTI_CS[a] for a in self.plan)
         if name == "sit_nalez":

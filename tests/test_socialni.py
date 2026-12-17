@@ -808,6 +808,10 @@ r = ex.handle("sit_komentar", {"odkaz": "https://www.facebook.com/zemedelec.cz",
 ok(r.startswith("NE") and "přímo na příspěvek" in r and not SO.fronta(), "komentář jen s adresou stránky nevznikne")
 r = ex.handle("sit_nalez", {"odkaz": "https://www.facebook.com/farmaslavosov", "o_cem": "koňské solárium"}, sp)
 ok(r.startswith("Zapsáno"), "nález smí mít adresu stránky autora (když jinou nemá)")
+r = ex.handle("sit_nalez", {"odkaz": "https://www.facebook.com/permalink.php?story_fbid=pfbid0Ab&amp;id=615",
+                            "o_cem": "hříbě Brusinka"}, sp)
+ok(r.startswith("Zapsáno") and ex.nalezy[-1]["url"].endswith("story_fbid=pfbid0Ab&id=615"),
+   "„zahtmlený“ odkaz (&amp;) se opraví, ať vede na příspěvek, ne na domovskou stránku")
 
 P = "https://www.facebook.com/zemedelec.cz/posts/pfbid02abcDEF"
 ex.adresa = lambda: P + "?__cft__[0]=xyz"

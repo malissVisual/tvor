@@ -17,6 +17,7 @@ import ctypes
 import difflib
 import importlib.util
 import collections
+import html as html_mod
 import json
 import math
 import os
@@ -3418,6 +3419,8 @@ class Spider:
             self.mood("confused")
             return f"Zamítnuto: {why}"
         url = url.strip()
+        if "&amp;" in url or "&#38;" in url:      # model občas adresu „zahtmlí“ (…&amp;id=…) → FB pak hodí domovskou
+            url = html_mod.unescape(url)
         if not re.match(r"^https?://", url, re.I):
             url = "https://" + url
         ok, out = self._in_safari(self._sf_open, url)          # majitelovo Safari, když v něm tvor pracuje

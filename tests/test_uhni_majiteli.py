@@ -324,6 +324,17 @@ def test_kolo_po_vstupu_majitele_se_modelu_ani_nezepta():
     assert "pracuješ na Macu" in r["answer"], r
 
 
+
+def test_zahtmleny_odkaz_se_otevre_spravne():
+    import agent as A
+    s = A.Spider.__new__(A.Spider)
+    got = []
+    s._in_safari = lambda fn, url: (got.append(url), (True, "ok"))[1]
+    s.mood = lambda m: None
+    A.Spider.open(s, "https://www.facebook.com/permalink.php?story_fbid=pfbid0Ab&amp;id=615")
+    assert got == ["https://www.facebook.com/permalink.php?story_fbid=pfbid0Ab&id=615"], got
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
