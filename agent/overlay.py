@@ -2326,6 +2326,42 @@ TORCKA_FILE = "/tmp/tvor-torcka.json"
 _CG = None
 
 
+_KURZOR = {"skryty": False, "fn": None}
+
+
+def _kurzor_skryj(skryt):
+    """Systémový kurzor schovat (Tvor ťuká packou, ne majitelovou myší) / zase ukázat.
+    SetsCursorInBackground = jde to i když Tvor není aktivní aplikace.  Skrytí platí jen pro tenhle proces:
+    když Tvor spadne, macOS kurzor sám vrátí."""
+    skryt = bool(skryt)
+    if _KURZOR["skryty"] == skryt:
+        return True
+    try:
+        if _KURZOR["fn"] is None:
+            import ctypes
+            import ctypes.util
+            cg = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreGraphics") or ctypes.util.find_library("ApplicationServices"))
+            cf = ctypes.cdll.LoadLibrary(ctypes.util.find_library("CoreFoundation"))
+            cg._CGSDefaultConnection.restype = ctypes.c_int
+            cg.CGSSetConnectionProperty.argtypes = [ctypes.c_int, ctypes.c_int, ctypes.c_void_p, ctypes.c_void_p]
+            cg.CGMainDisplayID.restype = ctypes.c_uint32
+            cg.CGDisplayHideCursor.argtypes = [ctypes.c_uint32]
+            cg.CGDisplayShowCursor.argtypes = [ctypes.c_uint32]
+            cf.CFStringCreateWithCString.restype = ctypes.c_void_p
+            cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
+            key = cf.CFStringCreateWithCString(None, b"SetsCursorInBackground", 0x08000100)
+            ano = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue").value
+            cid = cg._CGSDefaultConnection()
+            cg.CGSSetConnectionProperty(cid, cid, key, ano)
+            _KURZOR["fn"] = (cg.CGDisplayHideCursor, cg.CGDisplayShowCursor, cg.CGMainDisplayID)
+        hide, show, disp = _KURZOR["fn"]
+        (hide if skryt else show)(disp())
+        _KURZOR["skryty"] = skryt
+        return True
+    except Exception:
+        return False
+
+
 def _post_mouse_move(x, y):
     """Posune skutečný kurzor událostí „pohyb myši“ (ne warp: ten na 0,25 s zablokuje majitelovu myš)."""
     global _CG
@@ -2373,7 +2409,7 @@ def nastaveni_uloz(klic, hodnota):
         report("nastaveni")
 
 
-NASTAVENI_KLICE = {"uklid_po_startu": False, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True,
+NASTAVENI_KLICE = {"uklid_po_startu": False, "drzi_kurzor": True, "packa": True, "chyta_vyber": False, "pruhledny": True,
                    "mys_po_kliku": True, "aktualizace": True}
 
 
@@ -3534,6 +3570,7 @@ class Overlay:
             self._vyber_chk = now
             self._vyber_on = nastaveni_bool("chyta_vyber", False)
             self._pruh_on = nastaveni_bool("pruhledny", True)
+            self._packa_on = nastaveni_bool("packa", True)
         if (self._torcka_on and getattr(self, "_vyber_on", False) and pa and user and not busy and sim.task is None
                 and math.hypot(mx - pa[0], my - pa[1]) > 14.0):
             sim.set_selection(pa[0], pa[1], mx, my)
@@ -3557,16 +3594,23 @@ class Overlay:
             except Exception:
                 pass
         if getattr(self, "_carry", False):
+            _kurzor_skryj(False)
             sim.set_selection(None)
             sim.set_hang(mx, my)               # neseš ho: visí na vlákně pod kurzorem
             return
         if not self._torcka_on:
             sim.set_hang(None, None)
             self._warp = None
+            _kurzor_skryj(False)
             return
         # na kurzoru visí jen při práci (majitel mu myš vzal); v klidu za myší nechodí, leží v rohu
         sim.set_hang(None, None)               # za myší majitele nikdy nechodí (ani při práci nevisí pod kurzorem)
         leg = sim.holding_leg() if busy and not user and self._mys_ok and not self._skryty() else None
+        packa = leg is not None and getattr(self, "_packa_on", True)
+        if leg is not None and getattr(self, "_majitel_kde", None) is None:
+            self._majitel_kde = (mx, my)               # kde měl majitel kurzor, než si ho Tvor vzal
+        if packa:
+            _kurzor_skryj(True)                        # vidět je jen packa, která ťuká
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)
             if self._warp is None or math.hypot(tx - mx, ty - my) > 0.7:
@@ -3577,6 +3621,13 @@ class Overlay:
             else:
                 self._held_t = now
         else:
+            kde = getattr(self, "_majitel_kde", None)
+            self._majitel_kde = None
+            if kde is not None and not user and not busy and _KURZOR["skryty"]:
+                _post_mouse_move(*kde)                 # hotovo → kurzor zpátky, kde ho majitel nechal
+                self._last_mp = kde
+                self._warps = [kde]
+            _kurzor_skryj(False)
             self._warp = None
             self._warps = []
         if now - self._torcka_wr > 0.2:
