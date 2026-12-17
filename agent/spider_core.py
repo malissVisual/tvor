@@ -75,13 +75,13 @@ LEN_K = (1.0, 0.90, 0.86, 0.95)
 FEMUR, TIBIA = 42.0, 53.0               # -> reach ~95 px (~3,3x menšího těla): krátké nožičky, kráčí
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
-WALK_SPEED, WANDER_SPEED, REST_SPEED = 650.0, 220.0, 420.0
+WALK_SPEED, WANDER_SPEED, REST_SPEED = 780.0, 220.0, 620.0
 HOP_DIST, HOP_TIME = 380.0, 0.42          # farther than this = hop (s for the whole leap)
 ACCEL = 1900.0
 # Locomotion has two regimes.  Stepping looks smooth only while the tips move slowly, so the
 # creature STEPS at up to STEP_SPEED and covers longer trips in a FLOW: the tendrils let go and
 # stream behind the core (no stepping -> no strobing tips), then it lands and re-plants.
-STEP_SPEED = 480.0                      # px/s - fastest walk on planted tendrils
+STEP_SPEED = 760.0                      # px/s - fastest walk on planted tendrils
 FLOW_ON, FLOW_OFF = 1e9, 1e9 - 1.0      # tekuté „plazení“ vypnuto: tvor vždycky kráčí po nožičkách
 FLOW_DIST = 1e9                         # (dlouhé cesty: rychlé krůčky, opravdu daleko skok)
 TURN_RATE = 5.2                         # rad/s - fastest turn towards a task target (tendrils swirl along)
@@ -695,6 +695,7 @@ class SpiderSim:
         mode = str(mode).lower()
         if mode not in ("wander", "follow", "rest"):
             return
+        self._mode_back = None
         if mode != self.mode:
             keep = self.gest is not None and self.gest["kind"] in ("happy", "scratch") and mode != "wander"
             if not keep:
@@ -713,6 +714,8 @@ class SpiderSim:
             if self.mode != "follow":
                 if self.mode == "rest" and self.curl > 0.4:
                     self.leap = 0.5        # jump out of the curled resting pose
+                self._mode_back = self.mode    # po povelu (úklid…) se vrátí do klidu, ne za myší
+                self._mode_idle = 0.0
                 self.mode = "follow"
                 if self.task is None:
                     self.goal = None
@@ -826,9 +829,15 @@ class SpiderSim:
             self.task["tt"] = 0.0
             self.task["age"] = 0.0
         if self.task is not None:
+            self._mode_idle = 0.0
             self.task["age"] += h
             getattr(self, "_task_" + self.task["kind"])(self.task, h)
         else:
+            mb = getattr(self, "_mode_back", None)
+            if mb and not self.queue:
+                self._mode_idle = getattr(self, "_mode_idle", 0.0) + h
+                if self._mode_idle > 1.5:
+                    self.mode, self._mode_back = mb, None
             self._idle(h)
         # curl in rest mode only when sitting still
         want = 1.0 if (self.mode == "rest" and self.task is None and self.goal is None and self.gest is None
@@ -2257,7 +2266,12 @@ class SpiderSim:
             self._gait_flow(h, speed)
             return
         spe = speed + abs(self.omega) * 80 * s
-        self.step_T = clamp(80 * s / max(spe, 1e-3), 0.11, 0.28)
+        # rychlá chůze = cval: všech 8 nožiček najednou, dlouhé pomalé kroky, tělo poskakuje (žádné kmitání)
+        self._hop = spe > 300 * s
+        if self._hop:
+            self.step_T = clamp(210 * s / max(spe, 1e-3), 0.24, 0.34)
+        else:
+            self.step_T = clamp(80 * s / max(spe, 1e-3), 0.14, 0.30)
         self._lift = (16 + 12 * min(1.0, spe / (450 * s))) * s      # nožičky se zvedají a ťukají shora
         prog = {}
         for l in self.legs:
@@ -2305,7 +2319,7 @@ class SpiderSim:
                 g = best[1]
                 self.last_group = g
                 for l in self.legs:
-                    if l.group == g and not l.locked and not l.swing:
+                    if (l.group == g or (self._hop and not prog)) and not l.locked and not l.swing:
                         tx, ty = self._desired(l)
                         if moving or math.hypot(l.fx - tx, l.fy - ty) > 2 * s:
                             self._start_swing(l)
@@ -2336,7 +2350,7 @@ class SpiderSim:
                 bob_t = max(bob_t, v)
                 sway_t = v if l.group == 0 else -v
         k = min(1.0, h * 18)
-        self.bob += (bob_t * 2.4 * s - self.bob) * k
+        self.bob += (bob_t * (6.0 if getattr(self, "_hop", False) else 2.4) * s - self.bob) * k
         self.sway += (sway_t * 1.6 * s - self.sway) * k
 
     def _secondary(self, h):
