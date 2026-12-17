@@ -2420,6 +2420,12 @@ class Overlay:
                 report("menubar")
                 self.status_item = None
         self._t0 = time.perf_counter()
+        try:     # dokud Tvor běží, Mac neusne a monitor nezhasne (caffeinate skončí sám s overlayem)
+            if nastaveni_bool("nezhasinat", True):
+                subprocess.Popen(["/usr/bin/caffeinate", "-d", "-i", "-w", str(os.getpid())],
+                                 stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        except Exception:
+            report("caffeinate")
         self.sim = sc.SpiderSim(self.sw, self.sh, size=self.s, mode="rest" if self.panel else "follow")
         self.skin = locker.load_skin()                 # the locker's choice, else SPIDER_SKIN, else the spider
         self.paint = skins.painter(self.skin)          # look only: the sim is the same for every skin
