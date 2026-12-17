@@ -43,7 +43,8 @@ PRANI = """Co majitel od tvora chce (měřítko pro trenéra):
 - Víc stránek číst najednou (pomocní pavouci), ne po jedné.
 - Nehledat zbytečnosti: jen to, co úkol chce, nejkratší cestou; žádné opakované hledání téhož.
 - Vizualizace musí být dotažená: pavouk vidět u toho, co právě dělá, nálezy hotové kartičky v doupěti, žádné
-  rozpracované/prázdné okno, nic nedělat napůl.  Co majitel na obrazovce uvidí za 10 sekund, musíš vidět taky."""
+  rozpracované/prázdné okno, nic nedělat napůl.  Co majitel na obrazovce uvidí za 10 sekund, musíš vidět taky.
+- Web dělá tvor ve SVÉM vlastním okně Chromu (majitelova myš a Safari zůstávají jemu) – to je správně, ne chyba."""
 
 TRENER_SYS = """Jsi trenér Tvora – AI pavouka, který na Macu majitele pracuje jako člověk (web, aplikace, myš, klávesnice).
 Dostaneš záznam, jak tvor udělal jeden úkol: kroky (nástroj, vstup, výsledek, chyba, čas), konečnou odpověď a případně
@@ -67,7 +68,8 @@ sám najde na snímku, kam kliknout, plynule posouvá a čte, nepřeskakuje to s
 našel se na obrazovce rychle?  klikal přesně a napoprvé?  netočil se v kruhu?  dokončil bez chyby?  bylo to rychlé
 jako u člověka?  Za úkol vyřešený jen přes web_search/read_pages bez práce na obrazovce dej nejvýš 5.
 „dalsi_ukol“ volej tak, aby procvičil orientaci na obrazovce (najít tlačítko, menu, pole, posunout k údaji, přepnout
-okno/aplikaci) – vždy bezpečně, nic neodesílat ani nemazat.""" % PRANI
+okno/aplikaci) – vždy bezpečně, nic neodesílat ani nemazat.  Web dělá tvor ve SVÉM okně Chromu, ne v Safari
+majitele – v zadání „dalsi_ukol“ Safari nezmiňuj a za práci v Chromu ho nekárej.""" % PRANI
 
 
 # --------------------------------------------------------------------------------------------- soubory
@@ -383,7 +385,7 @@ VYCHOZI_UKOLY = (
     "zjisti dnešní kurz eura v ČNB a ukaž zdroj",
     "najdi otevírací dobu nejbližší pošty v Praze 1 a ověř ji na dvou webech",
     "najdi na webu halytexas.cz, jaké typy hal nabízí, a ukaž mi stránku s nimi",
-    "otevři v Safari mapy.cz, najdi cestu z Prahy do Brna autem a řekni, jak dlouho trvá",
+    "otevři mapy.cz, najdi cestu z Prahy do Brna autem a řekni, jak dlouho trvá",
     "najdi ve Finderu tři naposledy upravené soubory ve Stažených a řekni, co to je",
     "najdi zítřejší předpověď počasí pro Prahu na dvou různých webech a porovnej je",
     "najdi na Seznam Zprávách hlavní zprávu dne, otevři ji a shrň ji ve třech větách",
@@ -403,8 +405,9 @@ def _do_zitrka(stop, oznam):
     return True
 
 
-VIZUALNE = ("[Trénink: udělej to na obrazovce jako člověk – podívej se, najdi to očima, klikej a posouvej myší "
-            "(use_computer); jen čtení stránek bez obrazovky nestačí.]  ")
+VIZUALNE = ("[Trénink: udělej to na obrazovce jako člověk – podívej se, najdi to očima, klikej a posouvej "
+            "(use_computer); jen čtení stránek bez obrazovky nestačí.  Web děláš ve SVÉM okně Chromu (ne v Safari "
+            "majitele, to nech být).]  ")
 
 
 def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
