@@ -2519,7 +2519,7 @@ def klon_bidlo(klon, s=1.0):
     r = (klon or {}).get("rect")
     if not r or len(r) < 4:
         return None
-    return (r[0] + r[2] * 0.82, max(30.0 * s, r[1] - 22.0 * s))      # nad oknem, ne přes karty a tlačítka
+    return (r[0] + r[2] * 0.82, r[1] + r[3] + 26.0 * s)      # pod oknem: nahoře jsou karty a tlačítka Chromu
 
 
 def _ease(t):
