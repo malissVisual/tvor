@@ -631,6 +631,17 @@ section.live .live-k,section.live .live-d{grid-column:1 / -1;margin-right:-140px
 .live-k li::before{content:'✓';position:absolute;left:0;color:#fff}
 .live-k[hidden],.live-d[hidden]{display:none}
 .live-d{margin-top:6px;font:400 11px/1.4 var(--mono);color:var(--dim)}
+.den.open-site section.klony{display:block !important}
+.ted-n{display:flex;gap:6px;margin:0 0 8px}
+.ted-n div{flex:1;text-align:center;padding:6px 0;border-radius:6px;background:#141414;font:400 10px/1.3 var(--mono);color:var(--dim)}
+.ted-n b{display:block;font:700 16px/1.2 var(--mono);color:#fff}
+.ted-dop{margin-top:8px}
+.ted-dop .lnk,.site-h .lnk{margin-left:auto;font:400 10.5px/1.4 var(--mono);color:var(--bone);text-decoration:underline;text-decoration-color:rgba(255,255,255,.3)}
+details.pokr{margin:4px 0}
+details.pokr>summary{cursor:pointer;list-style:none;padding:8px 2px;font:600 10.5px/1.2 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+details.pokr>summary::before{content:'▸ '}
+details.pokr[open]>summary::before{content:'▾ '}
+.presets .site-q{margin:0 0 6px}
 .qa[hidden]{display:none !important}
 .qa{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:30px !important;padding:0 8px !important;min-width:0}
 .actions.quick .act[hidden]{display:none !important}
@@ -734,12 +745,10 @@ details.grp .site-ur:first-of-type{border-top:0}
 
   <section class="live" aria-live="polite">
     <div class="mark" aria-hidden="true">
-      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
-        <path d="M18 20 11 12 4 14M17 24 8 21 3 24M17 28 8 31 4 38M19 31 13 39 13 45"/>
-        <path d="M30 20 37 12 44 14M31 24 40 21 45 24M31 28 40 31 44 38M29 31 35 39 35 45"/>
-        <ellipse cx="24" cy="26" rx="7.5" ry="8.5" fill="#fff" stroke="none"/>
-        <circle cx="24" cy="15.5" r="4.6" fill="#fff" stroke="none"/>
-        <circle cx="22.3" cy="15" r="1.1" fill="#000" stroke="none"/><circle cx="25.7" cy="15" r="1.1" fill="#000" stroke="none"/>
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round" aria-label="CLOVV">
+        <path d="M17 19 10 11 3 13M16 24 7 22 2 26M17 29 9 34 6 42"/>
+        <path d="M31 19 38 11 45 13M32 24 41 22 46 26M31 29 39 34 42 42"/>
+        <path d="M18 16 21.5 31 24 23 26.5 31 30 16" stroke-width="3"/>
       </svg>
     </div>
 
@@ -772,39 +781,45 @@ details.grp .site-ur:first-of-type{border-top:0}
   </footer>
 
   <nav class="tabs menu" aria-label="Menu">
-    <button class="tab" type="button" data-open="presets" aria-expanded="false" title="Rychlé úkoly a konverzace">Úkoly</button>
-    <button class="tab" type="button" data-open="site" aria-expanded="false" title="Sociální sítě – co Tvor našel a co čeká na tvoje Odeslat">Sítě<span id="siteBadge" class="abadge" hidden>0</span></button>
-    <button class="tab" type="button" data-open="klony" aria-expanded="false" title="Klony – pro každou síť panáček a co tam dělá">Klony</button>
+    <button class="tab" type="button" data-open="presets" aria-expanded="false" title="Co se dnes stalo, co čeká na tvoje kliknutí a rychlé úkoly">Teď<span id="siteBadge" class="abadge" hidden>0</span></button>
+    <button class="tab" type="button" data-open="site" aria-expanded="false" title="Sítě a klony – každá síť se svým panáčkem, co tam dělá a co našel">Sítě a klony</button>
     <button class="tab" type="button" data-open="ucty" aria-expanded="false" title="Účty a propojení – sítě, e-mail, další weby (hesla jen v Klíčence)">Účty<span id="ucBadge" class="abadge" hidden>0</span></button>
     <button class="tab" type="button" data-open="prefs" aria-expanded="false" title="Nastavení a co Tvor smí">Nastavení</button>
   </nav>
 
-  <section class="presets" aria-label="Předvolby">
+  <section class="presets" aria-label="Teď">
+    <div class="sec-h">Dnes</div>
+    <div class="ted-n" id="tedN">
+      <div><b id="tedKom">0</b>komentářů</div><div><b id="tedLaj">0</b>lajků</div><div><b id="tedSled">0</b>sledování</div><div><b id="tedOdp">0</b>odpovědí</div>
+    </div>
+    <div id="siteQ" class="site-q" hidden>
+      <div class="sec-h site-h"><span>Ke schválení</span><span id="siteQn"></span></div>
+      <div id="siteQL"></div>
+    </div>
+    <div class="sec-h">Rychle pro tvůj byznys</div>
+    <div class="chips">
+      <button class="chip" type="button" data-task="Projdi můj e-mail a připrav odpovědi na nové poptávky. Nic neodesílej – dej mi je ke schválení.">Odpověz na poptávky</button>
+      <button class="chip" type="button" data-task="Napiš návrh příspěvku na Facebook a Instagram o tom, co nabízím. Nic nezveřejňuj – dej mi ho ke schválení.">Napiš příspěvek</button>
+      <button class="chip" type="button" data-task="Najdi 10 lidí nebo firem, které teď řeší to, co nabízím, a dej mi seznam s odkazy a proč.">Najdi 10 zájemců</button>
+      <button class="chip" type="button" data-do="uklid">Uklidit plochu</button>
+      <button class="chip" type="button" data-fill="">Vlastní úkol…</button>
+    </div>
+    <div id="tedDop" class="ted-dop" hidden></div>
     <div class="qa-row">
-      <button class="act qa" type="button" data-act="uklid">Uklidit plochu</button>
       <button class="act qa" type="button" data-act="learn">Uč se</button>
       <button class="qa qa-chat" type="button" id="openChat" hidden>Konverzace ›</button>
-    </div>
-    <div class="sec-h">Rychlé úkoly</div>
-    <div class="chips">
-      <button class="chip" type="button" data-task="Shrň mi nejdůležitější zprávy dne v Česku (5 bodů se zdroji).">Zprávy dne</button>
-      <button class="chip" type="button" data-task="Jaké bude dnes a zítra počasí v Praze? Krátce, se zdrojem.">Počasí</button>
-      <button class="chip" type="button" data-task="Co mám teď na obrazovce? Krátce popiš.">Co vidíš?</button>
-      <button class="chip" type="button" data-task="Kdo má dnes svátek a co zajímavého se dnes stalo v historii? Krátce.">Dnešek</button>
-      <button class="chip" type="button" data-fill="Najdi na Macu soubor ">Najdi soubor…</button>
-      <button class="chip" type="button" data-fill="Najdi na webu ">Najdi na webu…</button>
-      <button class="chip" type="button" data-fill="Podle videa: ">Podle videa…</button>
-      <button class="chip" type="button" data-link="shop">Obchod</button>
     </div>
   </section>
 
   <section class="prefs" aria-label="Nastavení pavouka">
     <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="true"><span>Nabídnout úklid po spuštění<small>ukáže plán a zeptá se</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="mys_po_kliku" aria-checked="true"><span>Myš jen po kliknutí na Tvora<small>klikneš na něj → za 3 s si ji vezme · pohneš myší → pustí ji</small></span><i class="sw"></i></div>
+    <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – vzhled hlavního Tvora…<small>klony mají panáčky v Sítích a klonech</small></span><i class="go">›</i></div>
+    <details class="pokr"><summary>Pokročilé</summary>
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
-    <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – vzhled hlavního Tvora…<small>klony mají panáčky v Klonech</small></span><i class="go">›</i></div>
+    </details>
   </section>
 
   <section class="prefs prefs2" aria-label="Co tvor smí">
@@ -835,7 +850,7 @@ details.grp .site-ur:first-of-type{border-top:0}
   <section class="site" aria-label="Sociální sítě">
     <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
     <p id="siteN" class="site-n">Tvor projde sítě a připraví komentáře a odpovědi. Ven jdou až po tvém Odeslat. Esc ho zastaví.</p>
-    <p id="siteSum" class="site-sum" role="button" tabindex="0" title="Upravit v Klonech"></p>
+    <p id="siteSum" class="site-sum" role="button" tabindex="0" title="Nastavit v Klonech níže"></p>
     <div id="siteC" class="site-c" role="group" aria-label="Co Tvor na sítích dělá">
       <span class="site-cl">dělá</span>
       <button class="site-tg" type="button" data-co="komentovat" aria-pressed="false" title="Komentuje cizí příspěvky z oboru">Komentuje</button>
@@ -851,10 +866,6 @@ details.grp .site-ur:first-of-type{border-top:0}
       <button class="site-tg" type="button" data-co="tiktok" aria-pressed="false">TikTok</button>
     </div>
     <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
-    <div id="siteQ" class="site-q" hidden>
-      <div class="sec-h site-h"><span>K odeslání</span><span id="siteQn"></span></div>
-      <div id="siteQL"></div>
-    </div>
     <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
     <div id="siteL" class="site-l" role="log" aria-live="polite"></div>
     <p id="siteE" class="site-e">Zatím nic. Co najde a napíše, se bude skládat sem.</p>
@@ -862,14 +873,14 @@ details.grp .site-ur:first-of-type{border-top:0}
 
   <section class="site klony" aria-label="Klony">
     <div class="site-top"><span>Klony</span><button id="siteKlony" class="site-tg kl-all" type="button" aria-pressed="false" title="Každá síť ve vlastním okně Chromu najednou">Najednou ve vlastních oknech</button></div>
-    <p class="site-n">Každá síť má svého klona: vlastní okno, vlastního panáčka a vlastní práci. Ven nic nejde bez tvého Odeslat.</p>
+    <p class="site-n">Každá síť má svého klona s vlastním oknem a panáčkem.</p>
     <div id="klL"></div>
     <p id="klE" class="site-e">Načítám…</p>
   </section>
 
   <section class="site ucty" aria-label="Účty a propojení">
     <div class="site-top"><span>Účty a propojení</span><span id="siteUs" class="site-acc"></span></div>
-    <p class="site-n">Hesla jen v Klíčence tohoto Macu. Hesla z prohlížečů Tvor nikdy nečte. Google, banky a kódy z SMS: „Přihlásit v okně“ – přihlásíš se sám v Tvorově Chromu a on si to zapamatuje.</p>
+    <p class="site-n">Hesla jen v Klíčence tohoto Macu. Tvor je nikdy nečte z prohlížeče.</p>
     <div id="ucDop" class="uc-dop" hidden></div>
     <div id="siteUL"></div>
     <details id="ucAdd" class="site-u">
@@ -1556,6 +1567,8 @@ details.grp .site-ur:first-of-type{border-top:0}
     $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi || m.lajku) ? [
       pocet(m.komentaru, 'komentář', 'komentáře', 'komentářů'), m.odpovedi ? pocet(m.odpovedi, 'odpověď', 'odpovědi', 'odpovědí') : '', m.lajku ? pocet(m.lajku, 'lajk', 'lajky', 'lajků') : '',
       m.nalezu ? pocet(m.nalezu, 'nález', 'nálezy', 'nálezů') : '', pocet(m.uctu, 'účet', 'účty', 'účtů')].filter(Boolean).join(' · ') : '';
+    $('tedKom').textContent = String(m.dnes || 0); $('tedLaj').textContent = String(m.lajk || 0);
+    $('tedSled').textContent = String(m.sled || 0); $('tedOdp').textContent = String(m.odp || 0);
     var badge = $('siteBadge'), n = cq || ((m.dnes || 0) + (m.sled || 0) + (m.lajk || 0) + (m.odp || 0));
     badge.textContent = String(n); badge.hidden = !(on || n); badge.classList.toggle('hot', !!cq);
     badge.title = cq ? 'Čeká na tvoje Odeslat' : 'Dnešní práce';
@@ -1694,6 +1707,21 @@ details.grp .site-ur:first-of-type{border-top:0}
       }
       dd.appendChild(r);
     });
+    var td = $('tedDop'); td.textContent = '';      // na Teď jen 3 nejdůležitější, celé v Účtech
+    var chybi = d.polozky.filter(function (x) { return !x.hotovo; }).slice(0, 3);
+    td.hidden = !chybi.length;
+    if (chybi.length) {
+      var th = el('div', 'sec-h site-h'); th.appendChild(el('span', '', 'Co ještě chybí'));
+      var tl = el('button', 'lnk', 'Vše v Účtech ›'); tl.type = 'button';
+      tl.addEventListener('click', function () { openPart('ucty', true); });
+      th.appendChild(tl); td.appendChild(th);
+      chybi.forEach(function (it) {
+        var r = el('div', 'uc-di'); r.appendChild(el('i', '', '○')); r.appendChild(el('span', '', oneLine(it.text, 70)));
+        var b = el('button', 'site-tg', it.akce && it.akce.info ? 'Doplnit' : it.akce && it.akce.open === 'klony' ? 'Zapnout' : it.akce && it.akce.open === 'obchod' ? 'Vyplnit' : 'Připojit');
+        b.type = 'button'; b.addEventListener('click', function () { openPart('ucty', true); });
+        r.appendChild(b); td.appendChild(r);
+      });
+    }
     var miss = d.celkem - d.hotovo;
     badge.textContent = String(miss); badge.hidden = !miss; badge.title = 'Pro tvůj typ podnikání ještě chybí ' + miss;
   }
@@ -1789,7 +1817,7 @@ details.grp .site-ur:first-of-type{border-top:0}
     var ss = $('siteSum'); ss.textContent = '';
     ss.appendChild(el('b', '', sum.length ? sum.join(' · ') : 'Žádná síť není zapnutá'));
     ss.appendChild(txt(m.klony ? ' · klony najednou' : ' · jeden Tvor postupně'));
-    ss.appendChild(txt('  › upravit v Klonech'));
+    ss.appendChild(txt('  › nastavit níže'));
   }
   $('siteSum').addEventListener('click', function () { openPart('klony', true); });
   function siteQueue(xs) {
@@ -1949,9 +1977,10 @@ details.grp .site-ur:first-of-type{border-top:0}
   Array.prototype.forEach.call(document.querySelectorAll('.act'), function (b) {
     b.addEventListener('click', function () { act(b.getAttribute('data-act')); });
   });
-  Array.prototype.forEach.call(document.querySelectorAll('.chip:not([data-link])'), function (b) {
+  Array.prototype.forEach.call(document.querySelectorAll('.chip:not([data-link]):not(.act)'), function (b) {
     b.addEventListener('click', function () {
-      var task = b.getAttribute('data-task'), fill = b.getAttribute('data-fill');
+      var task = b.getAttribute('data-task'), fill = b.getAttribute('data-fill'), d0 = b.getAttribute('data-do');
+      if (d0) { act(d0); return; }
       if (task) {
         if (S.busy || S.computer || S.keyMode) return;
         fresh(); S.busy = true; post({ task: task }); render(); return;
@@ -2008,6 +2037,11 @@ details.grp .site-ur:first-of-type{border-top:0}
     b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
   function openPart(name, on) {
+    if (name === 'klony') {                 // klony jsou teď v záložce Sítě a klony
+      openPart('site', true);
+      setTimeout(function () { var k = document.querySelector('section.klony'); if (k) k.scrollIntoView({ block: 'start' }); }, 30);
+      return;
+    }
     var cls = 'open-' + name, tab = document.querySelector('.tab[data-open=' + name + ']');
     if (on == null) on = !den.classList.contains(cls);
     if (on) { ['presets', 'prefs', 'site', 'klony', 'ucty'].forEach(function (p) { if (p !== name) den.classList.remove('open-' + p); }); if (name !== 'chat') den.classList.remove('open-chat'); }
@@ -2152,6 +2186,10 @@ details.grp .site-ur:first-of-type{border-top:0}
   } };
   grow(); render(); focusInput();
   post({ ready: true });
+  setTimeout(function () {                // Teď hned s daty: dnešek, ke schválení, co chybí
+    post({ social: { action: 'refresh' } }); post({ ucty: { action: 'nacti' } });
+    if (!/\bopen-(presets|site|ucty|prefs|chat)\b/.test(den.className)) openPart('presets', true);
+  }, 400);
 })();
 </script>
 </body>
