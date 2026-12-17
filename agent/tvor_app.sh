@@ -27,9 +27,40 @@ if [ -f "$DIR/icon.png" ]; then
   done
   iconutil -c icns "$ICONSET" -o "$TMP/Contents/Resources/applet.icns" 2>/dev/null || true
 fi
-# otisk = skript + ikona: když se změní jedno z nich, aplikace se vyrobí znovu
-{ printf '%s\n' "$SCRIPT"; [ -f "$DIR/icon.png" ] && shasum "$DIR/icon.png" | cut -c1-40; } > "$TMP/Contents/Resources/tvor-src.txt"
-codesign --force --deep -s - "$TMP" >/dev/null 2>&1 || true
+# Stálý podpis: místní certifikát „Tvor (mistni)“ v Klíčence (vyrobí se jednou).  macOS pak pozná, že nová
+# Tvor.app je pořád ten samý Tvor, a nechá jí Zpřístupnění i Záznam obrazovky.  Ad-hoc podpis („-“) se
+# mění s každou přestavbou → macOS povolení zapomene.  Když místní certifikát nejde, zůstane ad-hoc.
+IDENT="Tvor (mistni)"
+if ! security find-certificate -c "$IDENT" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1; then
+  CT="$(mktemp -d)"
+  cat > "$CT/c.cnf" <<CNF
+[req]
+distinguished_name=dn
+x509_extensions=ext
+prompt=no
+[dn]
+CN=$IDENT
+[ext]
+basicConstraints=critical,CA:false
+keyUsage=critical,digitalSignature
+extendedKeyUsage=critical,codeSigning
+CNF
+  if openssl req -x509 -newkey rsa:2048 -nodes -days 7300 -keyout "$CT/k.pem" -out "$CT/c.pem" -config "$CT/c.cnf" >/dev/null 2>&1 \
+     && openssl pkcs12 -export -inkey "$CT/k.pem" -in "$CT/c.pem" -out "$CT/t.p12" -passout pass:tvor \
+          $(openssl version | grep -q "^OpenSSL 3" && echo -legacy) >/dev/null 2>&1 \
+     && security import "$CT/t.p12" -k "$HOME/Library/Keychains/login.keychain-db" -P tvor -T /usr/bin/codesign >/dev/null 2>&1; then
+    echo "✅ Místní podpis Tvora vytvořen"
+  fi
+  rm -rf "$CT"
+fi
+SIG="-"
+security find-certificate -c "$IDENT" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1 && SIG="$IDENT"
+# otisk = skript + ikona + podpis: když se změní něco z toho, aplikace se vyrobí znovu
+{ printf '%s\n' "$SCRIPT"; [ -f "$DIR/icon.png" ] && shasum "$DIR/icon.png" | cut -c1-40; echo "podpis $SIG"; } \
+  > "$TMP/Contents/Resources/tvor-src.txt"
+if ! codesign --force --deep -s "$SIG" "$TMP" >/dev/null 2>&1; then
+  codesign --force --deep -s - "$TMP" >/dev/null 2>&1 || true
+fi
 
 # stejná aplikace jako minule = nic neměnit (jinak by macOS povolení zapomněl)
 same=0
