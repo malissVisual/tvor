@@ -1937,7 +1937,7 @@ def nastaveni_uloz(klic, hodnota):
         report("nastaveni")
 
 
-NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": True, "pruhledny": True}
+NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True}
 
 
 def nastaveni_vse():
@@ -2734,9 +2734,9 @@ class Overlay:
         pa = getattr(self, "_press_at", None)
         if now - getattr(self, "_vyber_chk", 0.0) > 2.0:
             self._vyber_chk = now
-            self._vyber_on = nastaveni_bool("chyta_vyber", True)
+            self._vyber_on = nastaveni_bool("chyta_vyber", False)
             self._pruh_on = nastaveni_bool("pruhledny", True)
-        if (self._torcka_on and getattr(self, "_vyber_on", True) and pa and user and not busy and sim.task is None
+        if (self._torcka_on and getattr(self, "_vyber_on", False) and pa and user and not busy and sim.task is None
                 and math.hypot(mx - pa[0], my - pa[1]) > 14.0):
             sim.set_selection(pa[0], pa[1], mx, my)
         else:

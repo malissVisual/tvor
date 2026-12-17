@@ -457,7 +457,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   <section class="prefs" aria-label="Nastavení pavouka">
     <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="true"><span>Uklidit plochu po spuštění</span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
-    <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="true"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
   </section>
 
