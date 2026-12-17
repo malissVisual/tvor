@@ -71,4 +71,5 @@ def test_trigon_shards_reach_the_task_tip_and_move_smoothly():
             worst = max(worst, max(math.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(paint.free, prev)))
         prev = list(paint.free)
     assert reached > 30
-    assert worst < 20.0, worst          # px per frame at 60 fps: the free shards glide, never jump
+    # px per frame at 60 fps: the free shards glide behind the body, never jump (scales with the walk speed)
+    assert worst < 20.0 * sc.WALK_SPEED / 650.0, worst
