@@ -1208,13 +1208,21 @@ class Extra:
             return None, "NE – potřebuju odkaz přímo na příspěvek, ne na stránku nebo profil. " + JAK_ODKAZ
         return url, None
 
-    def handle(self, name, args, spider):
-        args = args if isinstance(args, dict) else {}
+    def preruseni(self):
+        """Před KAŽDÝM nástrojem kola (i open_url, web_search, open_app, finish): síť varovala nebo majitel sáhl
+        na klávesnici / myš → kolo končí hned (vrátí důvod), jinak None."""
         if self.varovani:
             return STOP_VAROVANI
         if self.majitel or self.vstup() > self.od:    # majitel sáhl na klávesnici / myš → hned konec kola
             self.majitel = True
             return STOP_MAJITEL
+        return None
+
+    def handle(self, name, args, spider):
+        args = args if isinstance(args, dict) else {}
+        stop = self.preruseni()
+        if stop:
+            return stop
         var = "" if name == "sit_varovani" else self._varovani()
         if var:                              # na stránce je varování sítě → hned konec práce
             self.varovani = True

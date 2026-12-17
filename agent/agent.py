@@ -4253,6 +4253,20 @@ def ask_result(ans):
 
 
 MAX_FINISH_CHECKS = 2
+
+
+def kolo_preruseno(extra, hlidat=False):
+    """Kolo SÍTĚ má skončit hned: síť varovala nebo majitel pracuje na Macu → důvod pro odpověď, jinak None.
+    hlidat=True se navíc podívá, jestli majitel mezitím nesáhl na klávesnici / myš (extra.preruseni)."""
+    if extra is None:
+        return None
+    if hlidat and hasattr(extra, "preruseni"):
+        extra.preruseni()
+    if getattr(extra, "varovani", False):
+        return "Kolo jsem přerušil – síť ukázala varování."
+    if getattr(extra, "majitel", False):
+        return "Kolo jsem přerušil – pracuješ na Macu."
+    return None
 _URL_RX = re.compile(r"https?://[^\s<>()\"']+")
 _FILE_RX = re.compile(r"(?:~|/Users|/Volumes|/tmp|/private)/[^\s<>\"']+")
 _SEEN_RX = re.compile(r"vid[ií]m|je vid[eě]t|zobrazen|na obrazovce|zve[rř]ejn[eě]n|ulo[zž]en|zaps[aá]n|odesl[aá]n|"
@@ -4378,6 +4392,10 @@ def _run_task(client, spider, task, history=None, extra=None):
         except Exception as e:
             dlog("[safari] volba:", repr(e)[:200])
         for step in range(1, max_steps + 1):
+            why = kolo_preruseno(extra, hlidat=True)
+            if why:                                # SÍTĚ: majitel sáhl na Mac / síť varovala → ani se neptat modelu
+                dlog("SÍTĚ:", why)
+                return {"task": task, "answer": why, "sources": [], "visited": visited}
             spider.mood("focused")
             spider.note("Přemýšlím…")              # bez bubliny – tvor má nad hlavou tři tečky
             spider.thinking(True)                 # tvor mezitím nestojí: rozhlíží se, ťuká, přechází
@@ -4393,6 +4411,12 @@ def _run_task(client, spider, task, history=None, extra=None):
                     spider.note(block.text.strip()[:160])
                 elif block.type == "tool_use":
                     name, args = block.name, block.input or {}
+                    stop = extra.preruseni() if extra is not None and hasattr(extra, "preruseni") else None
+                    if stop:
+                        # SÍTĚ: majitel pracuje / síť varovala → žádný další nástroj (ani open_url, open_app, nové
+                        # okno Safari) a žádné odmítání finish; kolo skončí hned za touhle dávkou
+                        tool_results.append({"type": "tool_result", "tool_use_id": block.id, "content": stop})
+                        continue
                     prodej.udalost(name, args)            # natáčení ukázky: co se kdy dělo (pro střih)
                     if (name == "finish" and dozor is not None and dozor_stop < 3 and step < max_steps
                             and (dozor.open or (dozor.aktivni() and spider.trace))):
@@ -4563,10 +4587,8 @@ def _run_task(client, spider, task, history=None, extra=None):
                     text = ("Odpověď se nevešla do limitu – zkus úkol zúžit (nebo zvyš SPIDER_MAX_TOKENS)."
                             if why == "max_tokens" else "Pavouk se vrátil bez odpovědi – zkus to prosím znovu.")
                 return {"task": task, "answer": text, "sources": [], "visited": visited}
-            if extra is not None and (getattr(extra, "majitel", False) or getattr(extra, "varovani", False)):
-                # majitel začal pracovat / síť varovala → konec hned, model už nic dalšího nezkouší (ani web_search)
-                why = ("Kolo jsem přerušil – síť ukázala varování." if getattr(extra, "varovani", False)
-                       else "Kolo jsem přerušil – pracuješ na Macu.")
+            why = kolo_preruseno(extra)
+            if why:   # majitel začal pracovat / síť varovala → konec hned, model už nic dalšího nezkouší (ani web_search)
                 dlog("SÍTĚ:", why)
                 return {"task": task, "answer": why, "sources": [], "visited": visited}
             if dozor is not None and dozor.kdy(spider.trace):   # trenér se dívá přes rameno (každých ~10 s)
