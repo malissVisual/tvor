@@ -2140,7 +2140,13 @@ class Overlay:
                 self._focus_at = []                    # Doupě se neotevírá samo – Tvor čeká v liště
                 self.panel.win.orderOut_(None)
                 import uklid
-                if uklid.zapnuto():
+                tichy = "/tmp/tvor-bez-uklidu"         # restart kvůli aktualizaci: majitelova okna nechat být
+                if os.path.exists(tichy):
+                    try:
+                        os.remove(tichy)
+                    except OSError:
+                        pass
+                elif uklid.zapnuto():
                     self.uklid_plochy(delay=2.5)       # „pořádný“ Tvor: po startu srovná plochu
             except Exception:
                 report("menubar")
