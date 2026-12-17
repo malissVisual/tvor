@@ -276,10 +276,12 @@ def prune_images(messages, keep=3):
 class Executor:
     """Provádí akce computer use na skutečné ploše – vždy přes Policy, s chapadlem napřed.
 
-    visual_cb(kind, x, y, **volitelně)    kind ∈ move | click | drag | scroll | type; souřadnice = body
+    visual_cb(kind, x, y, **volitelně)    kind ∈ move | click | drag | scroll | type | look; souřadnice = body
         obrazovky (top-left, stejné jako overlay). Vrátí se, až chapadlo dorazilo / ťuklo. Volitelné údaje
         dostane jen callback, který je ve signatuře přijímá: to=(x2, y2) (drag), direction + amount (scroll),
         text (type/key).
+        look = jen se dívá: rect=(x, y, w, h) v bodech (zvětšená oblast, prvek před klikem) – svítící rámeček,
+        nečeká se na nic.
     confirm_cb(question_cs) -> bool       zeptá se majitele (panel „Smí tvor: …?“ Ano/Ne). Chyba/None = Ne.
     stop_event                             threading.Event kill switche (default computer_agent.STOP).
     own_pids                               pid procesů tvora (overlay) – jejich okna jsou tabu.
@@ -658,6 +660,11 @@ class Executor:
         if kind in P.POINTER and pt is None and start is None:
             pt = self._safe(d.cursor_position)          # akce v místě kurzoru
         snap_note = None
+        look_rect = None                                # na co se tvor dívá (rámeček v overlayi), body obrazovky
+        if region is not None:
+            g = self.geometry
+            look_rect = (region[0] / g.sx, region[1] / g.sy, (region[2] - region[0]) / g.sx,
+                         (region[3] - region[1]) / g.sy)
         if pt is not None and name in ("left_click", "right_click", "double_click", "triple_click", "middle_click") \
                 and a.get("coordinate") is not None and getattr(d, "snap_to_control", None):
             # klik kousek vedle tlačítka/odkazu → na jeho střed; a vědět, na co se kliká
@@ -665,6 +672,9 @@ class Executor:
             if sn:
                 sx, sy, info, moved = sn
                 lab = _short(_label(info), 50) if info else ""
+                fr = info.get("frame") if isinstance(info, dict) else None
+                if isinstance(fr, (tuple, list)) and len(fr) == 4:
+                    look_rect = tuple(float(v) for v in fr)
                 if info and moved > 0.5:
                     pt = (sx, sy)
                     snap_note = "Klik posunut o %.0f bodů na střed prvku %s „%s“." % (
@@ -710,6 +720,8 @@ class Executor:
                         f"nebo úkol ukonči a vysvětli proč.", kind=name)
         if decision == P.CONFIRM:
             if self.point_before_confirm and p0 is not None and kind in P.POINTER:
+                if look_rect:
+                    self._visual("look", *p0, rect=look_rect)   # rámeček kolem prvku, na který se ptá
                 self._visual("move", *p0)               # chapadlo ukáže, kam chce sáhnout
             self._check_stop()
             ok = self._ask(f"Smí tvor {desc}?", reason)
@@ -733,11 +745,15 @@ class Executor:
                                                                               else "click")
             vpt = p0 if kind in P.POINTER else (self._last_point or self._safe(d.cursor_position))
             if vpt is not None:
+                if look_rect and vkind == "click":
+                    self._visual("look", *vpt, rect=look_rect)  # prvek, na který chapadlo sáhne, se rozsvítí
                 self._visual(vkind, *vpt, to=end, direction=a.get("scroll_direction"),
                              amount=a.get("scroll_amount") if kind == "scroll" else None,
                              text=a.get("text") if kind in P.KEYBOARD else None)
             self._check_stop()
 
+        if name == "zoom" and look_rect:                # oblast, kterou si tvor přibližuje (rámeček není ve snímku)
+            self._visual("look", look_rect[0] + look_rect[2] / 2.0, look_rect[1] + look_rect[3] / 2.0, rect=look_rect)
         result = self._perform(name, a, pt, start, end, mods, region)
         if kind in P.POINTER and p0 is not None:
             self._last_point = end or p0

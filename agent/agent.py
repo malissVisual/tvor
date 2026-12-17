@@ -53,6 +53,10 @@ import ucet  # noqa: E402
 import safari as SF  # noqa: E402
 import desktop as D  # noqa: E402
 import permissions  # noqa: E402
+try:                                    # vizuální vrstva (rámečky) je jen ozdoba – bez ní tvor pracuje dál
+    from src import visual_agent as VA  # noqa: E402
+except Exception:                       # pragma: no cover
+    VA = None
 
 load_dotenv(os.path.join(HERE, ".env"))
 load_dotenv()
@@ -1979,8 +1983,8 @@ SF_COOKIE_FIND_JS = (COOKIE_JS
              "if (!document.documentElement) return null;\n"
              "  const __mark = e => { document.querySelectorAll('[data-tvor-target]').forEach(x => x.removeAttribute('data-tvor-target'));\n"
              "    e.setAttribute('data-tvor-target', '1'); window.__tvorTarget = e; const r = e.getBoundingClientRect();\n"
-             "    return JSON.stringify({x: screenX + (outerWidth - innerWidth) / 2 + r.left + r.width / 2,\n"
-             "                           y: screenY + (outerHeight - innerHeight) + r.top + r.height / 2,\n"
+             "    const l = screenX + (outerWidth - innerWidth) / 2 + r.left, tp = screenY + (outerHeight - innerHeight) + r.top;\n"
+             "    return JSON.stringify({x: l + r.width / 2, y: tp + r.height / 2, l: l, tp: tp, w: r.width, h: r.height,\n"
              "                           t: (e.innerText || e.value || '').trim().slice(0, 40)}); };", 1)
     .replace("if (e && vis(e)) { e.click(); return s; }", "if (e && vis(e)) return __mark(e);", 1)
     .replace("if (b) { const t = txt(b); b.click(); return t; }", "if (b) return __mark(b);", 1))
@@ -1997,8 +2001,9 @@ SF_LINK_JS = r"""(function(cands){
   a.setAttribute('data-tvor-target', '1'); a.target = '_self';
   a.scrollIntoView({block: 'center'});
   const r = a.getBoundingClientRect();
-  return JSON.stringify({x: screenX + (outerWidth - innerWidth) / 2 + r.left + Math.min(r.width / 2, 80),
-                         y: screenY + (outerHeight - innerHeight) + r.top + r.height / 2});
+  const l = screenX + (outerWidth - innerWidth) / 2 + r.left, tp = screenY + (outerHeight - innerHeight) + r.top;
+  return JSON.stringify({x: l + Math.min(r.width / 2, 80), y: tp + r.height / 2,
+                         l: l, tp: tp, w: r.width, h: r.height});
 })(%s)"""
 
 SF_KEY_JS = r"""(function(words, i){
@@ -2022,6 +2027,17 @@ SF_KEY_JS = r"""(function(words, i){
                          x: screenX + (outerWidth - innerWidth) / 2 + r.left + Math.min(r.width * 0.2, 60),
                          y: screenY + (outerHeight - innerHeight) + innerHeight / 2, text: e.innerText.trim().slice(0, 600)});
 })(%s, %d)"""
+
+
+def js_rect(pt, pad=4.0):
+    """Rámeček prvku z bodu, který vrátil JavaScript ve stránce ({l, tp, w, h} v bodech obrazovky) | None."""
+    try:
+        l, t, w, h = (float(pt[k]) for k in ("l", "tp", "w", "h"))
+    except (KeyError, TypeError, ValueError):
+        return None
+    if w <= 0 or h <= 0:
+        return None
+    return l - pad, t - pad * 0.75, w + 2 * pad, h + 1.5 * pad
 
 
 def norm_url(u):
@@ -2918,6 +2934,7 @@ class Spider:
             return False
         self.say("Cookies pryč: %s" % (pt.get("t") or "zavřít"))
         if self._sf_shown(sf):
+            look(self.overlay, js_rect(pt), 1.4)                # tlačítko, na které chapadlo sáhne
             self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(SF_CLICK_MARKED_JS))
         else:
             sf.js(SF_CLICK_MARKED_JS)
@@ -2941,6 +2958,7 @@ class Spider:
         js_click = ("(function(){var a=document.querySelector('[data-tvor-target]');"
                     "if(a){a.click();return 1}return 0})()")
         if self._sf_shown(sf):
+            look(self.overlay, js_rect(pt), 1.4)                # odkaz, na který tvor klikne
             self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(js_click))
         else:
             sf.js(js_click)
@@ -3091,6 +3109,14 @@ class Spider:
             self.say("Tahle stránka neexistuje (404)")
             return NOT_FOUND_TEXT % (now_url or url)
         self.say(f"Čtu: {title[:80] or url[:80]}")
+        if self.overlay.on and self._sf_shown(sf):              # stránka, kterou tvor právě čte
+            try:
+                x, y, w, h = sf.rect()
+                look(self.overlay, (x + 3, y + 3, w - 6, h - 6), 2.2)
+            except (Stop, SF.NotAllowed):
+                raise
+            except Exception:
+                pass
         text = SF.clean_text(raw, PAGE_CHARS)
         keys = self._sf_key_passages(sf)                       # jde rovnou k tomu podstatnému, nejezdí celou stránku
         self.stash(title or url, now_url or url, "\n\n".join(keys) if keys else text, kind="read")
@@ -3529,6 +3555,7 @@ class Spider:
             return
         if rect:
             x, y, w, h = rect
+            look(self.overlay, rect, 0.5 * len(spots) + 1.0)     # okno, které tvor prohledává
         else:                                     # okno neznáme → střed obrazovky
             sw, sh = self.overlay.screen or (1440, 900)
             x, y, w, h = sw * 0.25, sh * 0.2, sw * 0.5, sh * 0.5
@@ -3852,14 +3879,36 @@ PAUSER = PauseControl()
 # ====================================================================================
 #  Ovládání plochy: chapadlo napřed (visual_cb) a psaní chapadly (VisibleDesktop)
 # ====================================================================================
+RAMECKY = os.getenv("TVOR_RAMECKY", "1").strip().lower() not in ("0", "off", "ne", "false", "no")
+
+
+def look(ov, rect, dur=None):
+    """Svítící rámeček kolem toho, na co se tvor právě dívá (visual_agent → povel overlaye 'highlight').
+    rect = (x, y, w, h) v bodech obrazovky. Nečeká, nic neklikne; TVOR_RAMECKY=0 rámečky vypne."""
+    if VA is None or not RAMECKY or not rect or ov is None or not getattr(ov, "on", False):
+        return False
+    try:
+        x, y, w, h = (float(v) for v in rect)
+        if not all(math.isfinite(v) for v in (x, y, w, h)) or w < 4 or h < 4:
+            return False
+        return VA.Visual(ov, log=None).focus_area(x, y, w, h, duration=dur)
+    except Exception:
+        return False
+
+
 def make_visual_cb(ov, state=None):
     """computer_agent.Executor volá visual_cb(kind, x, y, …) PŘED každou skutečnou akcí a akci provede, až se
     vrátí: klik/tažení → vrátí se v okamžiku ťuknutí chapadla přesně do (x, y); skrol → na začátku tahu;
     pohyb → chapadlo dojde k cíli. 'type' (i klávesové zkratky) jen zapamatuje místo kurzoru textu – samotné
-    psaní chapadly dělá VisibleDesktop.type_text (Executor po visual_cb volá desktop.type_text)."""
+    psaní chapadly dělá VisibleDesktop.type_text (Executor po visual_cb volá desktop.type_text).
+    'look' (rect = zvětšená oblast / prvek před klikem) jen rozsvítí rámeček a hned se vrátí."""
     state = state if state is not None else {}
 
-    def visual(kind, x, y, to=None, direction=None, amount=None, text=None):
+    def visual(kind, x, y, to=None, direction=None, amount=None, text=None, rect=None):
+        if kind == "look":
+            if rect and not _stopping():
+                look(ov, rect)
+            return
         if kind in ("type", "click", "drag"):
             state["caret"] = (float(x), float(y))       # psát se bude tam, kam se naposledy klepalo
         if kind == "type" or not ov.on or _stopping():

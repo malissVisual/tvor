@@ -1175,7 +1175,8 @@ class MacDesktop:
 
     def snap_to_control(self, x, y, radius=14.0):
         """Klik „vedle“: když v (x, y) není tlačítko/odkaz/pole, ale kousek vedle ano, vrátí střed toho prvku.
-        → (x, y, info | None, posun v bodech).  Bez Zpřístupnění vrací bod beze změny."""
+        → (x, y, info | None, posun v bodech); info["frame"] = rámeček prvku (x, y, w, h v bodech).
+        Bez Zpřístupnění vrací bod beze změny."""
         w = self.window_at(x, y)
         root = self._app_element(w["pid"]) if w else None
         if not root:
@@ -1184,6 +1185,7 @@ class MacDesktop:
             hit = self._actionable_el(root, x, y)
             if hit:
                 info, fr = hit
+                info["frame"] = tuple(float(v) for v in fr)  # rámeček prvku (body) – tvor ho před klikem zvýrazní
                 return x, y, info, 0.0                      # trefa – střed nevnucujeme (pole s textem apod.)
             for r in (radius / 3.0, 2 * radius / 3.0, radius):
                 for k in range(8):
@@ -1192,6 +1194,7 @@ class MacDesktop:
                     hit = self._actionable_el(root, px, py)
                     if hit:
                         info, (fx, fy, fw, fh) = hit
+                        info["frame"] = (float(fx), float(fy), float(fw), float(fh))
                         cx, cy = fx + fw / 2.0, fy + fh / 2.0
                         return cx, cy, info, math.hypot(cx - x, cy - y)
             return x, y, None, 0.0
