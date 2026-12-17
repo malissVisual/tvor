@@ -263,7 +263,7 @@ def tools_for(policy=None):
     out.append(by["ask_user"])
     out.append(by["finish"])
     if JEN_OBRAZOVKA[0] and pol.can_see:            # trénink: jen očima a myší jako člověk, žádné čtení na pozadí
-        out = [t for t in out if t["name"] in ("use_computer", "open_app", "list_apps", "ask_user", "finish")]
+        out = [t for t in out if t["name"] in ("use_computer", "open_app", "list_apps", "finish")]   # bez ask_user: nikdo neodpoví
     return out
 
 
