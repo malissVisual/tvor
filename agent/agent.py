@@ -5484,7 +5484,7 @@ class App:
             if k == "prihlasit" and chrome is not None and trezor.login(s_):
                 pozn.append("%s: přihlásím se sám (údaje z Účtů)." % jm)
             elif k == "prihlasit" and chrome is not None:
-                pozn.append("%s: nejsi přihlášený. Ulož si přihlášení v SÍTĚ → Účty a příště se přihlásím sám. "
+                pozn.append("%s: nejsi přihlášený. Ulož si přihlášení v menu Účty a příště se přihlásím sám. "
                             "Teď se můžeš přihlásit v okně klona, počká na tebe %d minut."
                             % (jm, KL.CEKAT_PRIHLASENI_S // 60))
             elif k == "safari" and chrome is not None:
@@ -5585,7 +5585,7 @@ class App:
             KL.ohlas_klona(klon, "✓ přihlášeno")
             return True
         veta = {"overeni": "%s chce ověření (kód nebo captcha) – dokonči ho v okně klona, pak pokračuju sám.",
-                "spatne": "%s nevzal jméno nebo heslo z Účtů – oprav je v SÍTĚ → Účty. Znovu to sám zkoušet "
+                "spatne": "%s nevzal jméno nebo heslo z Účtů – oprav je v menu Účty. Znovu to sám zkoušet "
                           "nebudu (ať síť účet nezamkne).",
                 "formular": "%s: přihlašovací formulář jsem nenašel – přihlas se prosím v okně klona.",
                 }.get(vysl, "%s: přihlášení nevyšlo – dokonči ho prosím v okně klona.")

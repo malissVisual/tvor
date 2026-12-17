@@ -1,6 +1,6 @@
 # -*- coding: utf-8 -*-
 """
-trezor.py – přihlašovací údaje k sítím, které majitel zadal v Tvorovi (SÍTĚ → Účty).
+trezor.py – přihlašovací údaje k sítím, které majitel zadal v Tvorovi (menu Účty).
 
 Ukládají se jen do Klíčenky macOS (položka „Tvor – účty“, účet = síť), nikdy do souboru, do repozitáře ani do logu.
 Tvor je potřebuje jen v okamžiku, kdy klon píše přihlášení do svého okna Chrome (klony.prihlas_sam).  Hesla
