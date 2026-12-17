@@ -5044,12 +5044,34 @@ class App:
                 pass
             self._esc = None
 
+    def _aktualizace_tik(self):
+        """Sám se aktualizuje z GitHubu, když nic nedělá a majitel nesahá na Mac (aktualizace.py)."""
+        try:
+            import aktualizace
+            if aktualizace.tik(klid_s=socialni.klid_s(), bezi=bool(self.running)) != "restart":
+                return
+            try:
+                self.overlay.say("Mám novou verzi – hned jsem zpátky.", for_=3.0)
+            except Exception:
+                pass
+            aktualizace.naplanuj_restart()
+            self.overlay.inbox.put({"quit": True})
+        except Exception as e:
+            dlog("[aktualizace]", repr(e)[:200])
+
     def _idle_tick(self):
+        if os.path.exists(UKAZ_DOUPE):                   # znovu dvojklik na Tvor.app = otevřít Doupě
+            try:
+                os.remove(UKAZ_DOUPE)
+            except OSError:
+                pass
+            self.overlay.send("panel", show=True)
         if self._mood_reset is not None and time.monotonic() >= self._mood_reset:
             self._mood_reset = None
             self.spider.mood("neutral")
         if getattr(self, "_ztlumeno", False):            # ✕ → Ztlumit: zapnutý, ale sám od sebe nic nedělá
             return
+        self._aktualizace_tik()
         # sám od sebe: po SAM_KAZDYCH_H hodinách klidu jedno sezení obchodníka (nápady, odpovědi, schválené zprávy)
         now = time.monotonic()
         if self.running or not hasattr(self, "_idle_since"):
@@ -6286,6 +6308,7 @@ def main():
 
 
 _ZAMEK = None
+UKAZ_DOUPE = os.path.join(os.path.expanduser("~"), ".tvor-ukaz-doupe")
 
 
 def jedina_instance(cesta=None):
@@ -6309,6 +6332,10 @@ def jedina_instance(cesta=None):
 
 if __name__ == "__main__":
     if not jedina_instance():
+        try:                                      # dvojklik na Tvor.app, když už běží → běžící Tvor otevře Doupě
+            open(UKAZ_DOUPE, "w").close()
+        except OSError:
+            pass
         print("🕷️  Tvor už běží – druhá kopie se nespouští.")
         sys.exit(0)
     main()

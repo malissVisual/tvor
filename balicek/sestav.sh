@@ -40,6 +40,9 @@ echo "• kód Tvora…"
 rsync -a --exclude '.venv' --exclude '.env' --exclude 'settings.json' --exclude 'doupe' --exclude '*.log' \
   --exclude '.tvor.pid' --exclude '__pycache__' "$ROOT/agent/" "$RES/agent/"
 cp "$ROOT/balicek/zavadec.py" "$RES/zavadec.py"
+SHA="${TVOR_SHA:-$(git -C "$ROOT" rev-parse HEAD 2>/dev/null || echo "")}"
+VETEV="${TVOR_VETEV:-$(git -C "$ROOT" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "")}"
+printf '{"sha": "%s", "cas": %s, "vetev": "%s"}\n' "$SHA" "$(date +%s)" "$VETEV" > "$RES/agent/.verze.json"
 
 echo "• spouštěč…"
 INC="$("$PY" -c 'import sysconfig;print(sysconfig.get_paths()["include"])')"

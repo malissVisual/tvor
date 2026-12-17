@@ -17,7 +17,18 @@ RES = os.path.dirname(os.path.abspath(__file__))
 SRC = os.path.join(RES, "agent")
 DATA = os.path.join(os.path.expanduser("~"), "Library", "Application Support", "Tvor")
 DEST = os.path.join(DATA, "agent")
-NIKDY = {".env", "settings.json", "doupe", ".venv", ".tvor.pid", "__pycache__"}
+NIKDY = {".env", "settings.json", "nastaveni.json", "doupe", "profil", ".venv", ".tvor.pid", "__pycache__",
+         ".verze.json"}
+
+
+def _cas(cesta):
+    """Čas verze kódu z .verze.json (zapisuje ho sestav.sh i aktualizace.py); 0 = neznámý."""
+    try:
+        import json
+        with open(os.path.join(cesta, ".verze.json"), encoding="utf-8") as f:
+            return float(json.load(f).get("cas") or 0)
+    except (OSError, ValueError):
+        return 0.0
 
 
 def zrcadli(src, dest):
@@ -53,9 +64,14 @@ def prohlizec():
 
 def main():
     os.makedirs(DATA, exist_ok=True)
-    zrcadli(SRC, DEST)
+    # kód z aplikace jen když je novější než ten, na který se Tvor mezitím sám aktualizoval z GitHubu
+    if not os.path.isdir(DEST) or _cas(SRC) >= _cas(DEST):
+        zrcadli(SRC, DEST)
+        if os.path.exists(os.path.join(SRC, ".verze.json")):
+            shutil.copy2(os.path.join(SRC, ".verze.json"), os.path.join(DEST, ".verze.json"))
     prohlizec()
     os.environ["TVOR_APP"] = "1"
+    os.environ["TVOR_BUNDLE"] = os.path.abspath(os.path.join(RES, "..", ".."))   # …/Tvor.app (restart po aktualizaci)
     os.environ.setdefault("TVOR_DATA", os.path.join(DEST, "doupe"))
     os.chdir(DEST)
     sys.path.insert(0, DEST)
