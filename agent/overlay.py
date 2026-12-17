@@ -1929,6 +1929,14 @@ class DenPanel(Panel):
             return
         if not self._den_ready:
             return
+        if m.get("klavesnice"):               # klik do pole: Doupě si vezme klávesnici (jinak píšeš do appky vepředu)
+            try:
+                self.activate()
+                self.win.makeKeyAndOrderFront_(None)
+                self.win.makeFirstResponder_(self.web)
+            except Exception:
+                report("klavesnice")
+            return
         if m.get("log") is not None:
             self._den_logs += 1
             if self._den_logs <= 5:
@@ -3086,6 +3094,7 @@ class Overlay:
                                       timeout=90.0) or ""
                     self.inq.put({"cmd": "plan", "dur": 0.1, "rects": [], "old": [], "hide": 0})
                     if not ans or ans.startswith("Nech"):
+                        done["nechano"] = True               # bez odpovědi se nic neuklízí (a nehlásí „uklizeno“)
                         return
                     if ans.startswith("Jen srovnat"):
                         steps = moves
@@ -3166,6 +3175,8 @@ class Overlay:
                     n = done["close"]
                     parts.append("zavřel %d %s" % (n, "složku" if n == 1 else "složky" if n < 5 else "složek"))
                 text = ("Uklizeno: " + ", ".join(parts) + "." if parts else "Plocha je uklizená.")
+                if done.get("nechano"):
+                    text, msg = "Plochu jsem nechal, jak je.", ""
                 self.inq.put({"cmd": "status", "text": (text + " " + msg) if msg else text})
         threading.Thread(target=run, daemon=True).start()
 

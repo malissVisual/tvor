@@ -158,5 +158,8 @@ src_ag = open(os.path.join(os.path.dirname(den_ui.__file__), "agent.py"), encodi
 ok('pv["schovany"] = "klony"' in src_ag and 'self.overlay.send("uhni")' in src_ag, "při přihlašování průvodce i Doupě uhnou")
 ok('"uhni"' in src_ov.split("PANEL_CMDS")[1][:400], "overlay zná povel uhni")
 
+ok(".den.has-feed .prefs" not in h, "Nastavení se ukáže i po výsledku úkolu")
+ok("klavesnice: true" in h and 'm.get("klavesnice")' in src_ov, "klik do pole Doupěte vezme klávesnici")
+ok('done["nechano"] = True' in src_ov, "bez odpovědi úklid nehlásí „uklizeno“")
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
