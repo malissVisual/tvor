@@ -624,6 +624,25 @@ except ImportError:
     _KL = None
 ok(SO.karta()["klony"] is (None if _KL is None else _KL.zapnute()), "přepínač Klony se ukáže, až Tvor klony umí")
 
+# ------------------------------------------------------------------------------- komentáře u sledovaných stránek
+fresh()
+z0 = SO.zadani(1, "facebook", ["komentovat"])
+ok("stránek, které už sledujeme" not in z0 and "30 dní" in z0, "bez sledovaných stránek: hledání; příspěvky do 30 dní")
+SO.zapis("sledovani", url="https://www.facebook.com/statekvaclavice", autor="Statek Václavice")
+SO.zapis("sledovani", url="https://www.facebook.com/search/pages/?q=kone", autor="z hledání")
+SO.zapis("sledovani", url="https://www.facebook.com/jezdectvi.tynec", autor="Týnec")
+z1 = SO.zadani(1, "facebook", ["komentovat"])
+ok(z1.index("stránek, které už sledujeme") < z1.index("search/posts") and "statekvaclavice" in z1
+   and "jezdectvi.tynec" in z1 and "search/pages" not in z1.split("když tam nic není")[0],
+   "sledované stránky jsou první zdroj příspěvků (bez adres hledání)")
+ok(len(SO.sledovane_stranky("facebook", 0, kolik=1)) == 1 and SO.sledovane_stranky("facebook", 0, kolik=1)
+   != SO.sledovane_stranky("facebook", 1, kolik=1), "pokaždé jiné sledované stránky")
+with open(SO.P("profil.md"), "w", encoding="utf-8") as f:
+    f.write(SO.DEFAULT_PROFIL.replace("Příspěvky z posledních 30 dní (čerstvější mají přednost) od lidí a stránek",
+                                      "Čerstvé příspěvky (do 14 dní) lidí a stránek"))
+ok("30 dní" in SO.profil() and "do 14 dní" not in SO.profil(), "starý výchozí profil: místo 14 dní 30 dní")
+
+
 # ------------------------------------------------------------------------------- Safari: žádná zbytečná okna
 import safari as SF
 

@@ -784,6 +784,10 @@ class Executor:
             ctx["own"] = bool(front and front.get("pid") in self.own_pids) or self._own_el(ctx["focused"])
         elif kind in P.POINTER and p0 is not None:
             app = self._safe(d.app_at, *p0)
+            if (self.yield_owner and self.target_app and front and self._is_target(front)
+                    and not (app and self._is_target(app))):
+                app = dict(front)    # pojistka výš ověřila (i hit-testem), že bod je v okně cílové aplikace –
+                #                      průhledné okno Docku přes obrazovku není „aplikace Dock“
             ctx["app"] = app or front
             ctx["own"] = bool(app and (app.get("own") or app.get("pid") in self.own_pids))
             ctx["window_title"] = (app or {}).get("window_title") or ""

@@ -187,6 +187,24 @@ def test_skutecny_dock_pod_pruhlednym_oknem_porad_blokuje():
     assert not desk.clicks
 
 
+class DeskDockScroll(DeskDockOverlay):
+    def scroll(self, x, y, direction, amount, mods=(), stop=None):
+        self.clicks.append(("scroll", round(x), round(y)))
+
+
+def test_posun_pod_pruhlednym_dockem_se_pise_jako_safari():
+    D.OWNER_INPUT[0] = 0.0
+    desk = DeskDockScroll()
+    log = []
+    ex = _ex(desk)
+    ex.log_cb = log.append
+    out = ex.execute({"action": "scroll", "coordinate": _xy(ex, 242, 303), "scroll_direction": "down"},
+                     screenshot_after=False)
+    assert not out.is_error, out.content
+    desc = " ".join(str(e.get("desc") or "") for e in log)
+    assert "Safari" in desc and "Dock" not in desc, desc
+
+
 # --- automatika se nezasekne na posouvání -------------------------------------------------------------------
 class DeskScroll(Desk):
     def __init__(self, hybe=True):

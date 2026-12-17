@@ -135,7 +135,7 @@ HalyTexas – plachtové haly pro farmy a firmy (kryté jízdárny, přístřeš
 pod střechou, zastřešení krmného žlabu). 25+ let v oboru, 200+ realizací v ČR a SK. Web halytexas.cz.
 
 ## Co hledat
-Čerstvé příspěvky (do 14 dní) lidí a stránek, kteří k nám tématem sedí: koně a jezdectví, chov skotu, psi a výcvik,
+Příspěvky z posledních 30 dní (čerstvější mají přednost) od lidí a stránek, kteří k nám tématem sedí: koně a jezdectví, chov skotu, psi a výcvik,
 farmy a statky, zvířata na farmě, traktory a stroje, seno a sláma, zima na farmě, pastviny a výběhy, stáje,
 farmářské stavby. Komentář nemusí být o halách – stačí, že je příspěvek z našeho světa.
 
@@ -362,7 +362,9 @@ def profil():
         with open(P("profil.md"), encoding="utf-8") as f:
             text = f.read().strip()
             if text:
-                return text
+                # výchozí text z dřívějška (majitel ho neměnil): „do 14 dní“ bylo moc přísné – skoro nic nenašel
+                return text.replace("Čerstvé příspěvky (do 14 dní) lidí a stránek",
+                                    "Příspěvky z posledních 30 dní (čerstvější mají přednost) od lidí a stránek")
     except OSError:
         pass
     os.makedirs(BASE, exist_ok=True)
@@ -1549,6 +1551,20 @@ def _drivejsi_navrhy():
     return "; ".join(xs[-8:]) or "zatím žádné"
 
 
+def sledovane_stranky(sit="facebook", i=0, kolik=3):
+    """Adresy účtů, které jsme po prověření začali sledovat (jen stránky účtů, ne hledání) – pokaždé jiné."""
+    xs = []
+    for z in historie():
+        u = str(z.get("url") or "")
+        if (z.get("druh") == "sledovani" and (z.get("sit") or "facebook") == sit and u.startswith("http")
+                and not je_hledani(u) and not je_prispevek(u) and u not in xs):
+            xs.append(u)
+    if len(xs) <= kolik:
+        return xs
+    j = i % len(xs)
+    return (xs[j:] + xs[:j])[:kolik]
+
+
 def zadani(k, sit="facebook", plan=None):
     sit = sit if sit in SITE else "facebook"
     plan = list(plan) if plan is not None else ["komentovat", "sledovat"]
@@ -1569,10 +1585,11 @@ def zadani(k, sit="facebook", plan=None):
             "Stížnost nebo cokoliv citlivého: nic nepřipravuj, jen sit_k_vyrizeni. Nejvýš %d odpovědí."
             % (kde, ODP_NA_KOLO))
     if "komentovat" in plan:
+        sled = sledovane_stranky(sit, i)
         if sit == "facebook":
             dotazy = [DOTAZY[(i + j) % len(DOTAZY)] for j in (0, 3)]
             hledej = ["nejnovější příspěvky pro „%s“: %s" % (d, NEJNOVEJSI % urllib.parse.quote(d)) for d in dotazy]
-            zdroje = [hledej[0], "feed skupin https://www.facebook.com/groups/feed/", hledej[1]]
+            zdroje = [hledej[0], hledej[1], "feed skupin https://www.facebook.com/groups/feed/"]
         elif sit == "instagram":
             tagy = [TAGY[(i + j) % len(TAGY)] for j in (0, 4, 9)]
             zdroje = ["příspěvky s #%s: %s" % (g, IG_TAG % g) for g in tagy]
@@ -1580,10 +1597,13 @@ def zadani(k, sit="facebook", plan=None):
             tagy = [TAGY[(i + j) % len(TAGY)] for j in (0, 5)]
             zdroje = ["videa s #%s: %s" % (g, TT_TAG % g) for g in tagy] + [
                 "hledání „%s“: %s" % (DOTAZY[i % len(DOTAZY)], TT_HLEDEJ % urllib.parse.quote(DOTAZY[i % len(DOTAZY)]))]
-        zacni = zdroje[k % len(zdroje)]
+        if sled:   # stránky, které jsme po prověření začali sledovat: jsou z oboru a přidávají – nejjistější zdroj
+            zdroje = ["nejnovější příspěvky stránek, které už sledujeme: %s" % " · ".join(sled)] + zdroje
+        zacni = zdroje[0] if sled else zdroje[k % len(zdroje)]
         kroky.append(
-            "KOMENTÁŘE: otevři %s (když tam nic není, zkus další: %s). Posouvej a čti příspěvky. Vyber jen čerstvé "
-            "(do 14 dní), které k účtu sedí (viz profil), a každý hned zapiš nástrojem sit_nalez. Ke %d z nich "
+            "KOMENTÁŘE: otevři %s (když tam nic není, zkus další: %s). Posouvej a čti příspěvky. Vyber příspěvky "
+            "z posledních 30 dní (čerstvější mají přednost), které k účtu sedí (viz profil), a každý hned zapiš "
+            "nástrojem sit_nalez. Ke %d z nich "
             "připrav komentář nástrojem sit_komentar – do pole komentáře nic nepiš, odešle ho majitel. Každý text "
             "jiný a ke konkrétnímu příspěvku. Dnes odesláno %d/%d."
             % (zacni, "; ".join(z for z in zdroje if z != zacni), NA_KOLO, dnes_komentaru(sit), LIMIT_DEN))
