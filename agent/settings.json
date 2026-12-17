@@ -1,0 +1,37 @@
+{
+  "_info": "Nastavení tvora – co smí a nesmí. Měň v panelu (Nastavení) nebo tady. Pevná pravidla (_pevna_pravidla) vypnout nejdou.",
+  "version": 3,
+  "web": true,
+  "open_apps": true,
+  "files": true,
+  "see_screen": true,
+  "computer_control": true,
+  "typing": true,
+  "publish_own": true,
+  "confirm": "never",
+  "allowed_apps": [],
+  "blocked_apps": [],
+  "default_targets": [],
+  "_popisky": {
+    "web": "Smí hledat a číst na internetu",
+    "open_apps": "Smí otevírat aplikace",
+    "files": "Smí hledat soubory podle názvu a ukazovat je ve Finderu",
+    "see_screen": "Smí se dívat na obrazovku (snímky jdou do Claude API)",
+    "computer_control": "Smí ovládat myš a klávesnici na ploše (zahrnuje i pohled na obrazovku)",
+    "typing": "Smí psát text do aplikací",
+    "confirm": "Ptát se mě před akcí",
+    "allowed_apps": "Jen v těchto aplikacích (prázdné = ve všech kromě zakázaných)",
+    "blocked_apps": "Nikdy v těchto aplikacích",
+    "publish_own": "Zveřejnit příspěvek na mých účtech bez ptaní, když o příspěvek žádá můj úkol",
+    "default_targets": "Kam dávat příspěvky, když úkol neřekne kam"
+  },
+  "_volby_confirm": {
+    "always": "Vždy (před každou akcí)",
+    "sensitive": "Jen u citlivých akcí (psaní, odesílání, nákupy, mazání, zavírání aplikací)",
+    "never": "Nikdy (pevná pravidla se ptají i tak)"
+  },
+  "_pevna_pravidla": [
+    "Hesla, platby, bankovnictví, trvalé mazání, rizikové příkazy v Terminálu, správci hesel a zabezpečení macOS: tvor to umí, ale napřed se tě zeptá (Ano/Ne).",
+    "Na svůj vlastní panel a soubor settings.json nesahá – sám si nic nepovolí."
+  ]
+}

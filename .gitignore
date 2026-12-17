@@ -9,3 +9,12 @@ venv/
 *.log
 *.zip
 vzhled.json
+server/tvor.db
+server/weby/
+tests/live/vysledky.jsonl
+tests/live/hodnoceni.jsonl
+agent/dovednosti.json
+agent/doupe/nalezy/
+agent/doupe/uceni/
+agent/.autostart
+agent/nastaveni.json

@@ -18,6 +18,7 @@ Protocol (one JSON object per line, see SPEC.md):
                                                               -> start, keys(from,to)..., done
   {"cmd":"say","text":..[,"for":s]}   {"cmd":"mode","mode":"wander|follow|rest"}
   {"cmd":"mood","mood":"happy|confused|focused|neutral"}
+  {"cmd":"wave","on":true,"dur":30}          waves one front leg at the owner (on:false stops)
   {"cmd":"stop"}  {"cmd":"quit"}
 Legacy v1 messages ({"x","y"}, {"say":..}, {"mode":..}, {"quit":true}) work too.
 The renderer also calls sim.set_cursor(x, y) every frame (mouse pointer, screen coords).
@@ -36,6 +37,10 @@ SUBSTEP = 1.0 / 240.0          # fixed simulation step -> frame-rate independent
 MAX_FRAME_DT = 0.1
 
 # ----------------------------------------------------------------- look ----
+WEB_AFTER = 300.0                       # po 5 min klidu si začne plést malou pavučinu
+WEB_BUILD = 90.0                        # za jak dlouho je pavučina hotová
+WEB_R = 62.0
+
 PALETTE = {
     "ink":        (0.020, 0.024, 0.030, 1.0),    # glossy black liquid
     "ink_rim":    (0.06, 0.42, 0.24, 0.30),      # faint deep-green sheen around tendrils
@@ -60,24 +65,25 @@ LEG_NAMES = ["L1", "L2", "L3", "L4", "R1", "R2", "R3", "R4"]
 GROUP_A = ("L1", "R2", "L3", "R4")
 GROUP_B = ("R1", "L2", "R3", "L4")
 
-CORE_RX, CORE_RY = 38.0, 31.0          # core blob half-axes (along heading / across)
+CORE_RX, CORE_RY = 29.0, 24.0          # core blob half-axes (along heading / across)
 HIP_ANG = (36.0, 72.0, 108.0, 144.0)   # deg from forward
 HIP_R = 0.70                            # hip sits inside the blob
 REST_ANG = (26.0, 64.0, 114.0, 152.0)
 REST_D = 0.60                           # rest distance as fraction of leg reach
 CURL_WRAP = 48.0                        # deg the curled tip wraps around the core
 LEN_K = (1.0, 0.90, 0.86, 0.95)
-FEMUR, TIBIA = 95.0, 125.0              # -> reach 220 px for the front tendrils
+FEMUR, TIBIA = 42.0, 53.0               # -> reach ~95 px (~3,3x menšího těla): krátké nožičky, kráčí
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
 WALK_SPEED, WANDER_SPEED, REST_SPEED = 650.0, 220.0, 420.0
+HOP_DIST, HOP_TIME = 380.0, 0.42          # farther than this = hop (s for the whole leap)
 ACCEL = 1900.0
 # Locomotion has two regimes.  Stepping looks smooth only while the tips move slowly, so the
 # creature STEPS at up to STEP_SPEED and covers longer trips in a FLOW: the tendrils let go and
 # stream behind the core (no stepping -> no strobing tips), then it lands and re-plants.
-STEP_SPEED = 300.0                      # px/s - fastest walk on planted tendrils
-FLOW_ON, FLOW_OFF = 345.0, 215.0        # px/s - streaming starts above / ends below (hysteresis)
-FLOW_DIST = 360.0                       # px - trips at least this long are covered flowing
+STEP_SPEED = 480.0                      # px/s - fastest walk on planted tendrils
+FLOW_ON, FLOW_OFF = 1e9, 1e9 - 1.0      # tekuté „plazení“ vypnuto: tvor vždycky kráčí po nožičkách
+FLOW_DIST = 1e9                         # (dlouhé cesty: rychlé krůčky, opravdu daleko skok)
 TURN_RATE = 5.2                         # rad/s - fastest turn towards a task target (tendrils swirl along)
 TURN_FLOW = 6.5                         # rad/s - heading follows the travel direction while flowing
 TURN_ACC = 34.0                         # rad/s^2
@@ -110,6 +116,13 @@ TYPE_DONE_HOLD = 0.10                   # s - 'done' this long after the last 'k
 TYPE_SPAN = 320.0                       # px - widest stretch of a field the tendrils drum on comfortably;
                                         # the caret model wraps back within min(w, TYPE_SPAN * size)
 TAP_RIPPLE = 0.42                       # ripple scale of a key tap
+# holografická klávesnice: tvor si ji „vytáhne“ před sebe a ťuká na ni (písmena jdou do pole)
+KBD_ROWS = ("1234567890", "qwertzuiop", "asdfghjkl", "yxcvbnm,.")
+KBD_W, KBD_H = 1.25, 0.50               # × reach - šířka / výška klávesnice
+KBD_FADE = 0.22                         # s - náběh / zmizení hologramu
+# visí na kurzoru: když majitel hýbe myší, tvor visí pod kurzorem na vlákně
+HANG_D = 78.0                           # px pod kurzorem
+HANG_SPEED = 900.0
 
 # ---- alive layer
 SLEEP_AFTER = 45.0                      # s in rest mode without commands -> falls asleep
@@ -318,6 +331,7 @@ class SpiderSim:
         self.goal_speed = WALK_SPEED * s
         self.face = None
         self.leap = 0.0
+        self.hop = False                   # a quick leap to a far target (another window) is under way
         self.flow = False                  # tendrils streaming behind the core (fast travel)
         self.flow_t = 1.0                  # s since the current flow began
         self.grip = None                   # [x, y, alpha, holding(1/0), vy] - where a tendril grips the page
@@ -341,6 +355,14 @@ class SpiderSim:
         self.task = None
         self.queue = deque()
         self.ripples = []
+        self.hang = None                   # (x, y) kurzoru, na kterém tvor visí (majitel hýbe myší)
+        self.sel = None                    # (x0, y0, x1, y1) – majitel táhne myší výběr: tvor ho drží a natahuje
+        self._sel_act = None
+        self._sel_a = 0.0
+        self.cursor_held = False
+        self.plan = None                   # hologram s plánem úklidu (náhled rozložení oken)           # overlay: tvor právě nese skutečný kurzor (chapadlo = ruka)
+        self.kbd = None                    # holografická klávesnice při psaní
+        self.kbd_a = 0.0
         self.bubble = None                  # [text, t_start, t_end]
         self.quit = False
         self._ev = []
@@ -351,6 +373,9 @@ class SpiderSim:
         self._blink = 2.0
         self._blink2 = False
         self.drops = []                     # [x, y, age, r] droplets left when a strand snaps
+        self.web_idle = 0.0                 # jak dlouho pavouk v klidu leží na místě (pavučina po WEB_AFTER s)
+        self.web_k = 0.0                    # 0..1 jak hotová je malá pavučina
+        self.web_at = None
         self.tosses = []                    # [x0, y0, x1, y1, t_start, dur, arc] findings flying home (x0 None = waiting)
         self._toss_next = 0.0
         # ---- alive layer
@@ -436,6 +461,34 @@ class SpiderSim:
         else:
             self.perch = (float(x), float(y))
 
+    def set_hang(self, x, y=None):
+        """Majitel hýbe myší: tvor visí na vlákně pod kurzorem (None = pustit)."""
+        if x is None or y is None:
+            self.hang = None
+        else:
+            self.hang = (float(x), float(y))
+
+    def set_selection(self, x0, y0=None, x1=None, y1=None):
+        """Majitel táhne myší (výběr, roztahování): tvor chytne oba konce předními chapadly a natahuje to."""
+        if x0 is None or y0 is None or x1 is None or y1 is None:
+            self.sel = None
+        else:
+            self.sel = (float(x0), float(y0), float(x1), float(y1))
+
+    def holding_leg(self):
+        """Chapadlo, které právě drží kurzor („torčku“): při kliku to, kterým klikne, jinak pravé přední.
+        None = kurzor nedrží (píše na klávesnici, scrolluje, táhne)."""
+        t = self.task
+        if t is not None:
+            k = t.get("kind")
+            if k in ("click", "tap") and "side" in t:
+                return self._task_leg(t["side"])
+            if k not in ("walk",):
+                return None
+        if self.kbd is not None:
+            return None
+        return self.leg_by["R1"]
+
     def set_cursor(self, x, y=None):
         """Mouse pointer position (screen coords, top-left origin) - call every frame.
         None = unknown.  Only drives the eyes and the idle reactions; never produces acks."""
@@ -497,6 +550,11 @@ class SpiderSim:
             self._set_mode(m.get("mode", "follow"))
         elif c == "mood":
             self._set_mood(m.get("mood", "neutral"))
+        elif c == "wave":                          # the creature waves at the owner (it needs an answer)
+            if m.get("on", True):
+                self._start_act("wave", dur=_num(m.get("dur", 30)))
+            elif self.gest is not None and self.gest["kind"] == "wave":
+                self._abort_act()
         elif c == "stop":
             self._cancel_all()
         elif c == "toss":
@@ -506,6 +564,7 @@ class SpiderSim:
         elif c == "think":
             on = m.get("on", True)
             self.thinking = bool(on) and str(on).lower() not in ("0", "false", "off", "no")
+            self.think_kind = "wait" if m.get("kind") == "wait" else "think"   # wait = čeká na načtení stránky
             self._think_t = 0.0
             self._think_wait = 0.25
         elif c in ("walk", "jump"):
@@ -523,6 +582,14 @@ class SpiderSim:
                            "ymin": _num(ymin) if band else None, "ymax": _num(ymax) if band else None,
                            "x": None if x is None or y is None else _num(x),
                            "y": None if x is None or y is None else _num(y), "speed": m.get("speed")})
+        elif c == "plan":
+            try:
+                self.plan = {"rects": [tuple(r) for r in (m.get("rects") or [])][:6],
+                             "old": [tuple(r) for r in (m.get("old") or [])][:6],
+                             "hide": int(_num(m.get("hide", 0))), "t0": self.t,
+                             "dur": clamp(_num(m.get("dur", 2.5)), 0.5, 8.0)}
+            except (TypeError, ValueError):
+                self.plan = None
         elif c == "drag":
             self._enqueue({"kind": "drag", "id": aid, "x": _num(m["x"]), "y": _num(m["y"]),
                            "dx": _num(m.get("dx", 0)), "dy": _num(m.get("dy", 0)),
@@ -733,6 +800,21 @@ class SpiderSim:
             self.ripples = [r for r in self.ripples if r[2] < RIPPLE_LIFE]
         if self.bubble and self.t > self.bubble[2]:
             self.bubble = None
+        self._sel_a = clamp(self._sel_a + (h if self.sel is not None else -h) / 0.18, 0.0, 1.0)
+        if self.sel is not None:
+            self._sel_last = self.sel
+        if self.task is not None and self._sel_act is not None:
+            self._release_legs(self._sel_act)
+            self._sel_act = None
+        if self.kbd is not None:
+            t = self.task
+            on = t is not None and t.get("kind") == "type" and t.get("kbd") and t.get("ph") in ("aim", "windup", "typing")
+            self.kbd_a = clamp(self.kbd_a + (h if on else -h) / KBD_FADE, 0.0, 1.0)
+            for k in self.kbd["keys"]:
+                if k[5] > 0.0:
+                    k[5] = max(0.0, k[5] - h * 5.0)
+            if not on and self.kbd_a <= 0.0 and (t is None or t.get("kind") != "type"):
+                self.kbd = None
 
     # ----------------------------------------------------------- tasks -----
     def _run_tasks(self, h):
@@ -761,7 +843,17 @@ class SpiderSim:
             sp = _num(t.get("speed")) if t.get("speed") is not None else default
         except (TypeError, ValueError):
             sp = default
-        return clamp(sp, 40.0, 3000.0)
+        if t.get("speed") is None and t.get("x") is not None and t.get("y") is not None:
+            # far away (another window): a hop - one quick leap across the screen instead of a long walk
+            try:
+                d = math.hypot(_num(t["x"]) - self.x, _num(t["y"]) - self.y)
+            except (TypeError, ValueError):
+                d = 0.0
+            if d > HOP_DIST * self.s:
+                sp = max(sp, d / HOP_TIME)
+                self.leap = max(self.leap, 0.45)  # legs tuck in, tendrils stream behind
+                self.hop = True
+        return clamp(sp, 40.0, 3600.0)
 
     def _clamp_screen(self, x, y, m=0.0):
         return clamp(x, -m, self.w + m), clamp(y, -m, self.h + m)
@@ -1190,15 +1282,63 @@ class SpiderSim:
             where.append((sd, len(per[sd][1]) - 1))
         t["per"] = per
         t["where"] = where
+        self._kbd_setup(t)
         total = cs[-1] - cs[0] if cs else 0.0
         t["dur"] = total
         t["lift"] = clamp((cs[1] - cs[0]) * 2 * 150 * s if len(cs) > 1 else 24 * s, 14 * s, 26 * s)
+
+    def _kbd_setup(self, t):
+        """Holografická klávesnice mezi tvorem a polem: ťuká na klávesy, text jde do pole."""
+        if t.get("kbd") is False:
+            return
+        s, R = self.s, self.reach
+        W, H = KBD_W * R, KBD_H * R
+        up = t["head"] < 0                                 # tvor stojí pod polem, dívá se nahoru
+        D = 0.62 * R
+        Y = t["y"]                                         # klávesnice těsně pod (nad) polem, pole nezakrývá
+        cy = Y + 24 * s + H / 2 if up else Y - 24 * s - H / 2
+        t["by"] = clamp(cy + (D if up else -D), 34 * s, max(34 * s, self.h - 34 * s))
+        cy = t["by"] + (-D if up else D)
+        cx = t["bx"] = clamp(t["bx"], W / 2 + 12 * s, max(W / 2 + 12 * s, self.w - W / 2 - 12 * s))
+        x0, y0 = cx - W / 2, cy - H / 2
+        rows = len(KBD_ROWS) + 1
+        kh = H / rows
+        keys, where = [], {}
+        for r, row in enumerate(KBD_ROWS):
+            kw = W / 10.0
+            off = (W - kw * len(row)) / 2
+            for i, ch in enumerate(row):
+                keys.append([x0 + off + i * kw + 1.5 * s, y0 + r * kh + 1.5 * s, kw - 3 * s, kh - 3 * s, ch.upper(), 0.0])
+                where[ch] = len(keys) - 1
+        sy = y0 + (rows - 1) * kh
+        keys.append([x0 + W * 0.22, sy + 1.5 * s, W * 0.50, kh - 3 * s, "", 0.0])           # mezerník
+        where[" "] = len(keys) - 1
+        keys.append([x0 + W * 0.76, sy + 1.5 * s, W * 0.20, kh - 3 * s, "\u21b5", 0.0])     # Enter
+        where["\n"] = len(keys) - 1
+        try:
+            import unicodedata
+        except ImportError:
+            unicodedata = None
+
+        def key_of(ch):
+            c = (ch or " ").lower()
+            if c not in where and unicodedata is not None:
+                c = unicodedata.normalize("NFKD", c)[:1]
+            return where.get(c, where[" "])
+
+        text = t["text"]
+        idx = [key_of(text[b - 1] if b > a else " ") for a, b in t["chunks"]]
+        pts = [(keys[k][0] + keys[k][2] / 2, keys[k][1] + keys[k][3] / 2) for k in idx]
+        t["pts"], t["kbd_idx"], t["kbd"] = pts, idx, True
+        for i, (sd, k) in enumerate(t["where"]):
+            t["per"][sd][1][k] = pts[i]
+        self.kbd = {"frame": (x0, y0, W, H), "keys": keys}
 
     def _caret(self, aid, x, y, at=None, xr=None):
         """The agent measured where the text caret really is after typing text[:at]:
         the remaining taps follow it (layout shifts, proportional fonts, scrolling fields)."""
         t = self.task
-        if t is None or t.get("kind") != "type" or "chunks" not in t:
+        if t is None or t.get("kind") != "type" or "chunks" not in t or t.get("kbd"):
             return
         if aid is not None and t.get("id") != aid:
             return
@@ -1322,7 +1462,9 @@ class SpiderSim:
                 a, b = t["chunks"][i]
                 x, y = pts[i]
                 self._ack(t["id"], "keys", **{"from": a, "to": b, "x": round(x, 1), "y": round(y, 1)})
-                self.ripples.append([x, y, 0.0, TAP_RIPPLE])
+                self.ripples.append([x, y, 0.0, TAP_RIPPLE * (0.6 if t.get("kbd") else 1.0)])
+                if t.get("kbd") and self.kbd is not None:
+                    self.kbd["keys"][t["kbd_idx"][i]][5] = 1.0
                 self.kick = 1.0
                 self.kick_side = t["sides"][i]
                 fx, fy = math.cos(self.angle), math.sin(self.angle)
@@ -1339,6 +1481,25 @@ class SpiderSim:
     # ------------------------------------------------------------ idle -----
     def _idle(self, h):
         s = self.s
+        if self.sel is not None and self.gest is None:
+            self._hold_selection(h)
+            return
+        if self._sel_act is not None:
+            self._release_legs(self._sel_act)
+            self._sel_act = None
+        if self.hang is not None and self.gest is None:
+            hx, hy = self.hang
+            # visí šikmo vpravo dole, ne přímo pod kurzorem – tam majitel míří (menu, tlačítka)
+            gx, gy = self._clamp_screen(hx + 150 * s, hy + (HANG_D + 70) * s, 30 * s)
+            if math.hypot(gx - self.x, gy - self.y) > 6 * s:
+                self.goal = (gx, gy)
+                self.goal_speed = HANG_SPEED * s
+            else:
+                self.goal = None
+            self.face = -math.pi / 2                       # hlavou nahoru ke kurzoru, jako by na něm visel
+            if self.asleep:
+                self._wake(stretch=False)
+            return
         self._react_cursor(h)
         if self.gest is not None:
             a = self.gest
@@ -1346,7 +1507,7 @@ class SpiderSim:
             if getattr(self, "_act_" + a["kind"])(a, h):
                 self._finish_act()
             return
-        if self.thinking and self.mode == "follow":
+        if self.thinking and (self.mode == "follow" or getattr(self, "think_kind", "") == "wait"):
             self._think_tick(h)
             return
         self._think_home = None
@@ -1386,6 +1547,31 @@ class SpiderSim:
         else:
             self.goal = None
         self._fidget_tick(h)
+
+    def _hold_selection(self, h):
+        s, R = self.s, self.reach
+        x0, y0, x1, y1 = self.sel
+        mx, my = (x0 + x1) / 2.0, (y0 + y1) / 2.0
+        below = max(y0, y1) + 0.62 * R + 40 * s <= self.h
+        gy = max(y0, y1) + 0.62 * R if below else min(y0, y1) - 0.62 * R
+        gx, gy = self._clamp_screen(mx, gy, 30 * s)
+        if math.hypot(gx - self.x, gy - self.y) > 8 * s:
+            self.goal = (gx, gy)
+            self.goal_speed = HANG_SPEED * s
+        else:
+            self.goal = None
+        self.face = -math.pi / 2 if below else math.pi / 2
+        if self._sel_act is None:
+            self._sel_act = {"legs": []}
+        L, Rr = self.leg_by["L1"], self.leg_by["R1"]
+        a, b = (x0, y0), (x1, y1)
+        hl, hr = self.hip_world(L), self.hip_world(Rr)
+        d1 = math.hypot(a[0] - hl[0], a[1] - hl[1]) + math.hypot(b[0] - hr[0], b[1] - hr[1])
+        d2 = math.hypot(b[0] - hl[0], b[1] - hl[1]) + math.hypot(a[0] - hr[0], a[1] - hr[1])
+        pairs = ((L, a), (Rr, b)) if d1 <= d2 else ((L, b), (Rr, a))
+        for l, (px, py) in pairs:
+            self._grab(self._sel_act, l)
+            self._tip_to(l, px, py, 0.0, h, 22.0)
 
     def _wander_goal(self):
         s = self.s
@@ -1440,6 +1626,10 @@ class SpiderSim:
         self._think_wait -= h
         if self._think_wait > 0:
             return
+        if getattr(self, "think_kind", "") == "wait":    # netrpělivě ťuká chapadlem a kouká, kdy už to bude
+            self._think_wait = self.rng.uniform(0.15, 0.45)
+            self._start_act("tap" if self.rng.random() < 0.7 else "look")
+            return
         self._think_wait = self.rng.uniform(0.25, 0.8)
         r = self.rng.random()
         if r < 0.34:
@@ -1484,7 +1674,7 @@ class SpiderSim:
             return
         a = self.gest
         kind = a["kind"] if a else None
-        if moving and d < FLINCH_R * s:
+        if moving and d < FLINCH_R * s and self.mode == "wander":     # v klidu v rohu neutíká, jen kouká
             if kind == "stretch" and a.get("wake"):
                 return                                  # finish waking up first
             if kind == "flinch" and a["ph"] == "run" and self.t - self._last_flinch < 0.6:
@@ -1493,7 +1683,7 @@ class SpiderSim:
             return
         if kind is None and self.goal is None and not self._cursor_recent(1.5) and self.t >= self._next_curious:
             if 170 * s < d < 480 * s:
-                rate = 0.10 if self.mode == "wander" else 0.05
+                rate = 0.10 if self.mode == "wander" else 0.0     # v klidu za myší nechodí
                 if self.rng.random() < rate * h:
                     self._start_act("curious")
 
@@ -1618,6 +1808,12 @@ class SpiderSim:
         elif kind == "scratch":
             self._grab(a, self.leg_by[rng.choice(("L2", "R2"))])
             a["dur"] = MOOD_DUR
+        elif kind == "wave":
+            # one front leg high up, swinging side to side like a hand: "hey, I need you"
+            self._grab(a, self.leg_by[rng.choice(("L1", "R1"))])
+            a["dur"] = max(1.0, min(600.0, float(kw.get("dur") or 30.0)))
+            if self.mode == "wander":
+                self.goal = None
         else:
             raise ValueError("unknown act %r" % kind)
         return a
@@ -1825,6 +2021,23 @@ class SpiderSim:
             self._tip_to(l, hx + math.cos(ang) * r, hy + math.sin(ang) * r, z, h, 14.0)
         return t >= a["dur"]
 
+    def _act_wave(self, a, h):
+        s = self.s
+        t = a["t"]
+        if not a["legs"]:
+            return True
+        l = a["legs"][0]
+        lvl = smooth(t / 0.35) * (1.0 - smooth((t - a["dur"] + 0.35) / 0.35))
+        hx, hy = self.hip_world(l)
+        # big slow swings in bursts (wave-wave-wave, short pause) so it reads as a gesture, not a twitch
+        burst = 0.35 + 0.65 * smooth(math.sin(TAU * 0.33 * t) * 2.0 + 0.6)
+        sw = math.sin(TAU * 2.2 * t) * 0.55 * burst
+        ang = self._out_angle(l) + l.side * (0.15 + sw) * lvl
+        r = l.reach * (0.62 + 0.18 * lvl)
+        z = (6 + 46 * lvl) * s
+        self._tip_to(l, hx + math.cos(ang) * r, hy + math.sin(ang) * r, z, h, 16.0)
+        return t >= a["dur"]
+
     def _act_scratch(self, a, h):
         s = self.s
         t = a["t"]
@@ -1846,7 +2059,9 @@ class SpiderSim:
         if self.leap > 0:
             self.leap = max(0.0, self.leap - h)
             boost = 1.7
-        acc = ACCEL * s * boost
+        if self.hop and self.goal is None:
+            self.hop = False
+        acc = ACCEL * s * (boost * 3.2 if self.hop else boost)
         dvx = dvy = 0.0
         if self.goal is not None:
             dx, dy = self.goal[0] - self.x, self.goal[1] - self.y
@@ -2042,8 +2257,8 @@ class SpiderSim:
             self._gait_flow(h, speed)
             return
         spe = speed + abs(self.omega) * 80 * s
-        self.step_T = clamp(105 * s / max(spe, 1e-3), 0.17, 0.30)
-        self._lift = (12 + 10 * min(1.0, spe / (450 * s))) * s
+        self.step_T = clamp(80 * s / max(spe, 1e-3), 0.11, 0.28)
+        self._lift = (16 + 12 * min(1.0, spe / (450 * s))) * s      # nožičky se zvedají a ťukají shora
         prog = {}
         for l in self.legs:
             if l.swing and not l.locked:
@@ -2063,6 +2278,8 @@ class SpiderSim:
                 if p >= 1.0:
                     l.swing = False
                     l.fx, l.fy, l.z = tx, ty, 0.0
+                    if not l.emerg and speed > 20 * s and len(self.ripples) < 12:
+                        self.ripples.append([tx, ty, RIPPLE_LIFE * 0.35, 0.14])   # ťuknutí nožičky o plochu
                 elif not l.emerg:
                     # single emergency / fidget steps do not block their group from its turn
                     prog[l.group] = min(prog.get(l.group, 1.0), p)
@@ -2147,6 +2364,16 @@ class SpiderSim:
         rng = self.rng
         # ---- sleep (rest mode only)
         idle_rest = self.mode == "rest" and self.task is None and not self.queue
+        if idle_rest and self.goal is None and self.gest is None and self.perch is not None:
+            self.web_idle += h
+        elif not idle_rest or self.goal is not None:
+            self.web_idle = 0.0
+        if self.web_idle > WEB_AFTER:
+            if self.web_at is None or self.web_k <= 0.0:
+                self.web_at = (self.x + 10 * s, self.y + 4 * s)
+            self.web_k = min(1.0, self.web_k + h / WEB_BUILD)
+        elif self.web_k > 0.0 and self.web_idle == 0.0:
+            self.web_k = max(0.0, self.web_k - h * 1.5)          # odchází: pavučina rychle zmizí
         if idle_rest:
             self._quiet += h
         else:
@@ -2423,7 +2650,44 @@ class SpiderSim:
             tx, ty = self._toss_at(ts, p)
             tosses.append((tx, ty, r, a, tuple(trail)))
 
+        kbd = None
+        if self.kbd is not None and self.kbd_a > 0.0:
+            kbd = {"a": smooth(self.kbd_a), "frame": self.kbd["frame"], "keys": [tuple(k) for k in self.kbd["keys"]]}
+        silk = None
+        if self.hang is not None:
+            silk = (self.hang[0], self.hang[1], cx, cy)
+        sel = None
+        if self._sel_a > 0.0 and getattr(self, "_sel_last", None):
+            x0, y0, x1, y1 = self._sel_last
+            sel = (x0, y0, x1, y1, smooth(self._sel_a), (self.leg_by["L1"].fx, self.leg_by["L1"].fy),
+                   (self.leg_by["R1"].fx, self.leg_by["R1"].fy))
+        claws = []
+        if self._sel_act is not None:
+            claws += [self.leg_by["L1"], self.leg_by["R1"]]
+        elif self.cursor_held:
+            hl = self.holding_leg()
+            if hl is not None:
+                claws.append(hl)
+        claws = [(l.fx, l.fy, math.atan2(l.fy - self.hip_world(l)[1], l.fx - self.hip_world(l)[0])) for l in claws]
+        plan = None
+        if self.plan is not None:
+            pt = self.t - self.plan["t0"]
+            if pt > self.plan["dur"]:
+                self.plan = None
+            else:
+                a = min(1.0, pt / 0.25, (self.plan["dur"] - pt) / 0.3)
+                W = 300 * s
+                H = W * self.h / max(1.0, self.w)
+                px = clamp(cx - W / 2, 10, self.w - W - 10)
+                py = cy - 110 * s - H if cy - 110 * s - H > 10 else cy + 110 * s
+                plan = {"a": smooth(clamp(a, 0.0, 1.0)), "frame": (px, py, W, H), "k": W / max(1.0, self.w),
+                        "rects": self.plan["rects"], "old": self.plan["old"], "hide": self.plan["hide"],
+                        "p": clamp((pt - 0.5) / max(0.1, self.plan["dur"] - 1.0), 0.0, 1.0), "src": (cx, cy)}
         geo = {
+            "plan": plan,
+            "sel": sel, "claws": claws,
+            "kbd": kbd, "silk": silk,
+            "web": (self.web_at[0], self.web_at[1], WEB_R * s, self.web_k) if (self.web_k > 0 and self.web_at) else None,
             "size": s, "t": t,
             "veins": veins, "ao": ao, "strands": strands, "drops": drops, "tosses": tosses,
             "pulse": 0.75 + 0.25 * math.sin(t * 1.7),
@@ -2443,6 +2707,7 @@ class SpiderSim:
             "mode": self.mode, "curl": self.curl,
             "face": face, "zs": zs, "qmark": qmark,
             "dots": ((cx, cy - (CORE_RY + 26) * s, t) if (self.thinking and self.task is None) else None),
+            "spin": getattr(self, "think_kind", "") == "wait",
             "asleep": self.asleep, "mood": self.current_mood,
         }
         xs, ys = [], []
@@ -2495,6 +2760,27 @@ class SpiderSim:
             x, y, _t = geo["dots"]
             xs += [x - 24 * s, x + 24 * s]
             ys += [y - 14 * s, y + 10 * s]
+        if kbd:
+            fx, fy, fw, fh = kbd["frame"]
+            xs += [fx - 30 * s, fx + fw + 30 * s]
+            ys += [fy - 30 * s, fy + fh + 30 * s]
+        if plan:
+            fx, fy, fw, fh = plan["frame"]
+            xs += [fx - 20, fx + fw + 20]
+            ys += [fy - 30, fy + fh + 20]
+        if sel:
+            xs += [min(sel[0], sel[2]) - 20 * s, max(sel[0], sel[2]) + 20 * s]
+            ys += [min(sel[1], sel[3]) - 20 * s, max(sel[1], sel[3]) + 20 * s]
+        for (cx_, cy_, _a) in claws:
+            xs += [cx_ - 16 * s, cx_ + 16 * s]
+            ys += [cy_ - 16 * s, cy_ + 16 * s]
+        if geo["web"]:
+            wx, wy, wr, _k = geo["web"]
+            xs += [wx - wr - 4, wx + wr + 4]
+            ys += [wy - wr - 4, wy + wr + 4]
+        if silk:
+            xs += [silk[0] - 6, silk[2] + 6, silk[0] + 6, silk[2] - 6]
+            ys += [silk[1] - 6, silk[3] + 6, silk[1] + 6, silk[3] - 6]
         geo["bbox"] = (min(xs), min(ys), max(xs), max(ys))
         return geo
 
@@ -2681,6 +2967,7 @@ def paint_ops(geo):
          ("radial_ellipse", cx, cy, rx, ry, angle, stops) soft ellipse: radial gradient on a
                                                     unit circle mapped to the ellipse, nothing outside
          ("clip", pts) ... ("unclip",)              intersect clip with polygon / restore
+         ("text", cx, cy, size, string, rgba)        centred label (holographic keyboard)
     stops = ((offset, (r,g,b,a)), ...).  The speech bubble is not included."""
     s = geo["size"]
     t = geo["t"]
@@ -2689,6 +2976,105 @@ def paint_ops(geo):
     ll = math.hypot(lx, ly)
     lx, ly = lx / ll, ly / ll
     ops = []
+    # ---- hologram s plánem úklidu: miniatura plochy, kam co půjde --------------------
+    pl = geo.get("plan")
+    if pl:
+        a, k, pr = pl["a"], pl["k"], pl["p"]
+        H = (0.35, 0.85, 1.0)
+        fx, fy, fw, fh = pl["frame"]
+        flick = 0.93 + 0.07 * math.sin(t * 21.0)
+        fr = [(fx, fy), (fx + fw, fy), (fx + fw, fy + fh), (fx, fy + fh)]
+        sx, sy = pl["src"]
+        ops.append(("poly", [(sx - 6 * s, sy), (sx + 6 * s, sy), fr[3], fr[2]] if sy > fy + fh else
+                    [(sx - 6 * s, sy), (sx + 6 * s, sy), fr[1], fr[0]], H + (0.06 * a,)))     # paprsek z pavouka
+        ops.append(("poly", fr, (0.02, 0.06, 0.08, 0.72 * a)))
+        ops.append(("line", fr + [fr[0]], 1.5 * s, H + (0.8 * a * flick,)))
+        ops.append(("text", fx + 34 * s, fy - 9 * s, 10.0 * s, "PLÁN", H + (0.9 * a,)))
+        if pl["hide"]:
+            ops.append(("text", fx + fw - 58 * s, fy - 9 * s, 10.0 * s, "schovám %d" % pl["hide"], H + (0.8 * a,)))
+        for (ox, oy, ow, oh) in pl["old"]:                    # kde okna jsou teď (slabě)
+            box = [(fx + ox * k, fy + oy * k), (fx + (ox + ow) * k, fy + oy * k),
+                   (fx + (ox + ow) * k, fy + (oy + oh) * k), (fx + ox * k, fy + (oy + oh) * k)]
+            ops.append(("line", box + [box[0]], 0.8 * s, H + (0.30 * a * (1 - pr),)))
+        for i, r in enumerate(pl["rects"]):                   # kam půjdou (postupně se „vykreslí“)
+            x, y, w, h = r[:4]
+            lab = str(r[4]) if len(r) > 4 else ""
+            q = clamp(pr * len(pl["rects"]) - i, 0.0, 1.0)
+            if i < len(pl["old"]):
+                ox, oy, ow, oh = pl["old"][i]
+                x, y = ox + (x - ox) * q, oy + (y - oy) * q
+                w, h = ow + (w - ow) * q, oh + (h - oh) * q
+            box = [(fx + x * k + 1.5, fy + y * k + 1.5), (fx + (x + w) * k - 1.5, fy + y * k + 1.5),
+                   (fx + (x + w) * k - 1.5, fy + (y + h) * k - 1.5), (fx + x * k + 1.5, fy + (y + h) * k - 1.5)]
+            ops.append(("poly", box, H + ((0.14 + 0.16 * q) * a,)))
+            ops.append(("line", box + [box[0]], 1.2 * s, H + ((0.5 + 0.4 * q) * a,)))
+            if lab:
+                ops.append(("text", fx + (x + w / 2) * k, fy + (y + h / 2) * k, 9.0 * s, lab[:14],
+                            (0.85, 0.97, 1.0, 0.9 * a)))
+    # ---- výběr, který tvor drží a natahuje: průsvitná blána mezi chapadly ---------------
+    sl = geo.get("sel")
+    if sl:
+        x0, y0, x1, y1, a, ta, tb = sl
+        G = (0.36, 1.0, 0.62)
+        lx0, lx1, ly0, ly1 = min(x0, x1), max(x0, x1), min(y0, y1), max(y0, y1)
+        box = [(lx0, ly0), (lx1, ly0), (lx1, ly1), (lx0, ly1)]
+        ops.append(("poly", box, G + (0.10 * a,)))
+        wob = 1.5 * s * math.sin(t * 9.0)
+        ops.append(("line", box + [box[0]], (1.6 * s + wob * 0.2), G + (0.75 * a,)))
+        for (px, py) in box:                                  # rohové úchyty
+            ops.append(("circle", px, py, 3.2 * s, G + (0.9 * a,)))
+        for (tx, ty) in (ta, tb):                             # vlákna od chapadel ke všem rohům = „tvaruje“ to
+            for (px, py) in box:
+                ops.append(("line", [(tx, ty), ((tx + px) / 2 + wob, (ty + py) / 2 - wob), (px, py)], 0.7 * s,
+                            G + (0.22 * a,)))
+    # ---- holografická klávesnice (pod tvorem, průsvitná, azurová) -------------------
+    kb = geo.get("kbd")
+    if kb:
+        a = kb["a"]
+        H = (0.35, 0.85, 1.0)
+        fx, fy, fw, fh = kb["frame"]
+        flick = 0.92 + 0.08 * math.sin(t * 23.0)
+        pad = 8 * s
+        frame = [(fx - pad, fy - pad), (fx + fw + pad, fy - pad), (fx + fw + pad, fy + fh + pad), (fx - pad, fy + fh + pad)]
+        ops.append(("poly", frame, H + (0.10 * a * flick,)))
+        ops.append(("line", frame + [frame[0]], 1.4 * s, H + (0.55 * a * flick,)))
+        for (kx, ky, kw, kh, lab, lit) in kb["keys"]:
+            box = [(kx, ky), (kx + kw, ky), (kx + kw, ky + kh), (kx, ky + kh)]
+            ops.append(("poly", box, H + ((0.10 + 0.55 * lit) * a,)))
+            ops.append(("line", box + [box[0]], 0.9 * s, H + ((0.45 + 0.5 * lit) * a,)))
+            if lab:
+                ops.append(("text", kx + kw / 2, ky + kh / 2, max(7.0, kh * 0.55), lab,
+                            (0.85, 0.97, 1.0, (0.75 + 0.25 * lit) * a)))
+        # paprsky z projektoru (tvor) – jemné čáry k rohům
+        b = geo["body"]
+        for (px, py) in (frame[0], frame[1]) if b["cy"] > fy else (frame[2], frame[3]):
+            ops.append(("line", [(b["cx"], b["cy"]), (px, py)], 0.8 * s, H + (0.18 * a,)))
+    sk = geo.get("silk")
+    if sk:
+        x0, y0, x1, y1 = sk
+        mx, my = (x0 + x1) / 2 + 4 * s * math.sin(t * 2.0), (y0 + y1) / 2
+        ops.append(("line", [(x0, y0), (mx, my), (x1, y1)], 1.2 * s, (0.92, 0.95, 1.0, 0.75)))
+    # ---- malá pavučina, kterou si plete, když dlouho nic nedělá -----------------------
+    wb = geo.get("web")
+    if wb:
+        wx, wy, wr, k = wb
+        N = 9
+        spokes = min(N, int(k * N * 2.2) + 1)          # nejdřív paprsky, pak spirála
+        for i in range(spokes):
+            a = TAU * i / N + 0.3
+            r = wr * (0.82 + 0.18 * math.sin(i * 2.1))
+            ops.append(("line", [(wx, wy), (wx + r * math.cos(a), wy + r * math.sin(a))], 0.9 * s,
+                        (0.9, 0.95, 1.0, 0.42)))
+        turns = clamp((k - 0.4) / 0.6, 0.0, 1.0)
+        if turns > 0:
+            pts = []
+            steps = int(N * 5 * turns)
+            for j in range(steps + 1):
+                a = TAU * j / N + 0.3
+                r = wr * (0.16 + 0.8 * j / (N * 5.0))
+                pts.append((wx + r * math.cos(a), wy + r * math.sin(a)))
+            if len(pts) > 1:
+                ops.append(("line", pts, 0.8 * s, (0.9, 0.95, 1.0, 0.36)))
     # ---- ground: ripples, droplets, soft shadows -----------------------------------
     for rp in geo["ripples"]:
         x, y, age = rp[0], rp[1], rp[2]
@@ -2843,6 +3229,15 @@ def paint_ops(geo):
         w2, h2 = z * 0.5, z * 0.55
         _glyph(ops, [[(x - w2, y - h2), (x + w2, y - h2), (x - w2, y + h2), (x + w2, y + h2)]], s, eye, a * 0.85)
     dots = geo.get("dots")
+    if dots and geo.get("spin"):              # čeká na stránku: točící se kroužek z teček (načítání)
+        x, y, tt = dots
+        for k in range(8):
+            th = tt * 5.0 + k * TAU / 8
+            a = 0.18 + 0.82 * (k / 7.0)
+            px, py = x + 12 * s * math.cos(th), y - 4 * s + 12 * s * math.sin(th)
+            ops.append(("circle", px, py, 2.4 * s, (0.0, 0.0, 0.0, 0.4 * a)))
+            ops.append(("circle", px, py, 1.8 * s, eye[:3] + (a,)))
+        dots = None
     if dots:                                  # "thinking": three dots pulsing one after another
         x, y, tt = dots
         for k in (-1, 0, 1):
@@ -2864,6 +3259,18 @@ def paint_ops(geo):
         _glyph(ops, [hook], s, eye, a)
         ops.append(("circle", x, y + z * 0.40, 1.9 * s, (0.0, 0.0, 0.0, 0.45 * a)))
         ops.append(("circle", x, y + z * 0.40, 1.2 * s, eye[:3] + (eye[3] * a,)))
+    # chapadla, která něco drží, se vytvarují do ruky: tři zahnuté prsty kolem špičky
+    for (x, y, ang) in geo.get("claws", ()):
+        for k in (-1, 0, 1):
+            a0 = ang + k * 0.65
+            pts = []
+            for q in range(5):
+                u = q / 4.0
+                aa = a0 + k * 0.5 * u - 0.25 * u * (1 if k >= 0 else -1)
+                r = (4.0 + 12.0 * u) * s
+                pts.append((x + math.cos(aa) * r, y + math.sin(aa) * r))
+            ops.append(("line", pts, 3.4 * s, (0.02, 0.03, 0.035, 0.95)))
+            ops.append(("line", pts, 1.0 * s, eye[:3] + (0.35,)))
     # findings flying home: glowing droplets with a short fading trail, above everything else
     rc = P["ripple"]
     for (x, y, r, a, trail) in geo.get("tosses", ()):

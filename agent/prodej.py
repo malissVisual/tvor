@@ -515,7 +515,7 @@ def videa():
 
 # Události běžícího natáčení: agent sem hlásí každý krok tvora (čas + popis), video.py podle nich stříhá.
 _REC = {"on": False, "t0": 0.0, "ev": []}
-VAHY = {"type": 5, "use_computer": 5, "web_search": 4, "open_app": 4, "open_url": 3, "find_files": 3, "click": 4,
+VAHY = {"type": 5, "use_computer": 5, "web_search": 4, "open_app": 4, "open_url": 3, "read_pages": 3, "find_files": 3, "click": 4,
         "scroll": 2, "found": 3, "finish": 6}
 
 

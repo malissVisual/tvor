@@ -168,6 +168,12 @@ button:focus:not(:focus-visible),[role=link]:focus:not(:focus-visible){outline:n
 .ask.open{box-shadow:inset 0 0 0 1.5px rgba(93,255,158,.8),0 0 0 4px rgba(93,255,158,.09),0 0 28px rgba(93,255,158,.20)}
 .ask-q{font:500 14.5px/1.45 var(--round);color:#f3fff8;white-space:pre-wrap;overflow-wrap:anywhere}
 .ask-f{margin-top:6px;font-size:12px;line-height:1.35;color:var(--glow)}
+.ask-o{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.ask-b{font:500 13px/1.2 var(--round);color:#f3fff8;background:rgba(93,255,158,.12);border:1px solid rgba(93,255,158,.45);
+  border-radius:999px;padding:6px 12px;cursor:pointer}
+.ask-b:hover{background:rgba(93,255,158,.24)}
+.ask-self{background:transparent;border-style:dashed}
+.ask.closed .ask-o{display:none}
 .ask.closed{opacity:.55}
 .ask.closed .ask-f{color:var(--mist)}
 
@@ -321,6 +327,52 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation:none !important;transition:none !important}
 }
+/* ---------------------------------------------------------------- ovládací panel (místo chatu) */
+.row-me{display:none !important}
+.who .status{display:none}
+.live{flex:0 0 auto;margin:12px 14px 0;padding:12px 14px 13px;border-radius:15px;
+  background:linear-gradient(180deg,rgba(46,196,170,.10),rgba(46,196,170,.04));box-shadow:inset 0 0 0 1px rgba(46,196,170,.20)}
+.live-l{display:flex;align-items:center;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--teal-soft)}
+.live-l i{width:7px;height:7px;margin-right:7px;border-radius:50%;background:var(--teal);opacity:.7}
+.den[data-state=busy] .live-l i,.den[data-state=computer] .live-l i{background:var(--glow);opacity:1;box-shadow:0 0 8px rgba(93,255,158,.8);animation:pulse 1.25s ease-in-out infinite}
+.den[data-state=busy] .live,.den[data-state=computer] .live{box-shadow:inset 0 0 0 1px rgba(93,255,158,.30)}
+.live-t{margin-top:7px;font:500 15px/1.35 var(--round);color:#f3fbf7;min-height:20px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.actions{flex:0 0 auto;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 14px 2px}
+.act{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:14px;text-align:left;
+  background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);font:600 13.5px/1.2 var(--round);color:var(--bone);
+  transition:background .16s,transform .16s var(--ease),opacity .2s}
+.act:hover{background:var(--glass-hi);transform:translateY(-1px)}
+.act:active{transform:translateY(0) scale(.98)}
+.act .ic{flex:0 0 auto;width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+  background:rgba(46,196,170,.16);color:var(--teal-soft)}
+.act .ic svg{width:16px;height:16px}
+.act.stop .ic{background:rgba(255,143,122,.16);color:var(--coral)}
+.act:disabled{opacity:.35;cursor:default;transform:none;background:var(--glass)}
+.empty{display:none !important}
+.live{margin:10px 12px 0;padding:10px 12px}
+.actions{padding:8px 12px 2px;gap:6px}
+.act{padding:8px 10px;font-size:12.5px}
+.act .ic{width:24px;height:24px}
+.top{padding:9px 10px 8px 12px}
+.blob{width:36px;height:36px}
+.empty::before{content:"Rychlé úkoly";display:block;margin:0 2px 8px;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.presets,.prefs{flex:0 0 auto;margin:10px 12px 0}
+.sec-h{margin:0 2px 6px;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:7px 11px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);
+  font:500 12.5px/1.2 var(--round);color:var(--bone);transition:background .16s,transform .16s var(--ease)}
+.chip:hover{background:var(--glass-hi);transform:translateY(-1px)}
+.chip:disabled{opacity:.35;transform:none}
+.prefs{padding:4px 10px;border-radius:14px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line)}
+.pref{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 2px;font:500 12.5px/1.3 var(--round);color:var(--bone);cursor:pointer}
+.pref+.pref{border-top:1px solid var(--line)}
+.pref small{display:block;color:var(--dim);font-size:11px}
+.sw{flex:0 0 auto;position:relative;width:34px;height:20px;border-radius:999px;background:rgba(255,255,255,.14);transition:background .18s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#e9f3ef;transition:transform .18s var(--ease)}
+.pref[aria-checked=true] .sw{background:var(--teal,#2ec4aa)}
+.pref[aria-checked=true] .sw::after{transform:translateX(14px)}
+.clr{margin-top:8px;padding:5px 10px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);font:500 11.5px/1.2 var(--round);color:var(--bone)}
+.den.has-feed .prefs,.den.has-feed .presets{display:none}
 </style>
 </head>
 <body>
@@ -356,7 +408,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       </svg>
     </div>
     <div class="who">
-      <h1>Doupě</h1>
+      <h1>Tvor</h1>
       <p class="status"><span class="dot"></span><span id="statusText">Čekám na úkol.</span></p>
     </div>
     <button id="shop" class="gear shop" type="button" aria-label="Obchod" title="Obchod – s čím mám pracovat">
@@ -383,9 +435,40 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     </button>
   </header>
 
+  <section class="live" aria-live="polite">
+    <div class="live-l"><i></i><span id="liveL">Připraven</span></div>
+    <div class="live-t" id="liveT">Čekám na úkol.</div>
+    <button id="clr" class="clr" type="button" hidden>Zpět na menu</button>
+  </section>
+  <nav class="actions" aria-label="Akce">
+    <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit plochu</button>
+    <button class="act" type="button" data-act="learn"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6 8 3l6.5 3L8 9z"/><path d="M4.5 7.5v3.2c1.9 1.6 5.1 1.6 7 0V7.5"/></svg></span>Uč se</button>
+    <button class="act stop" type="button" data-act="stop"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span>Zastavit</button>
+    <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat pavouka</span></button>
+  </nav>
+
+  <section class="presets" aria-label="Předvolby">
+    <div class="sec-h">Rychlé úkoly</div>
+    <div class="chips">
+      <button class="chip" type="button" data-task="Shrň mi nejdůležitější zprávy dne v Česku (5 bodů se zdroji).">📰 Zprávy dne</button>
+      <button class="chip" type="button" data-task="Jaké bude dnes a zítra počasí v Praze? Krátce, se zdrojem.">⛅ Počasí</button>
+      <button class="chip" type="button" data-task="Co mám teď na obrazovce? Krátce popiš.">👀 Co vidíš?</button>
+      <button class="chip" type="button" data-task="Kdo má dnes svátek a co zajímavého se dnes stalo v historii? Krátce.">📅 Dnešek</button>
+      <button class="chip" type="button" data-fill="Najdi na Macu soubor ">🔎 Najdi soubor…</button>
+      <button class="chip" type="button" data-fill="Najdi na webu ">🌐 Najdi na webu…</button>
+    </div>
+  </section>
+
+  <section class="prefs" aria-label="Nastavení pavouka">
+    <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="true"><span>Uklidit plochu po spuštění</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
+  </section>
+
   <main id="talk" class="talk">
     <div id="empty" class="empty">
-      <p><b>Tady bydlím.</b> Napiš mi dole, co mám najít nebo udělat. Co cestou objevím, střádám tady a složím ti z toho odpověď.</p>
+      <p></p>
       <button class="try" type="button">Najdi nejlevnější 4K monitor do 8 000 Kč</button>
       <button class="try" type="button">Co je tento týden nového ve světě AI?</button>
       <button class="try" type="button">Najdi v Dokumentech nájemní smlouvu</button>
@@ -414,7 +497,8 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   function $(id) { return document.getElementById(id); }
   var den = $('den'), talk = $('talk'), feed = $('feed'), empty = $('empty'), working = $('working'),
       workingText = $('workingText'), input = $('input'), field = $('field'), sendBtn = $('send'),
-      hint = $('hint'), statusText = $('statusText'), jump = $('jump');
+      hint = $('hint'), statusText = $('statusText'), jump = $('jump'),
+      liveT = $('liveT'), liveL = $('liveL'), spiderLbl = $('spiderLbl');
   var S = { busy: false, computer: false, keyMode: false, keyCheck: false, ask: null, hoard: null, keyCard: null, biz: null, q: null,
             stick: true, keyTimer: 0, hintTimer: 0, lastStop: 0, lastTask: null };
   var MAX_ITEMS = 240, LIVE_NOTES = 4, MAX_GROW = 132;
@@ -706,10 +790,32 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     taskSign();
     closeAsk(null);
     closeHoard(false);                     // what it finds after the question hangs on a new thread below it
-    var card = el('div', 'ask sel open'), foot = el('div', 'ask-f', 'Odpověz dole a zmáčkni Enter.');
+    var card = el('div', 'ask sel open'), wait = Math.round(+m.wait || 0);
+    var foot = el('div', 'ask-f', 'Vyber, napiš vlastní odpověď dole, nebo nech na tvorovi.' +
+                  (wait > 0 ? ' Když neodpovíš do ' + wait + ' s, rozhodne sám.' : ''));
+    var opts = el('div', 'ask-o'), list = (m.options && m.options.length ? m.options : []).slice(0, 4);
     card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Otázka od tvora');
-    card.appendChild(el('div', 'ask-q', q)); card.appendChild(foot);
+    card.appendChild(el('div', 'ask-q', q));
     S.ask = { id: m.id == null ? null : m.id, card: card, foot: foot };
+    function pick(text, label) {           // a quick answer: "Najdi sám" = an empty reply (the creature decides)
+      var a = S.ask;
+      if (!a) return;
+      addMe(label);
+      post({ reply: a.id, text: text });
+      a.foot.hidden = true;
+      closeAsk(null, true);
+    }
+    list.forEach(function (o) {
+      var t = trim(clean(o, 60));
+      if (!t) return;
+      var b = el('button', 'ask-b', t); b.type = 'button';
+      b.addEventListener('click', function () { pick(t, t); });
+      opts.appendChild(b);
+    });
+    var self = el('button', 'ask-b ask-self', 'Najdi sám'); self.type = 'button';
+    self.addEventListener('click', function () { pick('', 'Najdi sám'); });
+    opts.appendChild(self);
+    card.appendChild(opts); card.appendChild(foot);
     add(card, true); render(); focusInput();
   }
 
@@ -937,10 +1043,20 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     sendBtn.disabled = !stop && (locked || !trim(input.value));
     input.disabled = locked;
     input.placeholder = S.ask ? 'Odpověz tvorovi…' : locked ? 'Nejdřív vlož klíč v kartě nahoře' :
-      (S.busy || S.computer) ? 'Tvor pracuje… Esc ho zastaví' : (feed.children.length ? 'Napiš další zprávu…' : 'Co mám najít nebo udělat?');
+      (S.busy || S.computer) ? 'Tvor pracuje… Esc ho zastaví' : 'Co mám udělat?';
     var work = (S.busy || S.computer) && !S.ask && !S.keyMode;
     workingText.textContent = S.keyCheck ? 'ověřuju klíč…' : (S.computer ? 'ovládám počítač…' : 'pracuju…');
     if (working.hidden === work) { working.hidden = !work; if (S.stick) toBottom(); }
+    var acts = document.querySelectorAll('.act'), busyNow = S.busy || S.computer;
+    for (var i = 0; i < acts.length; i++) {
+      var a = acts[i].getAttribute('data-act');
+      acts[i].disabled = a === 'stop' ? !stop : (a === 'learn' || a === 'uklid') ? (busyNow || S.keyMode) : false;
+    }
+    den.classList.toggle('has-feed', !!feed.firstChild || busyNow || !!S.ask);
+    $('clr').hidden = !(feed.firstChild && !busyNow && !S.ask);
+    Array.prototype.forEach.call(document.querySelectorAll('.chip[data-task]'), function (c) { c.disabled = busyNow || S.keyMode; });
+    liveL.textContent = S.ask ? 'Ptám se' : S.computer ? 'Ovládám počítač' : busyNow ? 'Právě dělám' : 'Připraven';
+    if (!busyNow && !S.ask && !trim(liveT.textContent)) liveT.textContent = 'Čekám na úkol.';
   }
   function setBusy(on) {
     S.busy = !!on;
@@ -983,6 +1099,48 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     S.lastStop = now;
     post({ stop: true });
   }
+  function fresh() {                       // nový úkol = čistá tabule (žádná historie konverzace)
+    feed.textContent = ''; S.hoard = null;
+  }
+  function act(name) {
+    if (name === 'stop') { stop(); return; }
+    if (name === 'learn') {
+      if (S.busy || S.computer || S.keyMode) return;
+      fresh(); S.busy = true; post({ task: 'uč se' }); render(); return;
+    }
+    post({ action: name });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.act'), function (b) {
+    b.addEventListener('click', function () { act(b.getAttribute('data-act')); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.chip'), function (b) {
+    b.addEventListener('click', function () {
+      var task = b.getAttribute('data-task'), fill = b.getAttribute('data-fill');
+      if (task) {
+        if (S.busy || S.computer || S.keyMode) return;
+        fresh(); S.busy = true; post({ task: task }); render(); return;
+      }
+      input.value = fill || ''; grow(); render(); focusInput();
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    });
+  });
+  function setPrefs(v) {
+    Array.prototype.forEach.call(document.querySelectorAll('.pref'), function (p) {
+      var k = p.getAttribute('data-key');
+      if (v && k in v) p.setAttribute('aria-checked', v[k] ? 'true' : 'false');
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.pref'), function (p) {
+    function flip() {
+      var on = p.getAttribute('aria-checked') !== 'true';
+      p.setAttribute('aria-checked', on ? 'true' : 'false');
+      post({ setting: { key: p.getAttribute('data-key'), value: on } });
+    }
+    p.addEventListener('click', flip);
+    p.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
+  });
+  setTimeout(function () { post({ action: 'settings' }); }, 300);
+  $('clr').addEventListener('click', function () { fresh(); liveT.textContent = ''; render(); });
   function submit() {
     var text = trim(clean(input.value, 4000));
     if (S.keyMode || S.keyCheck) return;
@@ -994,11 +1152,12 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       a.foot.hidden = true;
       closeAsk(null, true);
     } else if (S.busy || S.computer) {
-      nudge('Tvor ještě pracuje. Esc nebo tlačítko Stop ho zastaví.');
+      nudge('Tvor ještě pracuje. Mezerník ho pozastaví (můžeš mu to ukázat), Esc nebo Stop ho zastaví.');
       return;
     } else {
       if (!text) return;
       S.lastTask = text;
+      fresh();
       addMe(text);
       S.busy = true;                       // until the host says busy=false (no double sends)
       post({ task: text });
@@ -1012,7 +1171,11 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     if (!m || typeof m !== 'object') return false;
     try {
       switch (m.cmd) {
-        case 'status': var st = oneLine(m.text, 300); statusText.textContent = st; statusText.title = st; break;
+        case 'status': var st = oneLine(String(m.text == null ? '' : m.text).replace(/\*\*|__|`|^#+\s*/g, '').replace(/\s*[:：]\s*$/, ''), 300);
+          var cut = st.search(/[a-zá-ž)][.!?](\s|$)/i); if (cut > 20 && cut < st.length - 2) st = st.slice(0, cut + 2);
+          st = oneLine(st, 120); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
+        case 'settings': setPrefs(m.values); break;
+        case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat pavouka' : 'Schovat pavouka'; break;
         case 'user':
           var u = trim(clean(m.text, 4000));
           taskSign();

@@ -23,7 +23,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = HERE
 CHOICE_NAME = "prohlizec.txt"                 # volba majitele: safari | chromium (příkazy „pracuj v safari“ …)
 SAFARI_ID = "com.apple.safari"
-SETTLE = (0.8, 0.5)                           # čekání na načtení: první pauza a krok kontroly (s)
+SETTLE = (0.3, 0.3)                           # čekání na načtení: první pauza a krok kontroly (s)
 ENGINES = (("DuckDuckGo", "https://html.duckduckgo.com/html/?q={q}", "duckduckgo.com"),
            ("Bing", "https://www.bing.com/search?q={q}", "bing.com"))
 
@@ -196,11 +196,19 @@ class Safari:
         except ValueError:
             raise SafariError("Safari nevrátilo číslo okna (%r)" % str(out)[:60])
 
-    def open(self, url, timeout=20.0):
+    def open(self, url, timeout=8.0, on_tick=None):
         """Otevře adresu v tvorově okně (když okno není nebo ho majitel zavřel, udělá nové) a počká na načtení."""
+        self._fresh = False
         if self.win is None:
             self._new(url)
         else:
+            if self.js_ok is not False:        # starou stránku označit: čte se až NOVÁ (dřív se četly výsledky
+                try:                           # minulého hledání, protože stará stránka byla „complete“)
+                    self._fresh = self.js("window.__tvorStary=1;'1'") == "1"
+                except NotAllowed:
+                    raise
+                except Exception:
+                    self._fresh = False
             try:
                 self.run(S_OPEN, self.win, url)
             except NotAllowed:
@@ -208,12 +216,37 @@ class Safari:
             except SafariError:               # okno je pryč → nové
                 self.win = None
                 self._new(url)
-        self.wait(timeout)
+        return self.wait(timeout, on_tick)
 
-    def wait(self, timeout=20.0):
-        """Počká, až se text stránky ustálí (dvakrát po sobě stejná délka).  Nenačtená stránka nevadí – čte se, co je."""
+    def wait(self, timeout=8.0, on_tick=None):
+        """Počká, až je stránka použitelná – stačí hotové DOM s textem, na reklamy a měření se nečeká (ČNB a spol.
+        se „načítají“ donekonečna).  on_tick() se volá průběžně (cookie okno zavřít hned, jak naskočí).
+        Nenačtená stránka nevadí – čte se, co je."""
         end = time.monotonic() + timeout
         self.sleep(SETTLE[0])
+        if self.js_ok is not False:            # stav DOM, když Safari dovolí JavaScript – žádné hádání podle pauz
+            tick = 0.0
+            while time.monotonic() < end:
+                st = self.js("document.readyState + '|' + ((document.body && document.body.innerText) || '').length"
+                             " + '|' + (window.__tvorStary ? 1 : 0)")
+                if st is None:
+                    break
+                state, _, rest = st.strip().partition("|")
+                n, _, old = rest.partition("|")
+                if old == "1" and getattr(self, "_fresh", False):
+                    self.sleep(0.15)               # pořád stará stránka – nová se ještě nezačala načítat
+                    continue
+                if on_tick and time.monotonic() - tick > 0.5:
+                    tick = time.monotonic()
+                    try:
+                        on_tick()
+                    except NotAllowed:
+                        raise
+                    except Exception:
+                        pass
+                if state == "complete" or (state == "interactive" and n.isdigit() and int(n) > 300):
+                    return True
+                self.sleep(0.15)
         last, same = -1, 0
         while time.monotonic() < end:
             try:
@@ -332,9 +365,39 @@ def blocked(src, text):
     return any(k in t for k in ("anomaly", "captcha", "unusual traffic", "are you a robot", "nejste robot"))
 
 
+CONSENT_LINE_RX = re.compile(
+    r"cookie|souhlas\w* se zpracov|zpracov[áa]n[íi]m? (osobn[íi]ch )?[úu]daj|osobn[íi]ch [úu]daj|nastaven[íi] soukrom|"
+    r"ochran\w* soukrom|personalizovan|partne[rř]\w* pro (soci[áa]ln|reklam|anal)|ident[iy]fik[áa]tor\w*|"
+    r"consent|gdpr|privacy|tracking|pou[žz][íi]v[áa]me cookies|zam[íi]tnout v[šs]e|odm[íi]tnout v[šs]e|"
+    r"p[řr]ijmout v[šs]e|podrobn[ée] nastaven[íi]|pouze nezbytn|jen nezbytn|rozum[íi]m a (p[řr]ij[íi]m|souhlas)", re.I)
+BUTTON_LINE_RX = re.compile(r"^(souhlas[íi]m|odm[íi]tnout|nastaven[íi]|podrobnosti|rozum[íi]m|zav[řr][íi]t|"
+                            r"p[řr]ijmout|ne,? d[ěe]kuji|v[íi]ce informac[íi]|accept|reject|×|✕)$", re.I)
+NOT_FOUND_RX = re.compile(r"\b404\b|str[áa]nk\w* (nebyla )?nenalezen|str[áa]nk\w* nebyla nalezena|str[áa]nka neexistuje|"
+                          r"tahle str[áa]nka u n[áa]s nen[íi]|tato str[áa]nka neexistuje|page not found|not found|"
+                          r"nenalezeno", re.I)
+
+
+def strip_consent(lines):
+    """Řádky cookie / souhlasových oken a jejich tlačítek pryč – nejsou to obsah stránky (záznam 16. 12.: nálezy
+    začínaly „Tato webová stránka používá cookies…“ a „Nastavení soukromí…“)."""
+    out = []
+    for ln in lines:
+        if ln and (BUTTON_LINE_RX.match(ln.strip(" .!")) or (len(ln) < 1500 and CONSENT_LINE_RX.search(ln))):
+            continue
+        out.append(ln)
+    return out
+
+
+def not_found(title, text):
+    """Stránka „nenalezeno“ (404) – podle titulku nebo začátku textu."""
+    head = " ".join(str(text or "").split())[:600]
+    return bool(NOT_FOUND_RX.search(str(title or ""))) or bool(
+        re.search(r"(chyba|error)\s*404|^404\b|str[áa]nk\w* (nebyla )?nenalezen|tahle str[áa]nka u n[áa]s nen[íi]|page not found", head, re.I))
+
+
 def clean_text(text, limit):
-    """Text stránky pro model: bez prázdných řádků navíc, zkrácený."""
-    lines = [" ".join(ln.split()) for ln in str(text or "").splitlines()]
+    """Text stránky pro model: bez prázdných řádků navíc, bez cookie lišt, zkrácený."""
+    lines = strip_consent([" ".join(ln.split()) for ln in str(text or "").splitlines()])
     out, blank = [], False
     for ln in lines:
         if ln:

@@ -202,6 +202,8 @@ def resolve_key(key, layout=None):
 
 def host_app_name():
     """Jméno aplikace, které macOS připisuje oprávnění (odkud tvor běží)."""
+    if os.environ.get("TVOR_APP"):
+        return "Tvor"
     tp = os.environ.get("TERM_PROGRAM", "")
     names = {"Apple_Terminal": "Terminál", "iTerm.app": "iTerm", "vscode": "Visual Studio Code",
              "WarpTerminal": "Warp", "ghostty": "Ghostty", "WezTerm": "WezTerm", "Hyper": "Hyper",
@@ -223,10 +225,22 @@ def permission_text(kind, host=None):
         return (f"Tvor nevidí na obrazovku – chybí oprávnění „Záznam obrazovky“. Otevři Nastavení systému → "
                 f"Soukromí a zabezpečení → Záznam obrazovky (v novějším macOS „Záznam obrazovky a systémového "
                 f"zvuku“) a zapni „{host}“ (když tam není, přidej ho tlačítkem +). Potom {host} úplně ukonči "
-                f"(⌘Q) a tvora spusť znovu – bez restartu se oprávnění neprojeví.")
+                f"(⌘Q) a tvora spusť znovu – bez restartu se oprávnění neprojeví." + _python_hint())
     return (f"Tvor nemůže hýbat myší ani psát – chybí oprávnění „Zpřístupnění“. Otevři Nastavení systému → "
             f"Soukromí a zabezpečení → Zpřístupnění a zapni „{host}“ (když tam není, přidej ho tlačítkem +; "
-            f"je-li už zapnutý a nefunguje, vypni ho a znovu zapni).")
+            f"je-li už zapnutý a nefunguje, vypni ho a znovu zapni)." + _python_hint())
+
+
+def _python_hint():
+    """Když macOS připisuje oprávnění přímo Pythonu tvora (ne Terminálu), musí být v seznamu i on."""
+    if os.environ.get("TVOR_APP"):
+        return ""
+    try:
+        exe = os.path.realpath(sys.executable)
+    except Exception:
+        return ""
+    return (f"\n\nPokud „{host_app_name()}“ zapnutý máš a tvor to pořád hlásí, přidej tlačítkem + i samotný Python "
+            f"tvora: ⌘⇧G a vlož {exe}")
 
 
 # ============================================================ ctypes vazby (jen macOS)
@@ -243,6 +257,7 @@ TAP_CALLBACK = ctypes.CFUNCTYPE(ctypes.c_void_p, ctypes.c_void_p, ctypes.c_uint3
 UTF8 = 0x08000100
 kCGHIDEventTap, kCGSessionEventTap = 0, 1
 kCGMouseEventClickState, kCGKeyboardEventKeycode, kCGEventSourceUserData = 1, 9, 42
+kCGEventTargetUnixProcessID = 41
 kCGScrollEventUnitLine = 1
 EV_LDOWN, EV_LUP, EV_RDOWN, EV_RUP, EV_MOVED, EV_LDRAG = 1, 2, 3, 4, 5, 6
 EV_KEYDOWN, EV_ODOWN, EV_OUP = 10, 25, 26
@@ -319,6 +334,8 @@ class _Mac:
         sig(cg, "CGEventSetFlags", None, V, U64)
         sig(cg, "CGEventSetIntegerValueField", None, V, U32, I64)
         sig(cg, "CGEventGetIntegerValueField", I64, V, U32)
+        sig(cg, "CGEventGetFlags", U64, V)
+        sig(cg, "CGEventKeyboardGetUnicodeString", None, V, ctypes.c_ulong, P(ctypes.c_ulong), P(ctypes.c_uint16))
         sig(cg, "CGEventPost", None, U32, V)
         sig(cg, "CGPreflightScreenCaptureAccess", B)
         sig(cg, "CGRequestScreenCaptureAccess", B)
@@ -346,6 +363,8 @@ class _Mac:
         sig(ax, "AXUIElementCopyElementAtPosition", I32, V, ctypes.c_float, ctypes.c_float, P(V))
         sig(ax, "AXUIElementGetPid", I32, V, P(I32))
         sig(ax, "AXUIElementSetMessagingTimeout", I32, V, ctypes.c_float)
+        sig(ax, "AXUIElementPerformAction", I32, V, V)
+        sig(ax, "AXValueGetValue", B, V, U32, V)
 
         sig(iio, "CGImageDestinationCreateWithData", V, V, V, SZ, V)
         sig(iio, "CGImageDestinationAddImage", None, V, V, V)
@@ -418,8 +437,101 @@ def permission_status():
     out = {}
     f = getattr(m.cg, "CGPreflightScreenCaptureAccess", None)
     out["screen"] = bool(f()) if f else True
+    if not out["screen"] and screen_works(m):          # dotaz lže (nová verze macOS / python bez podpisu) → věř skutečnosti
+        out["screen"] = True
     out["accessibility"] = bool(m.ax.AXIsProcessTrusted())
+    if not out["accessibility"] and ax_works(m):         # stejně jako u snímků: věř skutečné zkoušce, ne dotazu
+        out["accessibility"] = True
     return out
+
+
+kAXErrorAPIDisabled = -25211
+_ax_ok_cache = [0.0]
+
+
+def ax_verdict(err):
+    """Čistá funkce: chyba AXUIElementCopyAttributeValue → True (funguje) / False (Zpřístupnění chybí) / None."""
+    if err == 0:
+        return True
+    if err == kAXErrorAPIDisabled:
+        return False
+    return None
+
+
+def ax_works(m=None):
+    """Skutečná zkouška Zpřístupnění: zeptá se Docku (běží vždy) na jeho roli.  Bez oprávnění macOS vrátí
+    kAXErrorAPIDisabled.  → True / False / None (nejde poznat)."""
+    if not IS_MAC:
+        return None
+    if _ax_ok_cache[0] and time.monotonic() - _ax_ok_cache[0] < 600:
+        return True
+    try:
+        m = m or _Mac.get()
+        pid = 0
+        r = subprocess.run(["pgrep", "-x", "Dock"], capture_output=True, text=True, timeout=5)
+        if r.returncode == 0 and r.stdout.split():
+            pid = int(r.stdout.split()[0])
+        if not pid:
+            return None
+        el = m.ax.AXUIElementCreateApplication(pid)
+        if not el:
+            return None
+        out = ctypes.c_void_p()
+        try:
+            err = m.ax.AXUIElementCopyAttributeValue(el, m.cfstr("AXRole"), ctypes.byref(out))
+        finally:
+            m.release(out.value if out.value else None, el)
+        v = ax_verdict(err)
+        if v:
+            _ax_ok_cache[0] = time.monotonic()
+        return v
+    except Exception:
+        return None
+
+
+# vlastníci oken, jejichž názvy jsou vidět i BEZ Záznamu obrazovky (systémová okna) – nepočítají se jako důkaz
+_SYS_OWNERS = ("window server", "dock", "control center", "systemuiserver", "spotlight", "notification center",
+               "notificationcenter", "wallpaper", "loginwindow", "textinputmenuagent", "screencaptureui")
+_screen_ok_cache = [0.0]
+
+
+def visible_foreign_titles(wins, own_pids=()):
+    """Čistá funkce: názvy cizích oken z CGWindowListCopyWindowInfo.  Bez Záznamu obrazovky je macOS prázdné vrací
+    u všech aplikací kromě vlastních a pár systémových – takže alespoň jeden název = oprávnění ve skutečnosti JE."""
+    own = set(own_pids or ()) | {os.getpid(), os.getppid()}
+    return [w["title"] for w in wins if w.get("title") and w.get("pid") not in own
+            and (w.get("owner") or "").strip().lower() not in _SYS_OWNERS
+            and "python" not in (w.get("owner") or "").lower()]          # okna tvora (overlay) se nepočítají
+
+
+def screen_works(m=None):
+    """True = snímky reálně fungují (cizí okna mají čitelné názvy), None = nejde poznat.  Kladný výsledek se drží
+    10 min, ať se seznam oken nečte pořád."""
+    if not IS_MAC:
+        return None
+    if time.monotonic() - _screen_ok_cache[0] < 600 and _screen_ok_cache[0]:
+        return True
+    try:
+        m = m or _Mac.get()
+        k = m.k
+        arr = m.cg.CGWindowListCopyWindowInfo(kCGWindowListOptionOnScreenOnly, 0)
+        if not arr:
+            return None
+        wins = []
+        try:
+            for i in range(m.cf.CFArrayGetCount(arr)):
+                d = m.cf.CFArrayGetValueAtIndex(arr, i)
+                wins.append({"pid": int(m.dict_num(d, k["kCGWindowOwnerPID"]) or 0),
+                             "owner": m.dict_str(d, k["kCGWindowOwnerName"]) or "",
+                             "title": m.dict_str(d, k["kCGWindowName"]) or ""})
+        finally:
+            m.release(arr)
+        if visible_foreign_titles(wins):
+            _screen_ok_cache[0] = time.monotonic()
+            return True
+    except Exception:
+        pass
+    return None
 
 
 def listen_access():
@@ -485,6 +597,45 @@ def open_privacy_pane(kind):
 
 
 # ============================================================ plocha
+# ---------------- popisky tlačítek souhlasových a vyskakovacích oken (čisté funkce – testovatelné)
+CONSENT_ACCEPT = ("přijmout vše", "přijmout všechny", "přijmout všechna", "povolit vše", "povolit všechny",
+                  "souhlasím se vším", "přijmout a zavřít", "souhlasím a pokračovat", "rozumím a přijímám",
+                  "rozumím a souhlasím", "souhlasím", "souhlas", "souhlasit", "přijmout", "souhlas a zavřít", "rozumím", "accept all",
+                  "allow all", "accept and continue", "i agree", "agree", "accept", "ok, rozumím")
+CONSENT_REJECT = ("odmítnout vše", "odmítnout", "nesouhlasím", "pouze nezbytné", "jen nezbytné", "reject all",
+                  "reject", "decline all", "decline")
+POPUP_CLOSE = ("ne, děkuji", "ne děkuji", "nemám zájem", "zavřít", "zavřít okno", "close", "×", "✕", "✖",
+               "rozumím", "beru na vědomí", "později", "teď ne", "no thanks", "dismiss")
+
+
+def _label(t):
+    return " ".join(str(t or "").split()).lower().strip(" .!")
+
+
+def _rank(t, words):
+    t = _label(t)
+    if not t:
+        return None
+    for i, w in enumerate(words):
+        if t == w or (len(t) < 34 and len(w) > 3 and t.startswith(w + " ")):
+            return i
+    return None
+
+
+def consent_rank(t):
+    """Popisek tlačítka → pořadí (menší = lepší) pro souhlasové okno, nebo None.  Přijmout má přednost."""
+    r = _rank(t, CONSENT_ACCEPT)
+    if r is not None:
+        return r
+    r = _rank(t, CONSENT_REJECT)
+    return None if r is None else 100 + r
+
+
+def popup_rank(t):
+    """Popisek → pořadí pro zavření vyskakovacího okna (newsletter, sleva, dárky, oznámení), nebo None."""
+    return _rank(t, POPUP_CLOSE)
+
+
 class MacDesktop:
     """Skutečná plocha macOS. Všechny souřadnice v bodech (top-left hlavního displeje)."""
 
@@ -644,7 +795,7 @@ class MacDesktop:
 
     def _require_screen(self):
         f = getattr(self.m.cg, "CGPreflightScreenCaptureAccess", None)
-        if f and not f():
+        if f and not f() and not screen_works(self.m):
             raise PermissionMissing("screen", permission_text("screen"))
 
     def screenshot(self, width, height):
@@ -730,6 +881,152 @@ class MacDesktop:
                                                        self.m.kCFBooleanTrue)
                 self._ax_enabled.add(pid)
         return el
+
+    # ---------------- vyskakovací okna: co je to za dialog a jaká má tlačítka
+    DIALOG_SUBROLES = ("AXDialog", "AXSystemDialog", "AXFloatingWindow", "AXSystemFloatingWindow")
+
+    def dialog_info(self, max_nodes=500):
+        """Vyskočilo v aplikaci v popředí okno/dialog (list, upozornění, „Uložit změny?“)?  → {"app", "title",
+        "text": [...], "buttons": [...]} | None.  Jen čte strom přístupnosti, nic nemačká."""
+        front = self.frontmost_app()
+        if not front or not front.get("pid"):
+            return None
+        app = self._app_element(front["pid"])
+        if not app:
+            return None
+        win = self._ax_copy(app, "AXFocusedWindow")
+        keep = []
+        try:
+            if not win:
+                return None
+            target = None
+            sub = self._ax_str(win, "AXSubrole") or ""
+            if sub in self.DIALOG_SUBROLES or (self._ax_str(win, "AXRole") or "") == "AXSheet":
+                target = win
+            kids = self._ax_copy(win, "AXChildren")
+            if kids:
+                keep.append(kids)
+                for i in range(self.m.cf.CFArrayGetCount(kids)):
+                    k = self.m.cf.CFArrayGetValueAtIndex(kids, i)
+                    if self._ax_str(k, "AXRole") == "AXSheet":
+                        target = k                     # list (sheet) přes okno má přednost
+                        break
+            if target is None:
+                return None
+            texts, buttons, seen = [], [], [0]
+
+            def walk(el, depth):
+                if seen[0] > max_nodes or depth > 12:
+                    return
+                seen[0] += 1
+                role = self._ax_str(el, "AXRole") or ""
+                if role == "AXStaticText":
+                    v = " ".join((self._ax_str(el, "AXValue") or "").split())
+                    if v and len(texts) < 6:
+                        texts.append(v[:200])
+                elif role in ("AXButton", "AXPopUpButton", "AXCheckBox"):
+                    t = " ".join((self._ax_str(el, "AXTitle") or self._ax_str(el, "AXDescription") or "").split())
+                    if t and len(buttons) < 10:
+                        buttons.append(t[:60])
+                    return
+                ch = self._ax_copy(el, "AXChildren")
+                if ch:
+                    keep.append(ch)
+                    for i in range(self.m.cf.CFArrayGetCount(ch)):
+                        walk(self.m.cf.CFArrayGetValueAtIndex(ch, i), depth + 1)
+
+            walk(target, 0)
+            if not texts and not buttons:
+                return None
+            return {"app": front.get("name"), "title": (self._ax_str(win, "AXTitle") or "")[:120],
+                    "text": texts, "buttons": buttons}
+        finally:
+            self.m.release(*keep)
+            self.m.release(win, app)
+
+    # ---------------- cookie / souhlasová a vyskakovací okna bez JavaScriptu (Safari bez „JavaScript z Apple Events“)
+    CONSENT_ACCEPT = CONSENT_ACCEPT
+    CONSENT_REJECT = CONSENT_REJECT
+
+    def press_consent_button(self, pid, window_title=None, max_nodes=6000, deadline_s=4.0):
+        """Najde ve stromu přístupnosti okna aplikace (pid) tlačítko souhlasového okna (přijmout vše, jinak
+        odmítnout) a stiskne ho (AXPress) – bez myši a bez JavaScriptu.  → popisek tlačítka, nebo None."""
+        return self.press_button(pid, consent_rank, window_title, max_nodes, deadline_s)
+
+    def press_popup_close(self, pid, window_title, max_nodes=6000, deadline_s=2.0):
+        """Vyskakovací okno (newsletter, sleva, „Ne, děkuji“, ×, „Rozumím“): zavře ho tlačítkem ve stromu
+        přístupnosti.  Jen v okně s titulkem window_title (tvorovo okno) – majitelova okna nechá být."""
+        if not window_title:
+            return None
+        return self.press_button(pid, popup_rank, window_title, max_nodes, deadline_s, strict_title=True)
+
+    def press_button(self, pid, rank_fn, window_title=None, max_nodes=6000, deadline_s=4.0, strict_title=False):
+        """Projde strom přístupnosti a stiskne tlačítko / odkaz s nejlepším pořadím rank_fn(popisek) (None =
+        nehodí se).  Popisek = AXTitle, AXDescription, AXValue, jinak text uvnitř (webová tlačítka v Safari).
+        Okno s titulkem window_title má přednost; strict_title = jiná okna vůbec."""
+        import time as _t
+        app = self._app_element(pid)
+        if not app:
+            return None
+        end = _t.monotonic() + deadline_s
+        best = [None, None, None]                      # pořadí, prvek, popisek
+        keep = []                                      # pole dětí uvolníme až na konci
+        seen = [0]
+
+        def inner_text(el, depth=0):
+            if depth > 3:
+                return ""
+            for attr in ("AXValue", "AXTitle", "AXDescription"):
+                t = self._ax_str(el, attr)
+                if t and t.strip():
+                    return t
+            kids = self._ax_copy(el, "AXChildren")
+            if not kids:
+                return ""
+            keep.append(kids)
+            for i in range(min(self.m.cf.CFArrayGetCount(kids), 4)):
+                t = inner_text(self.m.cf.CFArrayGetValueAtIndex(kids, i), depth + 1)
+                if t:
+                    return t
+            return ""
+
+        def walk(el, depth):
+            if seen[0] > max_nodes or depth > 80 or _t.monotonic() > end:
+                return
+            seen[0] += 1
+            if self._ax_str(el, "AXRole") in ("AXButton", "AXLink"):
+                t = inner_text(el)
+                r = rank_fn(t)
+                if r is not None and (best[0] is None or r < best[0]):
+                    best[:] = [r, el, " ".join(t.split()).lower()]
+                return
+            kids = self._ax_copy(el, "AXChildren")
+            if not kids:
+                return
+            keep.append(kids)
+            for i in range(self.m.cf.CFArrayGetCount(kids)):
+                walk(self.m.cf.CFArrayGetValueAtIndex(kids, i), depth + 1)
+
+        wins = self._ax_copy(app, "AXWindows")
+        try:
+            if wins:
+                n = self.m.cf.CFArrayGetCount(wins)
+                title = lambda i: (self._ax_str(self.m.cf.CFArrayGetValueAtIndex(wins, i), "AXTitle") or "").strip()
+                order = list(range(n))
+                if window_title:                       # tvorovo okno napřed (podle titulku stránky)
+                    mine = [i for i in order if title(i) == window_title.strip()]
+                    order = mine if strict_title else mine + [i for i in order if i not in mine]
+                for i in order[:3]:
+                    walk(self.m.cf.CFArrayGetValueAtIndex(wins, i), 0)
+                    if best[1] is not None:
+                        break
+            if best[1] is None:
+                return None
+            ok = self.m.ax.AXUIElementPerformAction(best[1], self.m.cfstr("AXPress")) == 0
+            return best[2] if ok else None
+        finally:
+            self.m.release(*keep)
+            self.m.release(wins, app)
 
     def app_info(self, pid):
         """pid → {"name", "bundle_id", "pid"} (NSRunningApplication, jinak Info.plist z cesty procesu)."""
@@ -833,6 +1130,122 @@ class MacDesktop:
         info["own"] = w["pid"] in self.own_pids
         return info
 
+    ACTIONABLE = ("AXButton", "AXLink", "AXTextField", "AXTextArea", "AXSearchField", "AXCheckBox",
+                  "AXRadioButton", "AXPopUpButton", "AXComboBox", "AXMenuItem", "AXMenuButton", "AXTab",
+                  "AXDisclosureTriangle", "AXSlider", "AXIncrementor", "AXMenuBarItem", "AXDockItem", "AXCell",
+                  "AXRow", "AXImage")
+
+    def _ax_frame(self, el):
+        """(x, y, w, h) prvku v bodech obrazovky | None."""
+        pos, size = self._ax_copy(el, "AXPosition"), self._ax_copy(el, "AXSize")
+        try:
+            if not pos or not size:
+                return None
+            p, z = CGPoint(), CGPoint()                    # CGSize má stejné rozložení jako CGPoint
+            if (self.m.ax.AXValueGetValue(pos, 1, ctypes.byref(p)) and
+                    self.m.ax.AXValueGetValue(size, 2, ctypes.byref(z)) and z.x > 0 and z.y > 0):
+                return p.x, p.y, z.x, z.y
+            return None
+        finally:
+            self.m.release(pos, size)
+
+    def _actionable_el(self, root, x, y):
+        """Prvek v bodě, nebo jeho nejbližší rodič, na který jde kliknout → (info, rámeček) | None."""
+        out = ctypes.c_void_p()
+        if self.m.ax.AXUIElementCopyElementAtPosition(root, ctypes.c_float(x), ctypes.c_float(y),
+                                                      ctypes.byref(out)) != 0 or not out.value:
+            return None
+        el, hold = out.value, [out.value]
+        try:
+            for _ in range(4):                              # text uvnitř tlačítka/odkazu → tlačítko/odkaz
+                role = self._ax_str(el, "AXRole") or ""
+                if role in self.ACTIONABLE and role != "AXImage":
+                    fr = self._ax_frame(el)
+                    if fr and fr[2] * fr[3] < 400 * 300:     # ne celé okno / obrovská plocha
+                        return self._ax_info(el, parent=False), fr
+                    return None
+                p = self._ax_copy(el, "AXParent")
+                if not p:
+                    return None
+                hold.append(p)
+                el = p
+            return None
+        finally:
+            self.m.release(*hold)
+
+    def snap_to_control(self, x, y, radius=14.0):
+        """Klik „vedle“: když v (x, y) není tlačítko/odkaz/pole, ale kousek vedle ano, vrátí střed toho prvku.
+        → (x, y, info | None, posun v bodech).  Bez Zpřístupnění vrací bod beze změny."""
+        w = self.window_at(x, y)
+        root = self._app_element(w["pid"]) if w else None
+        if not root:
+            return x, y, None, 0.0
+        try:
+            hit = self._actionable_el(root, x, y)
+            if hit:
+                info, fr = hit
+                return x, y, info, 0.0                      # trefa – střed nevnucujeme (pole s textem apod.)
+            for r in (radius / 3.0, 2 * radius / 3.0, radius):
+                for k in range(8):
+                    a = k * math.pi / 4.0
+                    px, py = x + r * math.cos(a), y + r * math.sin(a)
+                    hit = self._actionable_el(root, px, py)
+                    if hit:
+                        info, (fx, fy, fw, fh) = hit
+                        cx, cy = fx + fw / 2.0, fy + fh / 2.0
+                        return cx, cy, info, math.hypot(cx - x, cy - y)
+            return x, y, None, 0.0
+        finally:
+            self.m.release(root)
+
+    def find_control(self, text, max_nodes=3000):
+        """Tlačítko/odkaz/pole s popiskem `text` v okně aplikace v popředí (nejdřív přesná shoda, pak obsahuje)
+        → {"x", "y", "role", "label"} (střed v bodech) | None."""
+        want = " ".join(str(text or "").split()).lower()
+        front = self.frontmost_app()
+        if not want or not front or not front.get("pid"):
+            return None
+        app = self._app_element(front["pid"])
+        win = self._ax_copy(app, "AXFocusedWindow") if app else None
+        keep, best, seen = [], [None, None], [0]
+
+        def label(el):
+            for attr in ("AXTitle", "AXDescription", "AXValue", "AXPlaceholderValue", "AXHelp"):
+                t = self._ax_str(el, attr)
+                if t and t.strip():
+                    return " ".join(t.split())
+            return ""
+
+        def walk(el, depth):
+            if seen[0] > max_nodes or depth > 40 or best[0] is not None:
+                return
+            seen[0] += 1
+            role = self._ax_str(el, "AXRole") or ""
+            if role in self.ACTIONABLE:
+                t = label(el)
+                tl = t.lower()
+                if tl == want or (want in tl and best[1] is None):
+                    fr = self._ax_frame(el)
+                    if fr:
+                        hit = {"x": fr[0] + fr[2] / 2.0, "y": fr[1] + fr[3] / 2.0, "role": role, "label": t[:80]}
+                        if tl == want:
+                            best[0] = hit
+                        else:
+                            best[1] = hit
+            ch = self._ax_copy(el, "AXChildren")
+            if ch:
+                keep.append(ch)
+                for i in range(self.m.cf.CFArrayGetCount(ch)):
+                    walk(self.m.cf.CFArrayGetValueAtIndex(ch, i), depth + 1)
+
+        try:
+            if win:
+                walk(win, 0)
+            return best[0] or best[1]
+        finally:
+            self.m.release(*keep)
+            self.m.release(win, app)
+
     def element_at(self, x, y):
         """Prvek uživatelského rozhraní v bodě (role, popisky, rodič) | None."""
         w = self.window_at(x, y)
@@ -904,7 +1317,7 @@ class MacDesktop:
         self._post(ev, flags)
 
     def _require_control(self):
-        if not self.m.ax.AXIsProcessTrusted():
+        if not self.m.ax.AXIsProcessTrusted() and not ax_works(self.m):
             raise PermissionMissing("accessibility", permission_text("accessibility"))
 
     def cursor_position(self):
@@ -1202,14 +1615,40 @@ def get_desktop(**kw):
 
 
 # ============================================================ Esc = kill switch
-class EscWatcher:
-    """Globální Esc → on_escape() (listen-only CGEventTap ve vlastním vlákně).
-    Ignoruje naše syntetické události (EVENT_TAG). Potřebuje Zpřístupnění (nebo Sledování vstupu).
-        w = EscWatcher(computer_agent.request_stop); w.start(); …; w.stop()"""
+FLAG_SHIFT, FLAG_CTRL, FLAG_ALT, FLAG_CMD = 1 << 17, 1 << 18, 1 << 19, 1 << 20
+KEY_NAMES = {36: "Enter", 76: "Enter", 48: "Tab", 51: "Backspace", 117: "Delete", 53: "Esc", 49: "mezerník",
+             123: "←", 124: "→", 125: "↓", 126: "↑", 115: "Home", 119: "End", 116: "PageUp", 121: "PageDown"}
+KEY_SPACE = 49
 
-    def __init__(self, on_escape, keycode=53):
+
+def key_label(keycode, flags, char=""):
+    """Čitelný popis úhozu pro záznam ukázky: '⌘C', 'Enter', '⇧Tab' – obyčejný znak bez modifikátoru = None
+    (běžné psaní se nezaznamenává po znacích, jen se spočítá – kvůli heslům a soukromí)."""
+    mods = "".join(sym for bit, sym in ((FLAG_CTRL, "⌃"), (FLAG_ALT, "⌥"), (FLAG_SHIFT, "⇧"), (FLAG_CMD, "⌘"))
+                   if flags & bit)
+    name = KEY_NAMES.get(int(keycode))
+    if name and name != "mezerník":
+        return mods + name
+    if flags & (FLAG_CMD | FLAG_CTRL):
+        return mods + (char.upper() if char else "#%d" % keycode)
+    return None
+
+
+class EscWatcher:
+    """Globální Esc → on_escape() (CGEventTap ve vlastním vlákně), volitelně mezerník → on_space() a záznam
+    vstupu majitele (ukázka během pauzy). Ignoruje naše syntetické události (EVENT_TAG) – tvorovo vlastní psaní
+    tedy mezerníkem nic nepozastaví. Potřebuje Zpřístupnění (nebo Sledování vstupu).
+        w = EscWatcher(computer_agent.request_stop); w.start(); …; w.stop()
+    on_space(pid cílové aplikace) → True = mezerník byl povel (pauza/pokračovat) a do aplikace se nepošle; False = obyčejná mezera.
+    on_input(event) dostává při w.recording = True slovníky {"t", "kind": "click"|"key"|"text", …}."""
+
+    def __init__(self, on_escape, keycode=53, on_space=None, on_input=None):
         self.on_escape = on_escape
         self.keycode = keycode
+        self.on_space = on_space
+        self.on_input = on_input
+        self.recording = False
+        self.active = False                         # tap smí událost spolknout (jen s on_space)
         self._thread = None
         self._rl = None
         self._port = None
@@ -1228,11 +1667,22 @@ class EscWatcher:
         self._ready.wait(timeout)
         return self.ok
 
+    def _mask(self):
+        m = 1 << EV_KEYDOWN
+        if self.on_input is not None:
+            m |= (1 << EV_LDOWN) | (1 << EV_RDOWN)
+        return m
+
     def _run(self):
         try:
             m = _Mac.get()
             self._cb = TAP_CALLBACK(self._callback)
-            self._port = m.cg.CGEventTapCreate(kCGSessionEventTap, 0, 1, 1 << EV_KEYDOWN, self._cb, None)
+            self._port = None
+            if self.on_space is not None:          # aktivní tap (mezerník-povel se spolkne); jinak jen poslech
+                self._port = m.cg.CGEventTapCreate(kCGSessionEventTap, 0, 0, self._mask(), self._cb, None)
+                self.active = bool(self._port)
+            if not self._port:
+                self._port = m.cg.CGEventTapCreate(kCGSessionEventTap, 0, 1, self._mask(), self._cb, None)
             if not self._port:
                 self.ok = False
                 return
@@ -1251,19 +1701,69 @@ class EscWatcher:
         finally:
             self._ready.set()
 
+    def _char(self, m, event):
+        try:
+            n = ctypes.c_ulong(0)
+            buf = (ctypes.c_uint16 * 4)()
+            m.cg.CGEventKeyboardGetUnicodeString(event, 4, ctypes.byref(n), buf)
+            return "".join(chr(buf[i]) for i in range(min(n.value, 4)))
+        except Exception:
+            return ""
+
+    def handle(self, etype, keycode=0, flags=0, synthetic=False, x=None, y=None, char="", pid=None):
+        """Rozhodnutí bez CoreGraphics (testovatelné): vrátí False = událost spolknout, True = propustit."""
+        if synthetic:
+            return True
+        if etype == EV_KEYDOWN:
+            if keycode == self.keycode:
+                threading.Thread(target=self.on_escape, daemon=True).start()
+                return True
+            plain = not (flags & (FLAG_CMD | FLAG_CTRL | FLAG_ALT))
+            now = time.time()
+            typing = now - getattr(self, "_last_key", 0.0) < 1.5    # majitel píše (jinde) → mezerník je mezera
+            self._last_key = now
+            if keycode == KEY_SPACE and plain and self.on_space is not None and not typing:
+                try:
+                    if self.on_space(pid):
+                        return not self.active      # povel: do aplikace ne (umí-li to tap)
+                except Exception:
+                    pass
+            if self.recording and self.on_input is not None:
+                lab = key_label(keycode, flags, char)
+                ev = {"t": time.time(), "kind": "key", "key": lab} if lab else {"t": time.time(), "kind": "text"}
+                self._emit(ev)
+        elif etype in (EV_LDOWN, EV_RDOWN) and self.recording and self.on_input is not None:
+            self._emit({"t": time.time(), "kind": "click", "x": x, "y": y,
+                        "button": "left" if etype == EV_LDOWN else "right"})
+        return True
+
+    def _emit(self, ev):
+        threading.Thread(target=self.on_input, args=(ev,), daemon=True).start()
+
     def _callback(self, proxy, etype, event, refcon):
         try:
             m = _Mac.get()
             if etype in (0xFFFFFFFE, 0xFFFFFFFF):          # tap vypnutý timeoutem → znovu zapnout
                 if self._port:
                     m.cg.CGEventTapEnable(self._port, True)
-            elif etype == EV_KEYDOWN and event:
-                if (m.cg.CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode) == self.keycode
-                        and m.cg.CGEventGetIntegerValueField(event, kCGEventSourceUserData) != EVENT_TAG):
-                    threading.Thread(target=self.on_escape, daemon=True).start()
+                return event
+            if not event:
+                return event
+            synthetic = m.cg.CGEventGetIntegerValueField(event, kCGEventSourceUserData) == EVENT_TAG
+            if etype == EV_KEYDOWN:
+                kc = int(m.cg.CGEventGetIntegerValueField(event, kCGKeyboardEventKeycode))
+                fl = int(m.cg.CGEventGetFlags(event))
+                ch = self._char(m, event) if (self.recording and fl & (FLAG_CMD | FLAG_CTRL)) else ""
+                pid = int(m.cg.CGEventGetIntegerValueField(event, kCGEventTargetUnixProcessID)) if kc == KEY_SPACE else None
+                keep = self.handle(etype, kc, fl, synthetic, char=ch, pid=pid)
+            elif etype in (EV_LDOWN, EV_RDOWN):
+                p = m.cg.CGEventGetLocation(event)
+                keep = self.handle(etype, synthetic=synthetic, x=float(p.x), y=float(p.y))
+            else:
+                keep = True
+            return event if keep else None
         except Exception:
-            pass
-        return event
+            return event
 
     def stop(self):
         if self._rl:
