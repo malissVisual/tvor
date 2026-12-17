@@ -2369,7 +2369,7 @@ def nastaveni_uloz(klic, hodnota):
         report("nastaveni")
 
 
-NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True,
+NASTAVENI_KLICE = {"uklid_po_startu": False, "drzi_kurzor": True, "chyta_vyber": False, "pruhledny": True,
                    "mys_po_kliku": True}
 
 
