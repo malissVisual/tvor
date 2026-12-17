@@ -255,5 +255,7 @@ ok("sim.set_hang(mx, my) if (user and busy" not in src_ov, "při práci nevisí 
 
 ok("bezi=bool(self.running or socialni.bezi())" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "agent.py")).read(), "aktualizace nerestartuje uprostřed kola Sítí")
 
+ok("nemám zapnutou žádnou síť" in open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "socialni.py")).read(), "Sítě bez zapnuté sítě řeknou proč")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
