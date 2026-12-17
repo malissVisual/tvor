@@ -3155,7 +3155,7 @@ class Spider:
         if sf.js_ok is False and not getattr(self, "_js_warned", False):
             self._js_warned = True                         # bez JavaScriptu nejde v Safari klikat ani posouvat – říct to hned
             msg = ("Safari mi nedovolí na stránce klikat ani posouvat. Zapni: Safari → Nastavení → Pokročilé → „Zobrazit "
-                   "funkce pro webové vývojáře“, pak Vývojář → „Povolit JavaScript z Apple Events“.")
+                   "funkce pro webové vývojáře“, pak Safari → Nastavení → Vývojář → „Povolit JavaScript z událostí Apple“.")
             console.print("[yellow]⚠️ " + msg + "[/]")
             self.say("Safari mi nedovolí klikat – viz panel", nahlas=True)
             try:
