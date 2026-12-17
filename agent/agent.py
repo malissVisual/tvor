@@ -17,6 +17,7 @@ import ctypes
 import difflib
 import importlib.util
 import collections
+import html as html_mod
 import json
 import math
 import os
@@ -3198,10 +3199,12 @@ class Spider:
         try:
             sf.js(socialni.ODKAZY_PRIPRAV_JS)
             time.sleep(0.3)                                    # FB doplní adresy odkazů na čas příspěvku
-            pr, uc = socialni.odkazy_ze_stranky(sf.js(socialni.ODKAZY_JS) or "", sit)
-            if pr or uc:
-                dlog("[síť] odkazy ze stránky: %d příspěvků, %d účtů" % (len(pr), len(uc)))
-            return socialni.odkazy_text(pr, uc)
+            radky = sf.js(socialni.ODKAZY_JS) or ""
+            pr, uc = socialni.odkazy_ze_stranky(radky, sit)
+            kv = socialni.konverzace_ze_stranky(radky, sit)
+            if pr or uc or kv:
+                dlog("[síť] odkazy ze stránky: %d příspěvků, %d účtů, %d konverzací" % (len(pr), len(uc), len(kv)))
+            return socialni.odkazy_text(pr, uc, kv)
         except (Stop, SF.NotAllowed):
             raise
         except Exception as e:
@@ -3419,6 +3422,8 @@ class Spider:
             self.mood("confused")
             return f"Zamítnuto: {why}"
         url = url.strip()
+        if "&amp;" in url or "&#38;" in url:      # model občas adresu „zahtmlí“ (…&amp;id=…) → FB pak hodí domovskou
+            url = html_mod.unescape(url)
         if not re.match(r"^https?://", url, re.I):
             url = "https://" + url
         ok, out = self._in_safari(self._sf_open, url)          # majitelovo Safari, když v něm tvor pracuje
