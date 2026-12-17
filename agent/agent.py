@@ -1070,7 +1070,7 @@ class Overlay:
     # co z panelu jde do hlavní smyčky (handle_side): co tu chybí, agent tiše zahodí – průvodce, Ke schválení a Účty
     # proto dřív nereagovaly (17. 12.)
     INBOX_KEYS = ("task", "key", "settings_saved", "request_permissions", "permissions_request", "permissions_check", "biz",
-                  "social", "setup", "queue", "ucty")
+                  "social", "setup", "queue", "ucty", "ztlumit")
 
     def __init__(self, cmd=None, timeout_scale=None):
         self.proc = None
@@ -5018,6 +5018,8 @@ class App:
         if self._mood_reset is not None and time.monotonic() >= self._mood_reset:
             self._mood_reset = None
             self.spider.mood("neutral")
+        if getattr(self, "_ztlumeno", False):            # ✕ → Ztlumit: zapnutý, ale sám od sebe nic nedělá
+            return
         # sám od sebe: po SAM_KAZDYCH_H hodinách klidu jedno sezení obchodníka (nápady, odpovědi, schválené zprávy)
         now = time.monotonic()
         if self.running or not hasattr(self, "_idle_since"):
@@ -5241,6 +5243,7 @@ class App:
                     k.dopredu()
             except Exception as e:
                 dlog("[pruvodce] chrome:", url, repr(e)[:160])
+        dlog("[pruvodce] chrome: otevřeno", len(urls), "karet, prázdných bylo", len(prazdne), "| chybí", ",".join(chybi))
         if chybi and getattr(self, "_pv", None):
             self._pv["note"] = ("V Tvorově Chromu jsem otevřel přihlášení: %s. Přihlas se (nebo ulož heslo v Účtech) "
                                 "– Tvor si to zapamatuje." % ", ".join(socialni.SIT_CS.get(s_, s_) for s_ in chybi))
@@ -5273,6 +5276,10 @@ class App:
         if pv and pv.get("schovany") and isinstance(m.get("ucty"), dict) and m["ucty"].get("action") == "ulozeno":
             pv["schovany"] = False                         # účet uložený → průvodce zpátky (zprávu zpracuje trezor dál)
             self.setup_posli(force=True)
+        if "ztlumit" in m:                                # ✕ v Doupěti: Ztlumit / Probudit
+            self._ztlumeno = bool(m.get("ztlumit"))
+            dlog("[ztlumit]", self._ztlumeno)
+            return True
         if isinstance(m.get("setup"), dict):              # průvodce prvním spuštěním
             self.setup_akce(m["setup"])
             return True

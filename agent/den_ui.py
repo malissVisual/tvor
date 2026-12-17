@@ -618,6 +618,38 @@ section.live{padding-right:150px !important;cursor:default}
 .qa:disabled{opacity:.35}
 .qa-chat{background:#fff !important;color:#000 !important}
 .qa[hidden]{display:none !important}
+.actions.quick .act[hidden]{display:none !important}
+.actions.quick .act.xx{width:28px;justify-content:center;padding:0 !important;font:600 13px/24px var(--sans) !important}
+.actions.quick .act.zz{background:#fff !important;color:#000 !important}
+.xmenu{position:absolute;top:30px;right:0;z-index:9;width:230px;padding:4px;border-radius:7px;background:#111;
+  box-shadow:0 0 0 1px rgba(255,255,255,.18),0 10px 30px rgba(0,0,0,.6)}
+.xmenu[hidden]{display:none}
+.xmenu button{display:block;width:100%;text-align:left;padding:7px 9px;border-radius:5px;background:transparent;color:#fff;cursor:pointer}
+.xmenu button:hover{background:rgba(255,255,255,.1)}
+.xmenu b{display:block;font:700 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase}
+.xmenu small{display:block;margin-top:2px;font:400 10.5px/1.3 var(--mono);color:var(--mist)}
+.den.ztlumeno section.live .live-l{color:#fff !important}
+/* panely: posouvají se uvnitř, okno nepřeroste obrazovku */
+.den .presets,.den .prefs,.den .site{max-height:470px;overflow-y:auto;overscroll-behavior:contain}
+.den .prefs2{max-height:none}
+.site-l{max-height:none !important}
+/* rozbalovací skupiny */
+details.grp{border-top:1px solid rgba(255,255,255,.08)}
+details.grp>summary{display:flex;align-items:center;gap:8px;padding:9px 0;cursor:pointer;list-style:none;
+  font:700 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#fff}
+details.grp>summary::-webkit-details-marker{display:none}
+details.grp>summary::before{content:'▸';color:var(--dim);width:10px}
+details.grp[open]>summary::before{content:'▾'}
+details.grp>summary .gs{margin-left:auto;font-weight:400;letter-spacing:0;text-transform:none;color:var(--dim)}
+details.grp .site-ur:first-of-type{border-top:0}
+.uc-dop>details>summary{padding:0}
+.kl.grp{padding:0}
+.kl.grp .kl-h{margin:0}
+.kl.grp>summary{padding:9px 0}
+.kl.grp .kl-a{text-transform:none;letter-spacing:0;font-weight:400}
+.uc-dh{min-width:0;width:100%}
+.uc-ds{flex:1 1 auto;min-width:0;max-width:100%}
+.kl.grp .kl-b{padding:0 0 8px}
 .den:not(.admin) .qa[data-act=learn]{display:none !important}
 #siteC,#siteW{display:none !important}
 .site-sum{margin:0 0 9px;padding:7px 9px;border-radius:6px;background:rgba(255,255,255,.05);font:500 10.5px/1.45 var(--mono);color:var(--mist);cursor:pointer}
@@ -702,7 +734,13 @@ section.live{padding-right:150px !important;cursor:default}
   </section>
   <nav class="actions quick" aria-label="Rychlé ovládání">
     <button class="act stop" type="button" data-act="stop" title="Zastavit (Esc)" aria-label="Zastavit"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span><span class="al">Stop</span></button>
-    <button class="act" type="button" data-act="spider" title="Schovat / ukázat Tvora na ploše"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span class="al" id="spiderLbl">Schovat</span></button>
+    <button class="act zz" type="button" id="probudit" hidden title="Tvor je ztlumený – probudit">Probudit</button>
+    <button class="act xx" type="button" id="xBtn" title="Ztlumit nebo vypnout Tvora" aria-haspopup="true" aria-expanded="false">✕</button>
+    <div id="xMenu" class="xmenu" role="menu" hidden>
+      <button type="button" role="menuitem" data-x="ztlumit"><b>Ztlumit</b><small>zůstane zapnutý, ale nic nedělá a není vidět</small></button>
+      <button type="button" role="menuitem" data-x="vypnout"><b>Vypnout</b><small>Tvor úplně skončí</small></button>
+    </div>
+    <button class="act" type="button" data-act="spider" hidden title="Schovat / ukázat Tvora na ploše"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span class="al" id="spiderLbl">Schovat</span></button>
   </nav>
 
   <footer class="bar">
@@ -1510,12 +1548,16 @@ section.live{padding-right:150px !important;cursor:default}
           { id: 'instagram', nazev: 'Instagram', skupina: 'site', napoveda: 'uživatel nebo e-mail' },
           { id: 'tiktok', nazev: 'TikTok', skupina: 'site', napoveda: 'e-mail nebo uživatel' }],
         grp = (m && Array.isArray(m.skupiny) && m.skupiny.length) ? m.skupiny : UCTY_G;
-    S.ucty = p; S.ucForm = {};
+    S.ucty = p; S.ucForm = {}; S.grpOpen = S.grpOpen || {};
     list.textContent = '';
     grp.forEach(function (g) {
       var xs = kat.filter(function (k) { return k && k.skupina === g[0]; });
       if (!xs.length) return;
-      list.appendChild(el('div', 'uc-g', g[1]));
+      var det = el('details', 'grp'), sm = el('summary'), nUl = xs.filter(function (k) { return p[k.id]; }).length;
+      sm.appendChild(txt(g[1])); sm.appendChild(el('span', 'gs', nUl + '/' + xs.length + ' uloženo'));
+      det.appendChild(sm); det.open = !!S.grpOpen[g[0]];
+      det.addEventListener('toggle', function () { S.grpOpen[g[0]] = det.open; sizeUp(); });
+      list.appendChild(det);
       xs.forEach(function (u) {
         var row = el('div', 'site-ur'), sit = String(u.id), name = oneLine(u.nazev, 30), login, heslo, b;
         row.appendChild(el('b', '', name));
@@ -1537,7 +1579,7 @@ section.live{padding-right:150px !important;cursor:default}
           heslo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); b.click(); } });
           try { login.focus(); } catch (e) {}
         }
-        S.ucForm[sit] = function () { form(); try { row.scrollIntoView({ block: 'center' }); } catch (e) {} };
+        S.ucForm[sit] = function () { det.open = true; form(); try { row.scrollIntoView({ block: 'center' }); } catch (e) {} };
         if (p[sit]) {
           n++;
           row.appendChild(el('span', 'ok', '✓ ' + oneLine(p[sit], 40)));
@@ -1549,7 +1591,7 @@ section.live{padding-right:150px !important;cursor:default}
           okno();
         }
         if (u.skupina === 'jine') btn('Odebrat', '', function () { this.disabled = true; post({ ucty: { action: 'odebrat', sit: sit } }); });
-        list.appendChild(row);
+        det.appendChild(row);
       });
     });
     $('siteUs').textContent = n ? n + ' ' + plural(n, 'uložený', 'uložené', 'uložených') : 'nic uloženo';
@@ -1564,6 +1606,9 @@ section.live{padding-right:150px !important;cursor:default}
     box.textContent = '';
     if (!d || !Array.isArray(d.polozky)) { box.hidden = true; badge.hidden = true; return; }
     box.hidden = false;
+    var dd = el('details', 'grp'), dsum = el('summary');
+    dd.open = S.dopOpen !== false;
+    dd.addEventListener('toggle', function () { S.dopOpen = dd.open; sizeUp(); });
     var h = el('div', 'uc-dh');
     h.appendChild(el('span', 'uc-dt', d.hotovo >= d.celkem ? 'Máš všechno' : 'Co ještě chybí'));
     var sel = el('select', 'kl-sel uc-ds');
@@ -1573,7 +1618,8 @@ section.live{padding-right:150px !important;cursor:default}
     sel.addEventListener('change', function () { post({ ucty: { action: 'typ', typ: sel.value } }); });
     h.appendChild(sel);
     h.appendChild(el('span', 'uc-dn', d.hotovo + '/' + d.celkem));
-    box.appendChild(h);
+    sel.addEventListener('click', function (e) { e.stopPropagation(); });
+    dsum.appendChild(h); dd.appendChild(dsum); box.appendChild(dd);
     d.polozky.forEach(function (it) {
       var r = el('div', 'uc-di' + (it.hotovo ? ' ok' : ''));
       r.appendChild(el('i', '', it.hotovo ? '✓' : '○'));
@@ -1589,10 +1635,27 @@ section.live{padding-right:150px !important;cursor:default}
         });
         r.appendChild(b);
       }
-      box.appendChild(r);
+      dd.appendChild(r);
     });
     var miss = d.celkem - d.hotovo;
     badge.textContent = String(miss); badge.hidden = !miss; badge.title = 'Pro tvůj typ podnikání ještě chybí ' + miss;
+  }
+  (function () {                         // ✕ nahoře: Ztlumit / Vypnout
+    var xb = $('xBtn'), xm = $('xMenu');
+    function zavri() { xm.hidden = true; xb.setAttribute('aria-expanded', 'false'); }
+    xb.addEventListener('click', function (e) { e.stopPropagation(); xm.hidden = !xm.hidden; xb.setAttribute('aria-expanded', xm.hidden ? 'false' : 'true'); });
+    Array.prototype.forEach.call(xm.querySelectorAll('[data-x]'), function (b) {
+      b.addEventListener('click', function () { zavri(); post({ action: b.getAttribute('data-x') }); });
+    });
+    document.addEventListener('click', function (e) { if (!xm.hidden && !xm.contains(e.target)) zavri(); });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape' && !xm.hidden) zavri(); });
+    $('probudit').addEventListener('click', function () { post({ action: 'probudit' }); });
+  })();
+  function ztlumeno(on) {
+    den.classList.toggle('ztlumeno', !!on);
+    $('probudit').hidden = !on;
+    if (on) { liveL.textContent = 'Ztlumeno'; liveT.textContent = 'Nic nedělám, dokud mě neprobudíš.'; }
+    else { liveT.textContent = ''; render(); }
   }
   $('ucPridat').addEventListener('click', function () {
     var nz = trim($('ucNazev').value), u = trim($('ucUrl').value);
@@ -1609,15 +1672,18 @@ section.live{padding-right:150px !important;cursor:default}
         list = $('klL'), sum = [];
     list.textContent = '';
     Object.keys(SIT_N).forEach(function (sit) {
-      var k = site[sit] || {}, on = !!c[sit], cin = k.cinnosti || {}, box = el('div', 'kl' + (on ? '' : ' off'));
-      var h = el('div', 'kl-h'), sw = el('button', 'site-tg kl-sw', on ? 'Zapnuto' : 'Vypnuto');
+      var k = site[sit] || {}, on = !!c[sit], cin = k.cinnosti || {}, box = el('details', 'kl grp' + (on ? '' : ' off'));
+      S.klOpen = S.klOpen || {};
+      box.open = !!S.klOpen[sit];
+      box.addEventListener('toggle', function () { S.klOpen[sit] = box.open; sizeUp(); });
+      var h = el('summary', 'kl-h'), sw = el('button', 'site-tg kl-sw', on ? 'Zapnuto' : 'Vypnuto');
       h.appendChild(el('span', 'kl-n', SIT_N[sit]));
       var ucet = (S.ucty && S.ucty[sit]) || k.ucet;
       var a = el('span', 'kl-a' + (ucet ? '' : ' lnk'), ucet ? oneLine(ucet, 40) : 'bez účtu – přidat v Účtech');
-      if (!ucet) a.addEventListener('click', function () { openPart('ucty', true); });
+      if (!ucet) a.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); openPart('ucty', true); });
       h.appendChild(a);
       sw.type = 'button'; sw.setAttribute('aria-pressed', on ? 'true' : 'false');
-      sw.addEventListener('click', function () { sw.disabled = true; post({ social: { action: 'cinnost', co: sit, on: !on } }); });
+      sw.addEventListener('click', function (e) { e.preventDefault(); e.stopPropagation(); sw.disabled = true; post({ social: { action: 'cinnost', co: sit, on: !on } }); });
       h.appendChild(sw); box.appendChild(h);
       var body = el('div', 'kl-b');
       if (skiny.length) {                 // panáček: jeden rozbalovací seznam, druhy po skupinách (barvy uvnitř)
@@ -1752,7 +1818,7 @@ section.live{padding-right:150px !important;cursor:default}
     den.classList.toggle('has-feed', !!feed.firstChild || busyNow || !!S.ask);
     $('clr').hidden = !(feed.firstChild && !busyNow && !S.ask);
     Array.prototype.forEach.call(document.querySelectorAll('.chip[data-task]'), function (c) { c.disabled = busyNow || S.keyMode; });
-    liveL.textContent = S.ask ? 'Ptám se' : S.computer ? 'Ovládám počítač' : busyNow ? 'Právě dělám' : 'Připraven';
+    liveL.textContent = den.classList.contains('ztlumeno') ? 'Ztlumeno' : S.ask ? 'Ptám se' : S.computer ? 'Ovládám počítač' : busyNow ? 'Právě dělám' : 'Připraven';
     if (!busyNow && !S.ask && !trim(liveT.textContent)) liveT.textContent = 'Čekám na úkol.';
     openChatBtn();
   }
@@ -1801,6 +1867,7 @@ section.live{padding-right:150px !important;cursor:default}
     feed.textContent = ''; S.hoard = null;
   }
   function act(name) {
+    if (!name) return;                     // ✕ a Probudit mají vlastní obsluhu
     if (name === 'stop') { stop(); return; }
     if (name === 'site') { openPart('site'); return; }
     if (name === 'learn') {
@@ -1960,6 +2027,7 @@ section.live{padding-right:150px !important;cursor:default}
         case 'queue': queueCard(m); break;
         case 'social': socialCard(m); break;
         case 'ucty': uctyCard(m); break;
+        case 'ztlumeno': ztlumeno(m.on); break;
         case 'setup': setupCard(m); break;
         case 'ask': if (S.openPart) S.openPart('chat', true); ask(m); break;
         case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
