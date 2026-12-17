@@ -108,5 +108,24 @@ ok(DP.zvol("eshop") and DP.karta(ulozene={}, vlastni=[], site=set(), obchod_ok=F
 ok(DP.zvol("auto") and DP.zvoleny() is None and not DP.zvol("nesmysl"), "zpět na auto, neznámý typ ne")
 ok("ucDop" in h and "Co ještě chybí" in h, "Doupě: Co ještě chybí v Účtech")
 
+# ------------------------------------------------------------------ štos u Tvora: štítek místo „≡ 4“
+import spider_core as SC
+ok(SC.trophy_label(1) == "1 úlovek dnes" and SC.trophy_label(4) == "4 úlovky dnes" and SC.trophy_label(7) == "7 úlovků dnes",
+   "štítek štosu říká, co číslo znamená")
+
+# ------------------------------------------------------------------ Safari: zavře jen to, co Tvor sám otevřel
+import safari as SF
+volani = []
+def run_(script, *a):
+    volani.append((script, a))
+    return "42,tab" if script == SF.S_ADOPT else "7"
+sf = SF.Safari(run=run_, sleep=lambda *_: None)
+sf.win, sf.vlastni = 42, None
+ok(sf.zavri() is False and not volani, "cizí karta majitele se nezavírá")
+sf.win, sf.vlastni = 7, "okno"
+ok(sf.zavri() is True and volani[-1][0] == SF.S_ZAVRI_OKNO and sf.win is None, "vlastní okno Tvor po sobě zavře")
+sf.win, sf.vlastni = 9, "karta"
+ok(sf.zavri() is True and volani[-1][0] == SF.S_ZAVRI_KARTU, "vlastní kartu zavře, okno nechá")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
