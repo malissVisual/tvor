@@ -625,6 +625,9 @@ def _krivka(a, b, n, rng):
     return out
 
 
+MAX_SNIMEK_PX = 2400                           # strop delší strany snímku (API bere nejvýš 2576 px)
+
+
 class KartaError(CDPError):
     pass
 
@@ -922,7 +925,15 @@ class Karta:
         x0, y0, x1, y1 = clip or (0, 0, vw, vh)
         cw, ch = max(1.0, x1 - x0), max(1.0, y1 - y0)
         scale = min((w or cw) / cw, (h or ch) / ch)
-        sx, sy = json.loads(self.eval("JSON.stringify([scrollX, scrollY])") or "[0,0]")
+        sx, sy, dpr = (json.loads(self.eval("JSON.stringify([scrollX, scrollY, devicePixelRatio || 1])") or "[0,0,1]")
+                       + [1])[:3]
+        try:                                   # Retina: snímek by byl dpr× větší (2908 px → API ho odmítne, 400)
+            dpr = float(dpr) if float(dpr) > 0 else 1.0
+        except (TypeError, ValueError):
+            dpr = 1.0
+        scale = scale / dpr
+        if max(cw, ch) * scale * dpr > MAX_SNIMEK_PX:
+            scale = MAX_SNIMEK_PX / (max(cw, ch) * dpr)
         r = self.s.call("Page.captureScreenshot", {"format": "png", "fromSurface": True, "clip": {
             "x": float(x0) + sx, "y": float(y0) + sy, "width": float(cw), "height": float(ch), "scale": float(scale)}},
             timeout=30)
