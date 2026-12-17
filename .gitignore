@@ -8,6 +8,7 @@ venv/
 .DS_Store
 *.log
 *.zip
+vzhled.json
 server/tvor.db
 server/weby/
 tests/live/vysledky.jsonl

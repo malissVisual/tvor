@@ -2711,7 +2711,7 @@ class SpiderSim:
             "legs": legs_out, "legs_z": legs_z, "leg_names": list(LEG_NAMES),
             "leg_reach": [l.reach * l.stretch for l in self.legs], "reach_ratio": reach_ratio,
             "tendrils": tendrils,
-            "eyes": eyes,
+            "eyes": eyes, "look": (self.look_u, self.look_v),
             "shadow": shadow,
             "ripples": [tuple(r) for r in self.ripples],
             "grip": tuple(self.grip) if self.grip else None,
