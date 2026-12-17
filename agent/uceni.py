@@ -65,13 +65,13 @@ Za vymyšlené označ jen to, co je v „cisla_chybi“ / „url_chybi“.  Hled
 práce přes cookie/vyskakovací okna, špatný zdroj, nesplněná část zadání.
 HLAVNÍ CÍL TRÉNINKU: tvor se má na obrazovce orientovat a úkol vyřešit JAKO ČLOVĚK – očima a myší (use_computer):
 sám najde na snímku, kam kliknout, plynule posouvá a čte, nepřeskakuje to skrytým čtením stránek.  Hodnoť hlavně:
-našel se na obrazovce rychle?  klikal přesně a napoprvé?  netočil se v kruhu?  dokončil bez chyby?  bylo to rychlé
+našel na obrazovce rychle, co hledal?  klikal přesně a napoprvé?  netočil se v kruhu?  dokončil bez chyby?  bylo to rychlé
 jako u člověka?  Za úkol vyřešený jen přes web_search/read_pages bez práce na obrazovce dej nejvýš 5.
 „dalsi_ukol“ volej tak, aby procvičil orientaci na obrazovce (najít tlačítko, menu, pole, posunout k údaji, přepnout
 okno/aplikaci) – vždy bezpečně, nic neodesílat, nemazat a v aplikacích majitele nic nevytvářet (poznámky, soubory).  Web dělá tvor ve SVÉM okně Chromu, ne v Safari
 majitele – v zadání „dalsi_ukol“ Safari nezmiňuj a za práci v Chromu ho nekárej.  „dalsi_ukol“ dávej hlavně na
 webu (asi 4 z 5); v aplikacích Macu jen čtení.  Nikdy nezadávej Nastavení systému (oprávnění, Zpřístupnění), nic,
-co chce potvrzení majitele, ani úkoly o posouvání samotného Tvora.""" % PRANI
+co chce potvrzení majitele, ani úkoly o posouvání samotného Tvora.  Pavouk na snímcích jeho okna Chromu není (sedí na ploše) – nepiš lekce o tom, kde je nebo kam ho posunout, a nekárej za to, že ho nehledal.""" % PRANI
 
 
 # --------------------------------------------------------------------------------------------- soubory
@@ -172,8 +172,19 @@ def _norm(s):
     return " ".join(re.findall(r"[a-z0-9]+", "".join(c for c in s if not unicodedata.combining(c))))
 
 
+# lekce o tom, kde je pavouk / ať ho tvor posune k hodnotě: v tréninku ve vlastním okně Chromu pavouk na
+# snímku vůbec není → tvor se pak točil („kde je pavouk?“, „pavouka nevidím“) a přišel o kola
+_POLOHA_RX = re.compile(r"(pavouk|tvor|postavi[cč]k|sebe)\w*.{0,60}(pozic|poloh|kde je|nevid|p[rř]esu[nň]|"
+                        r"posu[nň]|u hodnot|k hodnot|dob[eě]hn|najdi sebe)|(pozic|poloh)\w* (pavouk|tvor)", re.I)
+
+
+def je_o_poloze(t):
+    return bool(_POLOHA_RX.search(str(t or "")))
+
+
 def lekce():
-    return [x for x in _load("lekce.json", []) if isinstance(x, dict) and x.get("text")]
+    return [x for x in _load("lekce.json", []) if isinstance(x, dict) and x.get("text")
+            and not je_o_poloze(x.get("text"))]
 
 
 def pridej_lekce(texty, ukol=""):
@@ -184,7 +195,7 @@ def pridej_lekce(texty, ukol=""):
         nove = 0
         for t in texty or []:
             t = " ".join(str(t or "").split())[:300]
-            if len(t) < 10 or _norm(t) in have:
+            if len(t) < 10 or _norm(t) in have or je_o_poloze(t):
                 continue
             items.append({"text": t, "ukol": str(ukol)[:200], "at": time.strftime("%Y-%m-%d %H:%M")})
             have.add(_norm(t))

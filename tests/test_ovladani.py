@@ -305,5 +305,11 @@ ok("i mezi koly (trenér, snímek, další úkol) myš majitele nebrat" in _src_
    "učení drží zákaz myši i mezi koly a vrací majitelovu aplikaci dopředu")
 ok("def _moje_okno" in _src_ag and "PK.SYSTEM_VLASTNI_OKNO" in open(_AG.__file__).read(), "vlastní okno: klik přes DevTools, myš majitele se nehne")
 
+import uceni as _UC, plocha_klona as _PK
+ok(_UC.je_o_poloze("Když nevidíš pavouka, zjisti jeho pozici a přesuň ho k hodnotě")
+   and not _UC.je_o_poloze("Když vyskočí cookie lišta, hned ji zavři")
+   and "NENÍ" in _PK.SYSTEM_VLASTNI_OKNO and "našel se na obrazovce" not in _UC.TRENER_SYS,
+   "trénink: žádné hledání pavouka ve vlastním okně, lekce o jeho poloze se zahodí")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
