@@ -439,6 +439,7 @@ class Policy:
         self.social_round = False         # běží kolo Sociálních sítí (majitel ho zapnul): komentáře bez ptaní
         self.social_follow_until = 0.0    # do kdy smí kliknout na Sledovat (kód Sociálních sítí to právě schválil)
         self.social_post_until = 0.0      # do kdy smí na Facebooku zveřejnit příspěvek (majitel ho schválil v Ke schválení)
+        self.social_send_until = 0.0      # do kdy smí odeslat komentář / odpověď (majitel ji v SÍTÍCH sám odeslal klikem)
         self.task_text = ""               # zadání běžícího úkolu majitele (lajk/sledování/sdílení jen na výslovné přání)
         self.path = path                  # None = jen v paměti (testy); load() dává DEFAULT_PATH
         self._lock = threading.RLock()
@@ -789,7 +790,8 @@ class Policy:
             m = SEND_RX.search(texts)
             if m:
                 title = fold(a.get("window_title"))
-                if (in_browser and ((self.data.get("publish_own") and self.publish_task) or self.social_round)
+                schvaleno = self.social_round and time.time() < max(self.social_send_until, self.social_post_until)
+                if (in_browser and ((self.data.get("publish_own") and self.publish_task) or schvaleno)
                         and SOCIAL_TITLE_RX.search(title) and not DM_TITLE_RX.search(title)):
                     return None                    # komentář na síti, o který majitel v úkolu žádá (ne soukromá zpráva)
                 return CONFIRM, f"„{m.group(0)}“ vypadá na odeslání – bez tvého souhlasu nic neodešlu."

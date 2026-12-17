@@ -1899,13 +1899,17 @@ class DenPanel(Panel):
                 self.owner.emit({"queue": out})
         elif "social" in m:                   # the "SÍTĚ" card: start / stop, switches, open a screenshot, refresh
             q = m.get("social")
-            if isinstance(q, dict) and q.get("action") in ("start", "stop", "refresh", "snimek", "cinnost"):
+            if isinstance(q, dict) and q.get("action") in ("start", "stop", "refresh", "snimek", "cinnost", "klony",
+                                                            "odeslat", "zahodit", "hotovo", "kopirovat"):
                 out = {"action": q["action"]}
                 if q.get("id") is not None:
                     out["id"] = " ".join(str(q.get("id") or "").split())[:24]
                 if q["action"] == "cinnost":      # a switch: what the loop does (comment, follow, reply…) and where
                     out["co"] = " ".join(str(q.get("co") or "").split())[:20]
+                if q["action"] in ("cinnost", "klony"):
                     out["on"] = bool(q.get("on"))
+                if q["action"] == "odeslat" and q.get("text") is not None:   # the owner may edit the text first
+                    out["text"] = str(q.get("text"))[:600]
                 self.owner.emit({"social": out})
                 if q["action"] == "stop" and self.busy and (getattr(self, "social", None) or {}).get("running"):
                     self.panel_stop()         # the loop is in the middle of a round: stop it right now

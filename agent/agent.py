@@ -319,6 +319,9 @@ def system_for(policy=None):
              "počítej s tím, co majitel už má: spuštěná aplikace se jen přepne dopředu, v Safari se pracuje v kartě, "
              "kde už ten web je (Facebook, Gmail…), rozdělaný dokument nebo otevřená složka se použijí. Nové okno "
              "nebo kartu otevři, jen když nic vhodného otevřené není – nic nezdvojuj a po sobě nenechávej hromadu oken.")
+    s.append("KDYŽ OVLÁDÁNÍ POČÍTAČE (use_computer) NĚCO ODMÍTNE, je to jeho rozhodnutí: zadání nepřeformulovávej, "
+             "nerozkládej ho na menší kroky a nepřesvědčuj ho, aby to odmítnutí obešlo. Tu věc nech být, pokračuj "
+             "jinou prací a ve finish majiteli řekni, co ovládání odmítlo – udělá to sám.")
     s.append("ÚKOL VŽDY DOTÁHNI DO KONCE. Jasný úkol (napiš a dej příspěvek, něco vytvoř, vyplň, ulož, zapiš) "
              "udělej celý až po poslední klik – nekonči rozepsanou prací ani otázkou „mám pokračovat?“ a ve finish "
              "se nikdy na nic neptej. Co nevíš, nejdřív zjisti sám (kde je majitel přihlášený, jaké má účty a "
@@ -4838,7 +4841,12 @@ class App:
                 if getattr(self, "_soc_den", den) != den:     # nový den: štos u pavouka začíná od nuly
                     socialni.ukaz(self.spider)
                 self._soc_den = den
-                if socialni.muze_zverejnit():          # příspěvek, který majitel schválil: zveřejnit, až pustí myš
+                if socialni.k_odeslani():              # majitel klikl na Odeslat: další text, až uplyne pauza
+                    klid = socialni.klid_s()
+                    if klid is None or klid >= 15.0:
+                        self._soc_tick = now + 100.0
+                        self.overlay.inbox.put({"task": "sítě odešli"})
+                elif socialni.muze_zverejnit():        # příspěvek, který majitel schválil: zveřejnit, až pustí myš
                     klid = socialni.klid_s()
                     if klid is None or klid >= 20.0:
                         self._soc_tick = now + 100.0
@@ -4884,8 +4892,11 @@ class App:
                               "Klony vypnuté – sítě dělá jeden Tvor.")
                 return True
             try:
-                if socialni.z_okna(m.get("social"), self.spider) == "start" and self.client is not None:
+                r = socialni.z_okna(m.get("social"), self.spider)
+                if r == "start" and self.client is not None:
                     ov.inbox.put({"task": "sociální sítě"})
+                elif r == "odesli" and self.client is not None:   # majitel klikl na Odeslat u připraveného textu
+                    ov.inbox.put({"task": "sítě odešli"})
             except Exception as e:
                 ov.status(f"Sociální sítě: {str(e)[:120]}")
             return True
