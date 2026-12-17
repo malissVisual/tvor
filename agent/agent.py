@@ -5048,7 +5048,7 @@ class App:
         """Sám se aktualizuje z GitHubu, když nic nedělá a majitel nesahá na Mac (aktualizace.py)."""
         try:
             import aktualizace
-            if aktualizace.tik(klid_s=socialni.klid_s(), bezi=bool(self.running)) != "restart":
+            if aktualizace.tik(klid_s=socialni.klid_s(), bezi=bool(self.running or socialni.bezi())) != "restart":
                 return
             try:
                 self.overlay.say("Mám novou verzi – hned jsem zpátky.", for_=3.0)
