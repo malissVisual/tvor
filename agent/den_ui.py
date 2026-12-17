@@ -642,6 +642,31 @@ details.pokr>summary{cursor:pointer;list-style:none;padding:8px 2px;font:600 10.
 details.pokr>summary::before{content:'▸ '}
 details.pokr[open]>summary::before{content:'▾ '}
 .presets .site-q{margin:0 0 6px}
+/* ===== jednoduché Doupě: ikony, dlaždice, málo textu ===== */
+.tabs.menu{order:99;margin:10px 0 0 !important;padding:0 !important;border-top:1px solid #222;border-bottom:0 !important;background:transparent !important}
+.tabs.menu .tab{position:relative;display:flex !important;flex-direction:column;align-items:center;gap:3px;padding:8px 0 10px !important;
+  background:transparent !important;border-radius:0 !important;color:#777 !important;font:500 10px/1.2 -apple-system,Helvetica,sans-serif !important;
+  letter-spacing:0 !important;text-transform:none !important}
+.tabs.menu .tab svg{width:20px;height:20px}
+.tabs.menu .tab[aria-expanded=true]{color:#fff !important}
+.tabs.menu .tab .abadge{position:absolute;top:2px;right:auto;left:calc(50% + 7px);min-width:16px;width:auto;height:16px;padding:0 4px;border:0 !important;border-radius:8px;background:#fff;color:#000;font:700 10px/16px -apple-system,Helvetica,sans-serif;text-align:center;box-sizing:border-box}
+.tiles{display:grid;grid-template-columns:1fr 1fr;gap:8px;margin:2px 0 0}
+.tile{display:flex;flex-direction:column;align-items:center;gap:7px;padding:14px 8px;border-radius:12px;background:#151515;color:#ddd;
+  font:500 12px/1.2 -apple-system,Helvetica,sans-serif}
+.tile svg{width:26px;height:26px;color:#fff}
+.tile:hover{background:#1f1f1f}
+.tile[hidden]{display:none}
+.pills{display:flex;gap:8px;margin:10px 0 0}
+.pill{flex:1;display:flex;align-items:center;gap:8px;padding:10px 12px;border-radius:10px;background:#151515;color:#ddd;font:500 12px/1.2 -apple-system,Helvetica,sans-serif}
+.pill b{font:700 16px/1 -apple-system,Helvetica,sans-serif;color:#fff}
+.pill.hot{background:#fff;color:#000}.pill.hot b{color:#000}
+.presets .ted-n{display:flex;justify-content:space-around;gap:0;margin:12px 0 2px}
+.presets .ted-n div{flex:0 0 auto;display:flex;align-items:center;gap:5px;background:transparent;padding:0;color:#8a8a8a}
+.presets .ted-n svg{width:15px;height:15px}
+.presets .ted-n b{display:inline;font:600 13px/1 -apple-system,Helvetica,sans-serif;color:#fff}
+.presets .ted-dop{display:none !important}
+.presets .site-q{margin:8px 0 0}
+.presets .site-q.zavreno{display:none !important}
 .qa[hidden]{display:none !important}
 .qa{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;line-height:30px !important;padding:0 8px !important;min-width:0}
 .actions.quick .act[hidden]{display:none !important}
@@ -782,28 +807,33 @@ details.grp .site-ur:first-of-type{border-top:0}
   </footer>
 
   <nav class="tabs menu" aria-label="Menu">
-    <button class="tab" type="button" data-open="presets" aria-expanded="false" title="Co se dnes stalo, co čeká na tvoje kliknutí a rychlé úkoly">Teď<span id="siteBadge" class="abadge" hidden>0</span></button>
-    <button class="tab" type="button" data-open="site" aria-expanded="false" title="Sítě a klony – každá síť se svým panáčkem, co tam dělá a co našel">Sítě a klony</button>
-    <button class="tab" type="button" data-open="ucty" aria-expanded="false" title="Účty a propojení – sítě, e-mail, další weby (hesla jen v Klíčence)">Účty<span id="ucBadge" class="abadge" hidden>0</span></button>
-    <button class="tab" type="button" data-open="prefs" aria-expanded="false" title="Nastavení a co Tvor smí">Nastavení</button>
+    <button class="tab" type="button" data-open="presets" aria-expanded="false" title="Teď"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11 12 4l9 7v9H3z"/></svg><span>Teď</span><span id="siteBadge" class="abadge" hidden>0</span></button>
+    <button class="tab" type="button" data-open="site" aria-expanded="false" title="Sítě a klony"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.6 10.6 6.8-3.2M8.6 13.4l6.8 3.2"/></svg><span>Sítě</span></button>
+    <button class="tab" type="button" data-open="ucty" aria-expanded="false" title="Účty a propojení"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="8" r="4"/><path d="M4 21c1-4 4.5-6 8-6s7 2 8 6"/></svg><span>Účty</span><span id="ucBadge" class="abadge" hidden>0</span></button>
+    <button class="tab" type="button" data-open="prefs" aria-expanded="false" title="Nastavení"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2M5 19l2-2M17 7l2-2"/></svg><span>Nastavení</span></button>
   </nav>
 
   <section class="presets" aria-label="Teď">
-    <div class="sec-h">Dnes</div>
-    <div class="ted-n" id="tedN">
-      <div><b id="tedKom">0</b>komentářů</div><div><b id="tedLaj">0</b>lajků</div><div><b id="tedSled">0</b>sledování</div><div><b id="tedOdp">0</b>odpovědí</div>
+    <div class="tiles">
+      <button class="tile" type="button" data-do="uklid"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="8" height="7" rx="1"/><rect x="13" y="4" width="8" height="7" rx="1"/><rect x="3" y="13" width="18" height="7" rx="1"/></svg><span>Uklidit</span></button>
+      <button class="tile" type="button" data-open-go="site"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="6" cy="12" r="3"/><circle cx="18" cy="6" r="3"/><circle cx="18" cy="18" r="3"/><path d="m8.6 10.6 6.8-3.2M8.6 13.4l6.8 3.2"/></svg><span>Sítě</span></button>
+      <button class="tile" type="button" hidden data-task="Projdi můj e-mail a připrav odpovědi na nové poptávky. Nic neodesílej – dej mi je ke schválení."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 7 9 6 9-6"/></svg><span>Poptávky</span></button>
+      <button class="tile" type="button" hidden data-task="Napiš návrh příspěvku na Facebook a Instagram o tom, co nabízím. Nic nezveřejňuj – dej mi ho ke schválení."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20h4L19 9l-4-4L4 16z"/></svg><span>Příspěvek</span></button>
+      <button class="tile" type="button" hidden data-task="Najdi 10 lidí nebo firem, které teď řeší to, co nabízím, a dej mi seznam s odkazy a proč."><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="10" r="6"/><path d="m15 15 5 5"/></svg><span>Zájemci</span></button>
+    </div>
+    <div class="pills">
+      <button class="pill" type="button" id="tedQp"><b id="tedQn">0</b>ke schválení ›</button>
+      <button class="pill" type="button" id="tedCh"><b id="tedChn">0</b>chybí ›</button>
     </div>
     <div id="siteQ" class="site-q" hidden>
-      <div class="sec-h site-h"><span>Ke schválení</span><span id="siteQn"></span></div>
+      <span id="siteQn" hidden></span>
       <div id="siteQL"></div>
     </div>
-    <div class="sec-h">Rychle pro tvůj byznys</div>
-    <div class="chips">
-      <button class="chip" type="button" data-task="Projdi můj e-mail a připrav odpovědi na nové poptávky. Nic neodesílej – dej mi je ke schválení.">Odpověz na poptávky</button>
-      <button class="chip" type="button" data-task="Napiš návrh příspěvku na Facebook a Instagram o tom, co nabízím. Nic nezveřejňuj – dej mi ho ke schválení.">Napiš příspěvek</button>
-      <button class="chip" type="button" data-task="Najdi 10 lidí nebo firem, které teď řeší to, co nabízím, a dej mi seznam s odkazy a proč.">Najdi 10 zájemců</button>
-      <button class="chip" type="button" data-do="uklid">Uklidit plochu</button>
-      <button class="chip" type="button" data-fill="">Vlastní úkol…</button>
+    <div class="ted-n" id="tedN" title="Dnes na sítích">
+      <div title="komentáře"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M4 5h16v11H9l-5 4z"/></svg><b id="tedKom">0</b></div>
+      <div title="lajky"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M12 20s-7-4.5-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.5-7 10-7 10z"/></svg><b id="tedLaj">0</b></div>
+      <div title="sledování"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><circle cx="10" cy="8" r="4"/><path d="M3 21c1-4 4-6 7-6M18 14v6M15 17h6"/></svg><b id="tedSled">0</b></div>
+      <div title="odpovědi"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"/><path d="M4 9h10a6 6 0 0 1 6 6v4"/></svg><b id="tedOdp">0</b></div>
     </div>
     <div id="tedDop" class="ted-dop" hidden></div>
     <div class="qa-row">
@@ -1725,6 +1755,7 @@ details.grp .site-ur:first-of-type{border-top:0}
       });
     }
     var miss = d.celkem - d.hotovo;
+    $('tedChn').textContent = String(miss); $('tedCh').hidden = !miss;
     badge.textContent = String(miss); badge.hidden = !miss; badge.title = 'Pro tvůj typ podnikání ještě chybí ' + miss;
   }
   (function () {                         // ✕ nahoře: Ztlumit / Vypnout
@@ -1832,7 +1863,12 @@ details.grp .site-ur:first-of-type{border-top:0}
     }
     box.hidden = !list.firstChild;
     $('siteQn').textContent = live ? String(live) : '';
+    $('tedQn').textContent = String(live);
+    $('tedQp').classList.toggle('hot', live > 0);
   }
+  $('siteQ').classList.add('zavreno');
+  $('tedQp').addEventListener('click', function () { $('siteQ').classList.toggle('zavreno'); });
+  $('tedCh').addEventListener('click', function () { openPart('ucty', true); });
   function siteQItem(x) {
     var row = el('div', 'site-qi'), head = el('p', 'site-m'), id = oneLine(x.id, 24), orig = oneLine(x.text, 1500), t, r, b, u,
         KIND = { komentar: 'Komentář', odpoved: 'Odpověď', zprava: 'Zpráva', prispevek: 'Příspěvek' },
@@ -1917,7 +1953,7 @@ details.grp .site-ur:first-of-type{border-top:0}
     }
     den.classList.toggle('has-feed', !!feed.firstChild || busyNow || !!S.ask);
     $('clr').hidden = !(feed.firstChild && !busyNow && !S.ask);
-    Array.prototype.forEach.call(document.querySelectorAll('.chip[data-task]'), function (c) { c.disabled = busyNow || S.keyMode; });
+    Array.prototype.forEach.call(document.querySelectorAll('.chip[data-task], .tile[data-task]'), function (c) { c.disabled = busyNow || S.keyMode; });
     liveL.textContent = den.classList.contains('ztlumeno') ? 'Ztlumeno' : S.ask ? 'Ptám se' : S.computer ? 'Ovládám počítač' : busyNow ? 'Právě dělám' : 'Připraven';
     if (!busyNow && !S.ask && !trim(liveT.textContent)) liveT.textContent = 'Čekám na úkol.';
     openChatBtn();
@@ -1989,6 +2025,14 @@ details.grp .site-ur:first-of-type{border-top:0}
       }
       input.value = fill || ''; grow(); render(); focusInput();
       try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.tile'), function (b) {
+    b.addEventListener('click', function () {
+      var go = b.getAttribute('data-open-go'), d0 = b.getAttribute('data-do'), task = b.getAttribute('data-task');
+      if (go) { openPart(go, true); return; }
+      if (d0) { act(d0); return; }
+      if (task && !(S.busy || S.computer || S.keyMode)) { fresh(); S.busy = true; post({ task: task }); render(); }
     });
   });
   function setPolicy(p) {
