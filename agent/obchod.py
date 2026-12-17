@@ -322,7 +322,16 @@ def profil_cs():
             "- Aplikace, ve kterých je majitel ve tvém prohlížeči přihlášený (můžeš v nich pracovat): %s\n"
             "- Jeho AI (na tvorbu textů, návrhů a kódu používej ji nástrojem zeptej_se_ai): %s" % (
                 p["web"] or "(neuvedl)", p["about"] or "(neuvedl)", ", ".join(on) or "(žádná – když ji potřebuješ, řekni si o propojení)",
-                a[1] if a else "(žádná – tvoř sám)"))
+                a[1] if a else "(žádná – tvoř sám)")) + _info_majitele()
+
+
+def _info_majitele():
+    try:
+        import doporuceni
+        t = doporuceni.info_cs()
+    except Exception:
+        t = ""
+    return ("\n- Co o sobě dál napsal (karta Účty → Co ještě chybí):\n" + t) if t else ""
 
 
 def propojit(spider, app):

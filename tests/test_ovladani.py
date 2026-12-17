@@ -162,5 +162,30 @@ ok(".den.has-feed .prefs" not in h, "Nastavení se ukáže i po výsledku úkolu
 ok("klavesnice: true" in h and 'm.get("klavesnice")' in src_ov, "klik do pole Doupěte vezme klávesnici")
 ok('done["nechano"] = True' in src_ov, "bez odpovědi úklid nehlásí „uklizeno“")
 ok('"klony" if getattr(self, "_klony_prihlasuji", False)' in src_ag, "průvodce se neotevře přes přihlašování klonů")
+# Co ještě chybí: obecné věci podle toho, co zrovna řešíš + vlastní údaje (bez hesel)
+import doporuceni as DP2
+_bak = None
+try:
+    _bak = open(DP2._cesta(), encoding="utf-8").read()
+except OSError:
+    pass
+ok(DP2.zvol_oblast("web") and DP2.oblast() == "web", "oblast Web jde zvolit")
+kw = DP2.karta(ulozene={}, vlastni=[], site=[], obchod_ok=False, text="haly")
+ids = [x["id"] for x in kw["polozky"]]
+ok("web_hosting" in ids and "gsc" in ids and "web_sprava" in ids, "u Webu jsou základní věci k webu")
+ok(DP2.uloz_info("web_sprava", "WordPress") is None and DP2.info().get("web_sprava") == "WordPress", "údaj se uloží")
+ok(DP2.uloz_info("web_sprava", "heslo: abc") is not None, "heslo do údajů nejde")
+ok(DP2.uloz_info("neco", "x") is not None, "neznámá položka nejde")
+ok("WordPress" in DP2.info_cs(), "Tvor údaj zná při práci")
+kw = DP2.karta(ulozene={}, vlastni=[], site=[], obchod_ok=False, text="haly")
+ok(next(x for x in kw["polozky"] if x["id"] == "web_sprava")["hotovo"], "vyplněný údaj je hotový")
+ok(DP2.zvol("eshop") and DP2.oblast() == "web" and DP2.info().get("web_sprava"), "volba typu nesmaže oblast ani údaje")
+if _bak is None:
+    os.remove(DP2._cesta())
+else:
+    open(DP2._cesta(), "w", encoding="utf-8").write(_bak)
+ok("action: 'oblast'" in h and "action: 'info'" in h, "Doupě posílá oblast a údaje")
+ok('a == "oblast"' in src_ov and 'a == "info"' in src_ov, "overlay je uloží")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
