@@ -6053,7 +6053,7 @@ class App:
             self._task_t0 = time.monotonic()
             r, duvod = None, "dokončeno"
             try:
-                r = run_task(self.client, self.spider, ukol)
+                r = run_task(self.client, self.spider, uceni.VIZUALNE + ukol)
                 if r and str(r.get("answer", "")).lstrip().startswith("⚠️"):
                     duvod = "nedokončeno (tvor sám hlásí, že úkol není hotový)"
             except TaskStopped:

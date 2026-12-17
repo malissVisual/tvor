@@ -61,7 +61,13 @@ Lekce piš tak, aby platily obecně, ne jen pro tenhle úkol.  Už známé lekce
 POZOR: výsledky kroků jsou v záznamu ZKRÁCENÉ.  web_search sám otevírá a čte první výsledky – co opravdu přečetl, je
 v „prectene_stranky“, a „kontrola_kodem“ říká, která čísla a adresy z odpovědi opravdu stojí v celých textech.
 Za vymyšlené označ jen to, co je v „cisla_chybi“ / „url_chybi“.  Hledej i jiné chyby: pomalost, zbytečné kroky,
-práce přes cookie/vyskakovací okna, špatný zdroj, nesplněná část zadání.""" % PRANI
+práce přes cookie/vyskakovací okna, špatný zdroj, nesplněná část zadání.
+HLAVNÍ CÍL TRÉNINKU: tvor se má na obrazovce orientovat a úkol vyřešit JAKO ČLOVĚK – očima a myší (use_computer):
+sám najde na snímku, kam kliknout, plynule posouvá a čte, nepřeskakuje to skrytým čtením stránek.  Hodnoť hlavně:
+našel se na obrazovce rychle?  klikal přesně a napoprvé?  netočil se v kruhu?  dokončil bez chyby?  bylo to rychlé
+jako u člověka?  Za úkol vyřešený jen přes web_search/read_pages bez práce na obrazovce dej nejvýš 5.
+„dalsi_ukol“ volej tak, aby procvičil orientaci na obrazovce (najít tlačítko, menu, pole, posunout k údaji, přepnout
+okno/aplikaci) – vždy bezpečně, nic neodesílat ani nemazat.""" % PRANI
 
 
 # --------------------------------------------------------------------------------------------- soubory
@@ -389,6 +395,10 @@ def _do_zitrka(stop, oznam):
             return False
         time.sleep(30)
     return True
+
+
+VIZUALNE = ("[Trénink: udělej to na obrazovce jako člověk – podívej se, najdi to očima, klikej a posouvej myší "
+            "(use_computer); jen čtení stránek bez obrazovky nestačí.]  ")
 
 
 def sezeni(kol, prvni, beh, kontroluj, oznam, stop):
