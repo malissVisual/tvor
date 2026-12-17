@@ -4655,7 +4655,12 @@ def _run_task(client, spider, task, history=None, extra=None):
                     err = False
                     t_tool = time.monotonic()
                     try:
-                        if name == "web_search":
+                        if JEN_OBRAZOVKA[0] and name in ("web_search", "read_pages", "open_url", "read_more", "crawl",
+                                                         "read_results", "find_files"):
+                            err = True
+                            out = ("V tréninku to nejde: dělej to na obrazovce jako člověk nástrojem use_computer "
+                                   "(to, co už vidíš na obrazovce, použij – nehledej to znovu skrytě).")
+                        elif name == "web_search":
                             res = spider.search(str(args.get("query", "")))
                             out = json.dumps(res, ensure_ascii=False)
                             if SEARCH_READ and isinstance(res, list) and res:
