@@ -26,8 +26,9 @@ SCROLL_KLIK = 100.0                     # px na jedno „cvaknutí“ kolečka
 OTEVRI_TOOL = {
     "name": "otevri_adresu",
     "description": ("Otevře adresu (URL) ve tvém okně Chrome. Adresní řádek na snímku nevidíš a psát do něj nejde – "
-                    "na jinou stránku přejdi tímhle (nebo kliknutím na odkaz)."),
-    "input_schema": {"type": "object", "properties": {"url": {"type": "string", "description": "https://…"}},
+                    "na jinou stránku přejdi tímhle (nebo kliknutím na odkaz).  url „aktualni“ = jen vrátí celou "
+                    "adresu stránky, která je teď otevřená (místo super+l)."),
+    "input_schema": {"type": "object", "properties": {"url": {"type": "string", "description": "https://… nebo aktualni"}},
                      "required": ["url"]},
 }
 
@@ -38,7 +39,8 @@ SYSTEM_KLON = ("\n\nJSI KLON TVORA: pracuješ souběžně s dalšími klony (ka�
 
 
 SYSTEM_VLASTNI_OKNO = ("\n\nPRACUJEŠ VE SVÉM VLASTNÍM OKNĚ CHROME: klikáš a píšeš jen do něj, majitelova myš se nehne. "
-                       "Snímek ukazuje jen obsah tvého okna (bez adresního řádku a záložek). Na jinou stránku jdi "
+                       "Snímek ukazuje jen obsah tvého okna – adresní řádek ani záložky NEMÁŠ (super+l, super+n, super+t "
+                       "nefungují, nehledej je). Celou adresu stránky zjistíš otevri_adresu s url „aktualni“. Na jinou stránku jdi "
                        "nástrojem otevri_adresu (např. https://www.google.com/search?q=…), pak se proklikávej jako "
                        "člověk. Jiné aplikace ani okna neotvírej. Tvor (pavouk) na snímcích tvého okna NENÍ – sedí venku na "
                        "ploše a tvoje packa ťuká sama tam, kam klikneš. Nehledej ho, neptej se, kde je, a nepřesouvej "
@@ -191,6 +193,9 @@ class ExecutorKlona(CA.Executor):
         url = str((inp or {}).get("url") or "").strip()
         try:
             self._check_stop()
+            if url.lower() in ("aktualni", "aktuální", "current", ""):
+                cur, title = self.karta.info()
+                return CA.ToolOutput([CA.text_block("Teď je otevřeno: %s (%s)" % (cur, title))], kind=name)
             if not url.lower().startswith(("http://", "https://")):
                 return CA._err("Error: otevri_adresu potřebuje celou adresu https://…", kind=name)
             dcs, why = self.policy.check({"kind": "web", "url": url})
