@@ -289,11 +289,26 @@ def _bez_mysi(on):
         pass
 
 
+_PROHLIZEC_RX = re.compile(r"chrome|safari|prohl[ií][zž]e[cč]|web|str[aá]nk", re.I)
+
+
+def mac_aplikace(task):
+    """Úkol míří do aplikace Macu (Finder, Poznámky…).  „v aplikaci Google Chrome“ aplikace Macu NENÍ –
+    to je web a patří do Tvorova vlastního okna (jinak by si zbytečně vzal majitelovu myš)."""
+    t = str(task or "")
+    m = [x.group(0).lower() for x in _APLIKACE_RX.finditer(t)]
+    if not m:
+        return False
+    if all(x.startswith("aplikac") for x in m) and _PROHLIZEC_RX.search(t):
+        return False
+    return True
+
+
 def bez_mysi_web(task):
     """Úkol pro use_computer je práce na webu (ne v aplikacích Macu) → dělat ho ve vlastním okně Chromu,
     bez majitelovy myši.  Aplikace Macu (Finder, Poznámky…) jdou dál přes plochu."""
     t = str(task or "")
-    return BEZ_MYSI_WEB and bool(_WEB_RX.search(t)) and not _APLIKACE_RX.search(t)
+    return BEZ_MYSI_WEB and bool(_WEB_RX.search(t)) and not mac_aplikace(t)
 
 
 JEN_OBRAZOVKA = [False]                              # učení: úkol jen přes obrazovku (use_computer)
@@ -3892,6 +3907,20 @@ class Spider:
         return bool(ok)
 
     # ---------- nástroj: ovládání počítače (computer use) ----------
+    def _vrat_popredi(self, pred):
+        """Po práci ve vlastním okně Chromu vrátit dopředu aplikaci, kterou měl majitel vepředu."""
+        try:
+            bid = (pred or {}).get("bundle_id")
+            if not bid or bid == "com.google.Chrome":
+                return False
+            fa = D.get_desktop().frontmost_app() or {}
+            if fa.get("bundle_id") == "com.google.Chrome":
+                subprocess.run(["/usr/bin/open", "-b", bid], timeout=5, check=False)
+                return True
+        except Exception:
+            pass
+        return False
+
     def _moje_okno(self):
         """Tvorovo vlastní okno Chromu (profil jako klony): kliká a píše do něj přes DevTools – majitelova myš
         a kurzor se nehnou, packa jen ukazuje, kam ťuká.  → cdp.Karta, nebo None (Chrome není / nejde spustit)."""
@@ -3951,7 +3980,7 @@ class Spider:
         karta = self.sf if getattr(self, "klon", None) is not None and getattr(self.sf, "vlastni_mys", False) else None
         vlastni_okno = False
         if (karta is None and getattr(self, "klon", None) is None and BEZ_MYSI_WEB
-                and ((JEN_OBRAZOVKA[0] and not _APLIKACE_RX.search(task))    # trénink: všechno kromě aplikací Macu
+                and ((JEN_OBRAZOVKA[0] and not mac_aplikace(task))    # trénink: všechno kromě aplikací Macu
                      or (bez_mysi_web(task) and getattr(self, "sf", None) is None))):   # rozdělaná stránka v Safari zůstává v Safari
             karta = self._moje_okno()                # web bez majitelovy myši: Tvorovo vlastní okno Chromu
             vlastni_okno = karta is not None
@@ -4011,6 +4040,11 @@ class Spider:
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
             soc = getattr(self, "socialni", None)      # kolo Sociálních sítí: komentář ano, lajky/zprávy ne
             _bez_mysi(vlastni_okno)                    # vlastní okno: myš majitele zůstává jemu; plocha: smí ji vzít
+            if vlastni_okno and D.IS_MAC:
+                try:
+                    self._pred_okno = D.get_desktop().frontmost_app()
+                except Exception:
+                    self._pred_okno = None
             with KL.ruce_pro(self):                    # klon bez vlastní myši počká, až ji pustí ostatní
                 return self._pc_run(client, ex, pc_task, skills, biz, soc, karta)
         except D.DesktopError as e:
@@ -4029,6 +4063,8 @@ class Spider:
                 except Exception as e:
                     dlog("dovednost se neuložila:", e)
             _bez_mysi(bool(JEN_OBRAZOVKA[0]))          # v tréninku mezi kroky myš nebrat
+            if vlastni_okno and D.IS_MAC:
+                self._vrat_popredi(getattr(self, "_pred_okno", None))
             ov.send("computer", on=False)
             if CA.STOP.is_set():
                 ov.send("stop")                      # zrušit rozběhnuté animace chapadel
@@ -6164,7 +6200,7 @@ class App:
                     r = run_task(self.client, self.spider, uceni.VIZUALNE + (KL.pro_chrome(ukol) if BEZ_MYSI_WEB else ukol))
                 finally:
                     JEN_OBRAZOVKA[0] = False
-                    _bez_mysi(False)
+                    _bez_mysi(True)                # i mezi koly (trenér, snímek, další úkol) myš majitele nebrat
                 if r and str(r.get("answer", "")).lstrip().startswith("⚠️"):
                     duvod = "nedokončeno (tvor sám hlásí, že úkol není hotový)"
             except TaskStopped:
@@ -6175,8 +6211,12 @@ class App:
                 duvod = "chyba: " + str(e)[:200]
             return self._zaznam(ukol, r, duvod), self._snimek()
 
-        return uceni.sezeni(kol, prvni, beh, lambda z, img: uceni.kontrola(self.client, MODEL, z, img),
-                            lambda t: self.spider.say(t), lambda: _stopping() or CA.STOP_STICKY.is_set())
+        _bez_mysi(True)                            # celé učení: myš majitele jen pro aplikace Macu (use_computer)
+        try:
+            return uceni.sezeni(kol, prvni, beh, lambda z, img: uceni.kontrola(self.client, MODEL, z, img),
+                                lambda t: self.spider.say(t), lambda: _stopping() or CA.STOP_STICKY.is_set())
+        finally:
+            _bez_mysi(False)
 
     def _remember_unfinished(self, msg, why):
         """Úkol se přerušil → zapamatovat si ho (i s tím, co už je přečtené) a dát ho do paměti rozhovoru."""

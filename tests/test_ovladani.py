@@ -295,6 +295,14 @@ ok('MYS_SAM_PO = float(os.getenv("TVOR_MYS_SAM_PO", "10")' in _src_o and ">= MYS
 import agent as _AG
 ok(_AG.bez_mysi_web("najdi na Googlu kurz eura") and not _AG.bez_mysi_web("Ve Finderu najdi soubory ve Stažených")
    and not _AG.bez_mysi_web("Otevři Poznámky a vytvoř poznámku"), "web jde do vlastního okna Chromu, aplikace Macu ne")
+ok(not _AG.mac_aplikace("Podívej se na obrazovku v aplikaci Google Chrome a popiš, co je vidět")
+   and _AG.mac_aplikace("Otevři aplikaci Kalkulačka") and _AG.mac_aplikace("Ve Finderu otevři Stažené")
+   and not _AG.mac_aplikace("Podívej se na aktuální obrazovku a popiš, co je vidět"),
+   "„v aplikaci Google Chrome“ není aplikace Macu → vlastní okno, myš majitele nebrat")
+_src_ag = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "agent", "agent.py"), encoding="utf-8").read()
+ok("i mezi koly (trenér, snímek, další úkol) myš majitele nebrat" in _src_ag
+   and "celé učení: myš majitele jen pro aplikace Macu" in _src_ag and "_vrat_popredi(" in _src_ag,
+   "učení drží zákaz myši i mezi koly a vrací majitelovu aplikaci dopředu")
 ok("def _moje_okno" in _src_ag and "PK.SYSTEM_VLASTNI_OKNO" in open(_AG.__file__).read(), "vlastní okno: klik přes DevTools, myš majitele se nehne")
 
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
