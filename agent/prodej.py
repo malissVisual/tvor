@@ -289,8 +289,9 @@ def _set(qid, **kw):
     return None
 
 
-def navrh(args):
-    """Nový návrh ke schválení.  args: typ, sit, text, kontakt?, priloha?, proc?  → položka"""
+def navrh(args, rucne=False):
+    """Nový návrh ke schválení.  args: typ, sit, text, kontakt?, priloha?, proc?, zdroj?  → položka
+    rucne=True: vždy čeká na majitele, i když by ho tvor jinak smel pustit sám (např. příspěvky ze SÍTÍ)."""
     args = args if isinstance(args, dict) else {}
     typ = _norm(args.get("typ")).replace(" ", "_")
     typ = {"post": "prispevek", "zprava": "osloveni", "dm": "osloveni", "reply": "odpoved", "komentar": "odpoved",
@@ -343,9 +344,11 @@ def navrh(args):
                 "stav": "ceka", "vznik": time.strftime("%Y-%m-%d %H:%M")}
         if typ in ("video", "web"):
             item["sit"] = ""
+        if args.get("zdroj"):
+            item["zdroj"] = _t(args.get("zdroj"), 20)
         q.append(item)
         _uloz_frontu(q)
-    if _smi_sam(item, k):
+    if not rucne and _smi_sam(item, k):
         ok, veta = rozhodnuti(item["id"], "approve")
         item = polozka(item["id"]) or item
         item["auto"] = veta
@@ -390,6 +393,8 @@ def rozhodnuti(qid, akce, text=None):
         return PO_SCHVALENI[x["typ"]](polozka(x["id"]))
     if x["typ"] == "video":
         return True, "Video %s schváleno – můžu ho použít v příspěvcích." % x["id"]
+    if x.get("zdroj") == "site":
+        return True, "Příspěvek %s schválen – Tvor ho zveřejní na Facebooku, jakmile na chvíli pustíš myš." % x["id"]
     return True, "Návrh %s schválen – odešlu ho v dalším sezení obchodníka (příkaz obchod)." % x["id"]
 
 
@@ -515,7 +520,7 @@ def videa():
 
 # Události běžícího natáčení: agent sem hlásí každý krok tvora (čas + popis), video.py podle nich stříhá.
 _REC = {"on": False, "t0": 0.0, "ev": []}
-VAHY = {"type": 5, "use_computer": 5, "web_search": 4, "open_app": 4, "open_url": 3, "find_files": 3, "click": 4,
+VAHY = {"type": 5, "use_computer": 5, "web_search": 4, "open_app": 4, "open_url": 3, "read_pages": 3, "find_files": 3, "click": 4,
         "scroll": 2, "found": 3, "finish": 6}
 
 

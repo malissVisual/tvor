@@ -71,7 +71,8 @@ def test_trigon_shards_reach_the_task_tip_and_move_smoothly():
             worst = max(worst, max(math.hypot(a[0] - b[0], a[1] - b[1]) for a, b in zip(paint.free, prev)))
         prev = list(paint.free)
     assert reached > 30
-    assert worst < 20.0, worst          # px per frame at 60 fps: the free shards glide, never jump
+    # px per frame at 60 fps: the free shards glide behind the body, never jump (scales with the walk speed)
+    assert worst < 20.0 * sc.WALK_SPEED / 650.0, worst
 
 
 def _inside(name, ops, geo, pad=0.0):
@@ -86,12 +87,13 @@ def _inside(name, ops, geo, pad=0.0):
 def test_every_listed_skin_has_its_own_painter():
     for name in skins.SKINS:
         p = skins.painter(name)
-        if name in ("pavouk", "liquid"):
+        if name == "pavouk":
             assert p is sc.paint_ops
         else:
             assert p is not sc.paint_ops, name
     assert isinstance(skins.painter("Widow-Gold "), skins.Spider)
     assert isinstance(skins.painter("mask-night"), skins.Mask)
+    assert skins.painter("liquid") is sc.paint_ops          # the ink spider's English name
 
 
 def test_spider_species_ops_finite_and_inside_bbox():
@@ -112,12 +114,13 @@ def test_spider_legs_stand_on_the_sim_feet_and_knees_never_jump():
             assert pts[0] == geo["legs"][i][0]                 # hip
             assert pts[-1] == td["tip"]                        # foot = the tip that clicks, types and scrolls
         if prev is not None:
-            for (k0, f0), pts in zip(prev, paint.paths):
+            for (h0, k0, f0), pts in zip(prev, paint.paths):
+                dh = math.hypot(pts[0][0] - h0[0], pts[0][1] - h0[1])
                 dk = math.hypot(pts[1][0] - k0[0], pts[1][1] - k0[1])
                 df = math.hypot(pts[-1][0] - f0[0], pts[-1][1] - f0[1])
-                worst = max(worst, dk - df)
-        prev = [(pts[1], pts[-1]) for pts in paint.paths]
-    assert worst < 20.0, worst          # px per frame at 60 fps beyond what the foot itself moves
+                worst = max(worst, dk - max(dh, df))
+        prev = [(pts[0], pts[1], pts[-1]) for pts in paint.paths]
+    assert worst < 20.0, worst          # px per frame at 60 fps beyond what the hip or the foot moves
 
 
 def test_mask_ops_finite_and_inside_the_dirty_rect():

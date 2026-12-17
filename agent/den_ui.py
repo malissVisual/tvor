@@ -16,11 +16,14 @@ host -> page   window.den.handle(msg)
     {cmd:"busy",on}  {cmd:"computer",on}   working / controlling the Mac (send button becomes Stop)
     {cmd:"need_key"[,error]}               API-key card
     {cmd:"queue",items,summary[,note]}     drafts waiting for the owner (approve / edit / drop)
+    {cmd:"social",on,running,dnes,limit,sled,odp,ceka,cinnosti,site,dalsi,ucet,nalezu,komentaru,note,items}
+                                           the SÍTĚ card: the social-network loop and what it found and wrote
     {cmd:"focus"}                          put the caret into the input
     {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
 
 page -> host   window.webkit.messageHandlers.den.postMessage(obj)   (no host: pushed to window.__denOut)
-    {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {open:url}
+    {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {locker:true}  {open:url}
+    {social:{action:"start"|"stop"|"refresh"|"snimek"[,id]}}
     {log:text}
 
 The host only trusts the den after both directions worked once: the page says {ready:true}, the host
@@ -168,6 +171,12 @@ button:focus:not(:focus-visible),[role=link]:focus:not(:focus-visible){outline:n
 .ask.open{box-shadow:inset 0 0 0 1.5px rgba(93,255,158,.8),0 0 0 4px rgba(93,255,158,.09),0 0 28px rgba(93,255,158,.20)}
 .ask-q{font:500 14.5px/1.45 var(--round);color:#f3fff8;white-space:pre-wrap;overflow-wrap:anywhere}
 .ask-f{margin-top:6px;font-size:12px;line-height:1.35;color:var(--glow)}
+.ask-o{display:flex;flex-wrap:wrap;gap:6px;margin-top:9px}
+.ask-b{font:500 13px/1.2 var(--round);color:#f3fff8;background:rgba(93,255,158,.12);border:1px solid rgba(93,255,158,.45);
+  border-radius:999px;padding:6px 12px;cursor:pointer}
+.ask-b:hover{background:rgba(93,255,158,.24)}
+.ask-self{background:transparent;border-style:dashed}
+.ask.closed .ask-o{display:none}
 .ask.closed{opacity:.55}
 .ask.closed .ask-f{color:var(--mist)}
 
@@ -321,42 +330,235 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 @media (prefers-reduced-motion: reduce){
   *,*::before,*::after{animation:none !important;transition:none !important}
 }
+/* ---------------------------------------------------------------- ovládací panel (místo chatu) */
+.row-me{display:none !important}
+.who .status{display:none}
+section.live{flex:0 0 auto;margin:12px 14px 0;padding:12px 14px 13px;border-radius:15px;
+  background:linear-gradient(180deg,rgba(46,196,170,.10),rgba(46,196,170,.04));box-shadow:inset 0 0 0 1px rgba(46,196,170,.20)}
+.live-l{display:flex;align-items:center;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--teal-soft)}
+.live-l i{width:7px;height:7px;margin-right:7px;border-radius:50%;background:var(--teal);opacity:.7}
+.den[data-state=busy] .live-l i,.den[data-state=computer] .live-l i{background:var(--glow);opacity:1;box-shadow:0 0 8px rgba(93,255,158,.8);animation:pulse 1.25s ease-in-out infinite}
+.den[data-state=busy] section.live,.den[data-state=computer] section.live{box-shadow:inset 0 0 0 1px rgba(93,255,158,.30)}
+.live-t{margin-top:7px;font:500 15px/1.35 var(--round);color:#f3fbf7;min-height:20px;overflow:hidden;text-overflow:ellipsis;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical}
+.actions{flex:0 0 auto;display:grid;grid-template-columns:1fr 1fr;gap:8px;padding:10px 14px 2px}
+.act{display:flex;align-items:center;gap:10px;padding:11px 12px;border-radius:14px;text-align:left;
+  background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);font:600 13.5px/1.2 var(--round);color:var(--bone);
+  transition:background .16s,transform .16s var(--ease),opacity .2s}
+.act:hover{background:var(--glass-hi);transform:translateY(-1px)}
+.act:active{transform:translateY(0) scale(.98)}
+.act .ic{flex:0 0 auto;width:30px;height:30px;border-radius:10px;display:flex;align-items:center;justify-content:center;
+  background:rgba(46,196,170,.16);color:var(--teal-soft)}
+.act .ic svg{width:16px;height:16px}
+.act.stop .ic{background:rgba(255,143,122,.16);color:var(--coral)}
+.act:disabled{opacity:.35;cursor:default;transform:none;background:var(--glass)}
+.empty{display:none !important}
+section.live{margin:10px 12px 0;padding:10px 12px}
+.actions{padding:8px 12px 2px;gap:6px}
+.act{padding:8px 10px;font-size:12.5px}
+.act .ic{width:24px;height:24px}
+.top{padding:9px 10px 8px 12px}
+.blob{width:36px;height:36px}
+.empty::before{content:"Rychlé úkoly";display:block;margin:0 2px 8px;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.presets,.prefs{flex:0 0 auto;margin:10px 12px 0}
+.sec-h{margin:0 2px 6px;font:600 10.5px/1 var(--sans);letter-spacing:.09em;text-transform:uppercase;color:var(--dim)}
+.chips{display:flex;flex-wrap:wrap;gap:6px}
+.chip{padding:7px 11px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);
+  font:500 12.5px/1.2 var(--round);color:var(--bone);transition:background .16s,transform .16s var(--ease)}
+.chip:hover{background:var(--glass-hi);transform:translateY(-1px)}
+.chip:disabled{opacity:.35;transform:none}
+.prefs{padding:4px 10px;border-radius:14px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line)}
+.pref{display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 2px;font:500 12.5px/1.3 var(--round);color:var(--bone);cursor:pointer}
+.pref+.pref{border-top:1px solid var(--line)}
+.pref small{display:block;color:var(--dim);font-size:11px}
+.sw{flex:0 0 auto;position:relative;width:34px;height:20px;border-radius:999px;background:rgba(255,255,255,.14);transition:background .18s}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:16px;height:16px;border-radius:50%;background:#e9f3ef;transition:transform .18s var(--ease)}
+.pref[aria-checked=true] .sw{background:var(--teal,#2ec4aa)}
+.pref[aria-checked=true] .sw::after{transform:translateX(14px)}
+.clr{margin-top:8px;padding:5px 10px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);font:500 11.5px/1.2 var(--round);color:var(--bone)}
+.den.has-feed .prefs,.den.has-feed .presets{display:none}
+
+/* ---- malé rozbalovací menu: jen tlačítka, zbytek schovaný pod ikonkami ---- */
+.den:not(.open-chat){height:auto}
+.den:not(.open-chat) .talk,.den:not(.open-chat) .bar,.den:not(.open-chat) .jump{display:none !important}
+.den:not(.open-presets) .presets,.den:not(.open-prefs) .prefs{display:none !important}
+.top{padding:8px 8px 6px 10px}
+.blob{width:28px;height:28px}
+section.live{margin:4px 10px 0;padding:7px 10px;border-radius:12px}
+.live-t{font-size:12.5px;line-height:1.35;max-height:2.7em;overflow:hidden}
+.actions{grid-template-columns:repeat(4,1fr);gap:5px;padding:8px 10px 0}
+.act{flex-direction:column;gap:4px;padding:7px 2px 6px;font-size:10.5px;text-align:center;justify-content:center;border-radius:12px}
+.act .ic{width:26px;height:26px;border-radius:9px}
+.act #spiderLbl{white-space:nowrap}
+.tabs{display:flex;gap:5px;padding:7px 10px 10px}
+.tab{flex:1 1 0;display:flex;align-items:center;justify-content:center;gap:5px;padding:6px 4px;border-radius:10px;
+  background:transparent;box-shadow:inset 0 0 0 1px var(--line);font:600 11.5px/1 var(--round);color:var(--dim);transition:background .15s,color .15s}
+.tab:hover{color:var(--bone);background:var(--glass)}
+.tab[aria-expanded=true]{color:var(--bone);background:rgba(46,196,170,.16);box-shadow:inset 0 0 0 1px rgba(46,196,170,.45)}
+.presets,.prefs{margin:0 10px 10px}
+.clr{display:none !important}
+
+/* hlavička: jen čistá bílá ikonka, žádné jméno ani ikonky (Ke schválení jen když něco čeká) */
+.top{padding:8px 10px 2px;min-height:0}
+.top .who,#shop,#gear,#skin{display:none !important}
+#queue:not(:has(.qbadge:not([hidden]))){display:none !important}
+.blob.mark{width:26px;height:26px;padding:4px;border-radius:9px;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+.blob.mark svg{width:100%;height:100%}
+.blob.mark::before,.blob.mark::after{display:none !important}
+.pref.link{color:var(--bone)}
+.pref.link .go{color:var(--dim);font-size:14px}
+
+.top{position:absolute;top:6px;right:8px;padding:0;z-index:3;background:none}
+section.live{display:grid;grid-template-columns:auto 1fr;column-gap:10px;align-items:center;margin-top:10px}
+section.live .mark{grid-row:1 / span 2;width:30px;height:30px;padding:5px;border-radius:10px;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
+section.live .mark svg{width:100%;height:100%;display:block}
+
+#skin{display:none !important}
+.tab{white-space:nowrap;font-size:10.5px;gap:3px;padding:6px 2px}
+
+.prefs2{margin-top:0}
+.prefs2 .sec-h{margin:6px 2px 2px}
+.pref.pin{cursor:default}
+.pref.pin input{flex:1 1 auto;min-width:0;max-width:60%;padding:5px 8px;border-radius:8px;border:0;outline:0;
+  background:rgba(255,255,255,.07);color:var(--bone);font:500 12px/1.2 var(--round)}
+.pref.pin input:focus{box-shadow:0 0 0 1px rgba(46,196,170,.6)}
+.hard{margin:2px 2px 6px;font:400 10.5px/1.35 var(--round);color:var(--dim)}
+.den:not(.open-prefs) .prefs2{display:none !important}
+
+/* ================= čistý černobílý styl: žádná pavučina, žádné zelené záře ================= */
+:root{--ink:#0b0b0c;--bone:#f2f2f2;--mist:#a3a3a3;--dim:#7a7a7a;--glow:#ffffff;--teal:#ffffff;--teal-soft:#e6e6e6;
+  --glass:rgba(255,255,255,.05);--glass-hi:rgba(255,255,255,.09);--line:rgba(255,255,255,.09);
+  --round:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+::selection{background:rgba(255,255,255,.25)}
+.den{background:#0b0b0c !important}
+.den::before{display:none !important}
+.den::after{box-shadow:inset 0 0 0 1px rgba(255,255,255,.10) !important;border-radius:inherit}
+button:focus{outline-color:rgba(255,255,255,.6)}
+section.live{background:transparent !important;box-shadow:none !important;padding:8px 6px 4px !important;margin:6px 8px 0 !important}
+.live-l{color:var(--dim) !important;letter-spacing:.06em}
+.live-l i{background:#fff !important;box-shadow:none !important}
+section.live .mark{background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.act{background:rgba(255,255,255,.04) !important;box-shadow:none !important;color:var(--bone)}
+.act:hover{background:rgba(255,255,255,.09) !important;transform:none}
+.act .ic{background:transparent !important;color:#fff !important;width:22px;height:22px}
+.act.stop .ic{color:#fff !important}
+.act:disabled{opacity:.3}
+.tab{box-shadow:none !important;background:transparent;color:var(--dim)}
+.tab[aria-expanded=true]{background:rgba(255,255,255,.10) !important;box-shadow:none !important;color:#fff}
+.chip{background:rgba(255,255,255,.05);box-shadow:none}
+.prefs{background:rgba(255,255,255,.035) !important;box-shadow:none !important}
+.pref+.pref{border-top-color:rgba(255,255,255,.06)}
+.sw{background:rgba(255,255,255,.16)}
+.pref[aria-checked=true] .sw{background:#fff !important}
+.pref[aria-checked=true] .sw::after{background:#0b0b0c}
+.field{box-shadow:inset 0 0 0 1px rgba(255,255,255,.14) !important;background:rgba(255,255,255,.04) !important}
+.field:focus-within{box-shadow:inset 0 0 0 1px rgba(255,255,255,.35) !important}
+.send{background:#fff !important;color:#000 !important}
+.send:disabled{background:rgba(255,255,255,.12) !important;color:var(--dim) !important}
+.ask{box-shadow:inset 0 0 0 1px rgba(255,255,255,.14) !important;background:rgba(255,255,255,.04) !important}
+.ask-b{background:rgba(255,255,255,.08) !important;box-shadow:none !important;color:#fff !important}
+.note::before,.note.read::before{background:#fff !important;box-shadow:none !important}
+.hoard::before,.hoard.tied::before{background:rgba(255,255,255,.18) !important}
+
+/* hacker-tool nádech: monospace popisky, ostřejší rohy, tenké linky */
+.live-l,.tab,.act,.sec-h,.chip,.pref small,.hard,.live-t{font-family:var(--mono) !important}
+.tab,.act,.sec-h,.live-l{text-transform:uppercase;letter-spacing:.08em}
+.tab{font-size:10px !important;border-radius:6px !important}
+.act{font-size:9.5px !important;border-radius:8px !important}
+.live-t{font-size:12px !important;color:#d9d9d9}
+.live-t::before{content:"> ";color:var(--dim)}
+.chip{border-radius:6px !important;font-size:11.5px !important}
+.presets .chip::before{content:"$ ";color:var(--dim)}
+.prefs{border-radius:8px !important}
+section.live .mark{border-radius:7px}
+.sw{border-radius:4px !important;width:30px !important;height:16px !important}
+.sw::after{border-radius:2px !important;width:12px !important;height:12px !important}
+.pref[aria-checked=true] .sw::after{transform:translateX(14px) !important}
+.field{border-radius:8px !important}
+.field textarea{font-family:var(--mono) !important;font-size:12.5px !important}
+
+.den:not(.admin) .act[data-act=learn]{display:none !important}
+.den:not(.admin) .actions{grid-template-columns:repeat(3,1fr)}
+
+/* ---- SÍTĚ: smyčka na sociálních sítích a štos toho, co našel a napsal ---- */
+.actions{grid-template-columns:repeat(5,1fr) !important}
+.den:not(.admin) .actions{grid-template-columns:repeat(4,1fr) !important}
+.act{position:relative}
+.act[aria-expanded=true]{background:rgba(255,255,255,.12) !important}
+.abadge{position:absolute;top:3px;right:5px;min-width:15px;height:15px;padding:0 4px;border-radius:4px;background:#fff;color:#000;
+  font:700 9.5px/15px var(--mono);letter-spacing:0;text-transform:none}
+.den:not(.open-site) .site{display:none !important}
+.site{margin:0 10px 10px;padding:10px 10px 8px;border-radius:8px;background:rgba(255,255,255,.035)}
+.site-top{display:flex;align-items:center;gap:7px;font:600 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#fff}
+.site-dot{width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dim)}
+.site-dot.on{background:#fff;box-shadow:none}
+.site-dot.run{background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.18);animation:sitepulse 1.1s ease-in-out infinite}
+@keyframes sitepulse{50%{box-shadow:0 0 0 6px rgba(255,255,255,0)}}
+.site-acc{margin-left:auto;color:var(--dim);font-weight:500;text-transform:none;letter-spacing:.02em}
+.site-n{margin:6px 0 8px;font:400 11.5px/1.45 var(--mono);color:var(--mist)}
+.site-go{display:block;width:100%;height:32px;border-radius:6px;background:#fff;color:#000;font:700 11px/32px var(--mono);
+  letter-spacing:.08em;text-transform:uppercase}
+.site-go.on{background:transparent;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.site-go:disabled{opacity:.45}
+.site-h{display:flex;justify-content:space-between;margin:12px 0 4px !important}
+.site-h span+span{text-transform:none;letter-spacing:0;color:var(--dim)}
+.site-l{max-height:300px;overflow-y:auto;margin:0 -4px;padding:0 4px}
+.site-i{padding:7px 0 8px;border-top:1px solid rgba(255,255,255,.07)}
+.site-i:first-child{border-top:0}
+.site-i.new{animation:sitein .9s var(--ease)}
+@keyframes sitein{0%{opacity:0;transform:translateY(-8px);background:rgba(255,255,255,.16)}100%{opacity:1;transform:none;background:transparent}}
+.site-m{margin:0;font:400 10.5px/1.4 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.site-k{color:#fff;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.site-i.n .site-k{color:var(--mist)}
+.site-o{margin:2px 0 0;font-size:12px;line-height:1.4;color:var(--mist)}
+.site-t{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:#fff}
+.site-a{margin:3px 0 0;font:400 10.5px/1.4 var(--mono)}
+.site-a .lnk{margin-right:12px;color:var(--bone);cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px}
+.site-e{margin:4px 0 2px;font:400 11px/1.45 var(--mono);color:var(--dim)}
+.site-c{display:flex;flex-wrap:wrap;align-items:center;gap:5px;margin:0 0 7px}
+.site-cl{width:30px;font:500 9.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--dim)}
+.site-tg{padding:4px 9px 5px;border-radius:999px;background:transparent;color:var(--mist);font:500 10.5px/1.25 var(--mono);
+  box-shadow:inset 0 0 0 1px rgba(255,255,255,.22);cursor:pointer;transition:background .15s,color .15s}
+.site-tg:hover{color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.5)}
+.site-tg[aria-pressed=true]{background:#fff;color:#000;box-shadow:none}
+.site-tg[aria-pressed=true]::before{content:'✓ '}
+.site-c+.site-go{margin-top:9px}
+.site-u{margin:2px 0 8px}
+.site-u>summary{cursor:pointer;list-style:none;font:500 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mist)}
+.site-u>summary::-webkit-details-marker{display:none}
+.site-u>summary::before{content:'▸ '}
+.site-u[open]>summary::before{content:'▾ '}
+.site-u>summary span{text-transform:none;letter-spacing:0;color:var(--dim)}
+.site-ur{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 0;border-top:1px solid rgba(255,255,255,.07)}
+.site-ur b{width:74px;font:600 10.5px/1.3 var(--mono);color:#fff}
+.site-ur .ok{flex:1;font:400 10.5px/1.3 var(--mono);color:var(--mist)}
+.site-ui{flex:1 1 120px;min-width:0;box-sizing:border-box;padding:5px 8px;border:0;border-radius:6px;background:rgba(255,255,255,.08);
+  color:#fff;font:400 11.5px/1.3 var(--mono);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.site-ui:focus{outline:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.6)}
+.site-i.v .site-k{color:#000;background:#fff;padding:0 4px;border-radius:3px}
+.site-w{margin:3px 0 0;font:400 10.5px/1.4 var(--mono);color:var(--dim)}
+.site-q{margin:4px 0 2px}
+.site-q .site-w{margin:0 0 6px}
+.site-qi{padding:8px 0 9px;border-top:1px solid rgba(255,255,255,.07)}
+.site-qt{display:block;box-sizing:border-box;width:100%;min-height:54px;max-height:180px;margin:5px 0 6px;padding:7px 9px;border:0;
+  outline:0;border-radius:7px;resize:vertical;background:rgba(255,255,255,.06);color:#fff;font:400 12.5px/1.45 var(--sans, inherit)}
+.site-qt:focus{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.5)}
+.site-qt[readonly]{opacity:.8}
+.site-qr{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.site-qb{height:26px;padding:0 11px;border-radius:5px;background:#fff;color:#000;font:700 10.5px/26px var(--mono);
+  letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+.site-qb.o{background:transparent;color:var(--mist);box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
+.site-qb:disabled{opacity:.45}
+.site-qs{font:400 10.5px/1.4 var(--mono);color:var(--dim)}
+.site-qr .lnk{margin-left:auto;font:400 10.5px/1.4 var(--mono);color:var(--bone);cursor:pointer;text-decoration:underline;
+  text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px}
+.abadge.hot{background:#000;color:#fff;box-shadow:inset 0 0 0 1.5px #fff}
 </style>
 </head>
 <body>
 <div id="den" class="den" data-state="idle">
   <header class="top">
-    <div class="blob" aria-hidden="true">
-      <svg viewBox="0 0 48 48" fill="none" stroke-linecap="round">
-        <defs>
-          <radialGradient id="blobFill" cx="38%" cy="30%" r="80%">
-            <stop offset="0" stop-color="#26393a"/><stop offset=".45" stop-color="#0d1417"/><stop offset="1" stop-color="#040607"/>
-          </radialGradient>
-        </defs>
-        <g stroke="#2ec4aa" stroke-opacity=".6" stroke-width="4.6">
-          <path class="arm" d="M30 19q6-7 12-6"/><path class="arm" d="M33 23q8-3 11 2"/>
-          <path class="arm" d="M33 28q7 1 9 8"/><path class="arm" d="M29 32q3 7 9 9"/>
-          <path class="arm" d="M18 19q-6-7-12-6"/><path class="arm" d="M15 23q-8-3-11 2"/>
-          <path class="arm" d="M15 28q-7 1-9 8"/><path class="arm" d="M19 32q-3 7-9 9"/>
-        </g>
-        <g stroke="#070b0d" stroke-width="3.3">
-          <path class="arm" d="M30 19q6-7 12-6"/><path class="arm" d="M33 23q8-3 11 2"/>
-          <path class="arm" d="M33 28q7 1 9 8"/><path class="arm" d="M29 32q3 7 9 9"/>
-          <path class="arm" d="M18 19q-6-7-12-6"/><path class="arm" d="M15 23q-8-3-11 2"/>
-          <path class="arm" d="M15 28q-7 1-9 8"/><path class="arm" d="M19 32q-3 7-9 9"/>
-        </g>
-        <g class="body">
-          <ellipse cx="24" cy="25" rx="12" ry="10.4" fill="url(#blobFill) #0a0f12" stroke="#2ec4aa" stroke-opacity=".7" stroke-width="1.1"/>
-          <ellipse cx="19.6" cy="19.4" rx="3.6" ry="1.5" transform="rotate(-24 19.6 19.4)" fill="#fff" fill-opacity=".30"/>
-          <g class="eye">
-            <circle cx="20" cy="24.6" r="4.2" fill="#5dff9e" fill-opacity=".20"/><circle cx="28" cy="24.6" r="4.2" fill="#5dff9e" fill-opacity=".20"/>
-            <circle cx="20" cy="24.6" r="2" fill="#b4ffd2"/><circle cx="28" cy="24.6" r="2" fill="#b4ffd2"/>
-          </g>
-        </g>
-      </svg>
-    </div>
     <div class="who">
-      <h1>Doupě</h1>
+      <h1>Tvor</h1>
       <p class="status"><span class="dot"></span><span id="statusText">Čekám na úkol.</span></p>
     </div>
     <button id="shop" class="gear shop" type="button" aria-label="Obchod" title="Obchod – s čím mám pracovat">
@@ -370,6 +572,11 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       </svg>
       <span id="qbadge" class="qbadge" hidden>0</span>
     </button>
+    <button id="skin" class="gear" type="button" aria-label="Šatna" title="Šatna – skiny (⌘K)">
+      <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M10 6.2a1.9 1.9 0 1 1 1.9-1.9c0 1-.8 1.4-1.9 2.1v.9l7 5.1c.7.5.4 1.6-.5 1.6H3.5c-.9 0-1.2-1.1-.5-1.6l7-5.1"/>
+      </svg>
+    </button>
     <button id="gear" class="gear" type="button" aria-label="Nastavení" title="Nastavení">
       <svg viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round">
         <circle cx="10" cy="10" r="2.6"/>
@@ -378,9 +585,73 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     </button>
   </header>
 
+  <section class="live" aria-live="polite">
+    <div class="mark" aria-hidden="true">
+      <svg viewBox="0 0 48 48" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round">
+        <path d="M18 20 11 12 4 14M17 24 8 21 3 24M17 28 8 31 4 38M19 31 13 39 13 45"/>
+        <path d="M30 20 37 12 44 14M31 24 40 21 45 24M31 28 40 31 44 38M29 31 35 39 35 45"/>
+        <ellipse cx="24" cy="26" rx="7.5" ry="8.5" fill="#fff" stroke="none"/>
+        <circle cx="24" cy="15.5" r="4.6" fill="#fff" stroke="none"/>
+        <circle cx="22.3" cy="15" r="1.1" fill="#000" stroke="none"/><circle cx="25.7" cy="15" r="1.1" fill="#000" stroke="none"/>
+      </svg>
+    </div>
+
+    <div class="live-l"><i></i><span id="liveL">Připraven</span></div>
+    <div class="live-t" id="liveT">Čekám na úkol.</div>
+    <button id="clr" class="clr" type="button" hidden>Zpět na menu</button>
+  </section>
+  <nav class="actions" aria-label="Akce">
+    <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit</button>
+    <button class="act" type="button" data-act="learn"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6 8 3l6.5 3L8 9z"/><path d="M4.5 7.5v3.2c1.9 1.6 5.1 1.6 7 0V7.5"/></svg></span>Uč se</button>
+    <button class="act stop" type="button" data-act="stop"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span>Zastavit</button>
+    <button class="act" type="button" data-act="site" aria-expanded="false" title="Sociální sítě – Tvor sám pracuje na Facebooku a Instagramu"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="3.6" r="1.9"/><circle cx="3.4" cy="12" r="1.9"/><circle cx="12.6" cy="12" r="1.9"/><path d="M7 5.3 4.4 10.3M9 5.3l2.6 5M5.3 12h5.4"/></svg></span>Sítě<span id="siteBadge" class="abadge" hidden>0</span></button>
+    <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat</span></button>
+  </nav>
+
+  <nav class="tabs" aria-label="Rozbalit">
+    <button class="tab" type="button" data-open="presets" aria-expanded="false">Úkoly</button>
+    <button class="tab" type="button" data-open="prefs" aria-expanded="false">Nastavení</button>
+    <button class="tab" type="button" data-open="chat" aria-expanded="false">Chat</button>
+    <button class="tab" type="button" id="skinTab" title="Šatna – skiny pavouka (⌘K)">Šatna</button>
+  </nav>
+
+  <section class="presets" aria-label="Předvolby">
+    <div class="sec-h">Rychlé úkoly</div>
+    <div class="chips">
+      <button class="chip" type="button" data-task="Shrň mi nejdůležitější zprávy dne v Česku (5 bodů se zdroji).">Zprávy dne</button>
+      <button class="chip" type="button" data-task="Jaké bude dnes a zítra počasí v Praze? Krátce, se zdrojem.">Počasí</button>
+      <button class="chip" type="button" data-task="Co mám teď na obrazovce? Krátce popiš.">Co vidíš?</button>
+      <button class="chip" type="button" data-task="Kdo má dnes svátek a co zajímavého se dnes stalo v historii? Krátce.">Dnešek</button>
+      <button class="chip" type="button" data-fill="Najdi na Macu soubor ">Najdi soubor…</button>
+      <button class="chip" type="button" data-fill="Najdi na webu ">Najdi na webu…</button>
+      <button class="chip" type="button" data-fill="Podle videa: ">Podle videa…</button>
+      <button class="chip" type="button" data-link="shop">Obchod</button>
+      <button class="chip" type="button" data-link="site">Sociální sítě</button>
+    </div>
+  </section>
+
+  <section class="prefs" aria-label="Nastavení pavouka">
+    <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="true"><span>Nabídnout úklid po spuštění<small>ukáže plán a zeptá se</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
+    <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – skiny pavouka…</span><i class="go">›</i></div>
+  </section>
+
+  <section class="prefs prefs2" aria-label="Co tvor smí">
+    <div class="sec-h">Co smí</div>
+    <div class="pref" role="switch" tabindex="0" data-pol="web" aria-checked="true"><span>Internet</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="apps_files" aria-checked="true"><span>Aplikace a soubory</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="control" aria-checked="true"><span>Ovládat Mac<small>myš a klávesnice · Esc ho zastaví</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="ask" aria-checked="false"><span>Ptát se před každou akcí</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="publish_own" aria-checked="false"><span>Zveřejňovat bez ptaní<small>jen na mých účtech, když o to požádám</small></span><i class="sw"></i></div>
+    <label class="pref pin"><span>Nesahej na</span><input id="polBlocked" type="text" placeholder="např. Terminál, Klíčenka" autocomplete="off" spellcheck="false"></label>
+    <p id="polHard" class="hard"></p>
+  </section>
+
   <main id="talk" class="talk">
     <div id="empty" class="empty">
-      <p><b>Tady bydlím.</b> Napiš mi dole, co mám najít nebo udělat. Co cestou objevím, střádám tady a složím ti z toho odpověď.</p>
+      <p></p>
       <button class="try" type="button">Najdi nejlevnější 4K monitor do 8 000 Kč</button>
       <button class="try" type="button">Co je tento týden nového ve světě AI?</button>
       <button class="try" type="button">Najdi v Dokumentech nájemní smlouvu</button>
@@ -401,6 +672,40 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     </div>
     <p id="hint" class="hint" hidden></p>
   </footer>
+
+  <section class="site" aria-label="Sociální sítě">
+    <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
+    <p id="siteN" class="site-n">Tvor projde sítě a připraví komentáře a odpovědi. Ven jdou až po tvém Odeslat. Esc ho zastaví.</p>
+    <div id="siteC" class="site-c" role="group" aria-label="Co Tvor na sítích dělá">
+      <span class="site-cl">dělá</span>
+      <button class="site-tg" type="button" data-co="komentovat" aria-pressed="false" title="Komentuje cizí příspěvky z oboru">Komentuje</button>
+      <button class="site-tg" type="button" data-co="sledovat" aria-pressed="false" title="Hledá účty z oboru a pár jich denně začne sledovat">Sleduje účty</button>
+      <button class="site-tg" type="button" data-co="lajkovat" aria-pressed="false" title="Lajkuje dobré příspěvky z oboru, které našel (každý jednou)">Lajkuje</button>
+      <button class="site-tg" type="button" data-co="odpovidat" aria-pressed="false" title="Odpovídá na komentáře pod tvými příspěvky; cenu a citlivé věci nechá tobě">Odpovídá</button>
+      <button class="site-tg" type="button" data-co="prispevky" aria-pressed="false" title="Připraví návrh příspěvku z realizací; zveřejní ho až po tvém Schválit (Facebook)">Navrhuje příspěvky</button>
+    </div>
+    <div id="siteW" class="site-c" role="group" aria-label="Na kterých sítích">
+      <span class="site-cl">kde</span>
+      <button class="site-tg" type="button" data-co="facebook" aria-pressed="false">Facebook</button>
+      <button class="site-tg" type="button" data-co="instagram" aria-pressed="false">Instagram</button>
+      <button class="site-tg" type="button" data-co="tiktok" aria-pressed="false">TikTok</button>
+      <button id="siteKlony" class="site-tg" type="button" aria-pressed="false" hidden title="Každá síť ve vlastním okně najednou">Klony (sítě najednou)</button>
+    </div>
+    <details id="siteU" class="site-u">
+      <summary>Účty · přihlášení <span id="siteUs"></span></summary>
+      <p class="site-w">Tvor se na sítě přihlásí sám. Jméno a heslo se uloží jen do Klíčenky tohoto Macu (ne do souboru ani do prohlížeče). Hesla z prohlížečů Tvor nikdy nečte. Když síť chce kód z SMS nebo captchu, řekne ti.</p>
+      <div id="siteUL"></div>
+      <p id="siteUn" class="site-w" role="status"></p>
+    </details>
+    <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
+    <div id="siteQ" class="site-q" hidden>
+      <div class="sec-h site-h"><span>K odeslání</span><span id="siteQn"></span></div>
+      <div id="siteQL"></div>
+    </div>
+    <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
+    <div id="siteL" class="site-l" role="log" aria-live="polite"></div>
+    <p id="siteE" class="site-e">Zatím nic. Co najde a napíše, se bude skládat sem.</p>
+  </section>
 </div>
 
 <script nonce="doupe">
@@ -409,7 +714,8 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   function $(id) { return document.getElementById(id); }
   var den = $('den'), talk = $('talk'), feed = $('feed'), empty = $('empty'), working = $('working'),
       workingText = $('workingText'), input = $('input'), field = $('field'), sendBtn = $('send'),
-      hint = $('hint'), statusText = $('statusText'), jump = $('jump');
+      hint = $('hint'), statusText = $('statusText'), jump = $('jump'),
+      liveT = $('liveT'), liveL = $('liveL'), spiderLbl = $('spiderLbl');
   var S = { busy: false, computer: false, keyMode: false, keyCheck: false, ask: null, hoard: null, keyCard: null, biz: null, q: null,
             stick: true, keyTimer: 0, hintTimer: 0, lastStop: 0, lastTask: null };
   var MAX_ITEMS = 240, LIVE_NOTES = 4, MAX_GROW = 132;
@@ -701,10 +1007,32 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     taskSign();
     closeAsk(null);
     closeHoard(false);                     // what it finds after the question hangs on a new thread below it
-    var card = el('div', 'ask sel open'), foot = el('div', 'ask-f', 'Odpověz dole a zmáčkni Enter.');
+    var card = el('div', 'ask sel open'), wait = Math.round(+m.wait || 0);
+    var foot = el('div', 'ask-f', 'Vyber, napiš vlastní odpověď dole, nebo nech na tvorovi.' +
+                  (wait > 0 ? ' Když neodpovíš do ' + wait + ' s, rozhodne sám.' : ''));
+    var opts = el('div', 'ask-o'), list = (m.options && m.options.length ? m.options : []).slice(0, 4);
     card.setAttribute('role', 'group'); card.setAttribute('aria-label', 'Otázka od tvora');
-    card.appendChild(el('div', 'ask-q', q)); card.appendChild(foot);
+    card.appendChild(el('div', 'ask-q', q));
     S.ask = { id: m.id == null ? null : m.id, card: card, foot: foot };
+    function pick(text, label) {           // a quick answer: "Najdi sám" = an empty reply (the creature decides)
+      var a = S.ask;
+      if (!a) return;
+      addMe(label);
+      post({ reply: a.id, text: text });
+      a.foot.hidden = true;
+      closeAsk(null, true);
+    }
+    list.forEach(function (o) {
+      var t = trim(clean(o, 60));
+      if (!t) return;
+      var b = el('button', 'ask-b', t); b.type = 'button';
+      b.addEventListener('click', function () { pick(t, t); });
+      opts.appendChild(b);
+    });
+    var self = el('button', 'ask-b ask-self', 'Najdi sám'); self.type = 'button';
+    self.addEventListener('click', function () { pick('', 'Najdi sám'); });
+    opts.appendChild(self);
+    card.appendChild(opts); card.appendChild(foot);
     add(card, true); render(); focusInput();
   }
 
@@ -916,6 +1244,192 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     render(); settle(true);
   }
 
+  // ------------------------------------------------------------------ SÍTĚ: smyčka na sociálních sítích + štos úlovků
+  function siteItem(it) {
+    var kom = /^(komentar|sledovani|lajk|odpoved|zprava|prispevek)$/.test(it.druh || ''), vyr = it.druh === 'k_vyrizeni',
+        row = el('div', 'site-i ' + (vyr ? 'v' : kom ? 'k' : 'n')), head = el('p', 'site-m'), links, u, b,
+        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', lajk: '♥ lajk', odpoved: '↩ odpověď',
+                 zprava: '✉ zpráva',
+                 k_vyrizeni: '! pro tebe', navrh: '▢ návrh příspěvku', prispevek: '▲ zveřejněno',
+                 ucet: it.typ === 'skupina' ? '◇ skupina pro tebe' : '◇ účet' },
+        STAV = { ceka: 'čeká na tvoje schválení', schvaleno: 'schválený, zveřejní ho', odesila: 'právě ho zveřejňuje',
+                 odeslano: 'zveřejněný', zamitnuto: 'zahozený' };
+    head.appendChild(el('span', 'site-k', KIND[it.druh] || '◎ nalezeno'));
+    head.appendChild(txt('  ' + oneLine(it.cas, 20) + (it.sit === 'instagram' ? ' · IG' : it.sit === 'tiktok' ? ' · TikTok' : '') + ' · ' +
+      oneLine(it.autor || 'příspěvek', 70)));
+    row.appendChild(head);
+    if (it.o_cem) row.appendChild(el('p', 'site-o sel', (it.druh === 'odpoved' || it.druh === 'zprava' ? 'na: „' : '') + oneLine(it.o_cem, 240) + (it.druh === 'odpoved' || it.druh === 'zprava' ? '“' : '')));
+    if (it.text) row.appendChild(el('p', 'site-t sel', '„' + oneLine(it.text, it.druh === 'navrh' || it.druh === 'prispevek' ? 600 : 400) + '“'));
+    if (it.proc) row.appendChild(el('p', 'site-w sel', oneLine(it.proc, 240)));
+    if (it.druh === 'navrh' && it.stav) row.appendChild(el('p', 'site-w', STAV[it.stav] || oneLine(it.stav, 30)));
+    links = el('p', 'site-a');
+    if (it.druh === 'navrh' && it.stav === 'ceka') {
+      b = el('span', 'lnk', 'schválit / upravit ›'); b.setAttribute('role', 'link'); b.setAttribute('tabindex', '0');
+      b.addEventListener('click', function () { var q = $('queue'); if (q) q.click(); });
+      links.appendChild(b);
+    }
+    u = safeUrl(it.url);
+    if (u) links.appendChild(linkish(el('span', 'lnk', 'otevřít ›'), u));
+    if (it.snimek) {
+      b = el('span', 'lnk', 'snímek ›'); b.setAttribute('role', 'link'); b.setAttribute('tabindex', '0');
+      b.addEventListener('click', function () { post({ social: { action: 'snimek', id: oneLine(it.id, 24) } }); });
+      links.appendChild(b);
+    }
+    if (links.firstChild) row.appendChild(links);
+    return row;
+  }
+  function socialCard(m) {
+    var on = !!m.on, run = !!m.running, items = Array.isArray(m.items) ? m.items : [], list = $('siteL'), seen = {}, i, row, go = $('siteGo');
+    S.soc = m;
+    $('siteDot').className = 'site-dot' + (run ? ' run' : on ? ' on' : '');
+    $('siteSt').textContent = run ? 'Právě loví' : on ? 'Běží' : m.varovani ? oneLine('Zastaveno – varování: ' + m.varovani, 90) : 'Vypnuto';
+    var c = m.cinnosti || {}, site = Array.isArray(m.site) ? m.site : [], parts = [];
+    $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + (site.length ? site.join(' + ') : 'žádná síť'), 60);
+    if (c.komentovat) parts.push(pocet(m.dnes, 'komentář', 'komentáře', 'komentářů'));
+    if (c.sledovat) parts.push((m.sled || 0) + ' sledování');
+    if (c.lajkovat && m.lajk) parts.push(pocet(m.lajk, 'lajk', 'lajky', 'lajků'));
+    if (c.odpovidat) parts.push(pocet(m.odp, 'odpověď', 'odpovědi', 'odpovědí'));
+    if (m.ceka) parts.push(pocet(m.ceka, 'návrh', 'návrhy', 'návrhů') + ' ke schválení');
+    var cq = (Array.isArray(m.k_odeslani) ? m.k_odeslani : []).filter(function (x) { return x && (x.stav === 'ceka' || x.stav === 'rucne'); }).length;
+    parts = (parts.length ? ['Dnes: ' + parts.join(' · ')] : []).concat([oneLine(m.dalsi, 80).replace(/^další kolo v /, 'další kolo ')]);
+    if (m.note) parts.push(oneLine(m.note, 120));
+    $('siteN').textContent = oneLine(parts.filter(Boolean).join(' · '), 300);
+    Array.prototype.forEach.call(document.querySelectorAll('.site-tg[data-co]'), function (t) {
+      t.setAttribute('aria-pressed', c[t.getAttribute('data-co')] ? 'true' : 'false'); t.disabled = false;
+    });
+    var kl = $('siteKlony');
+    kl.hidden = typeof m.klony !== 'boolean'; kl.setAttribute('aria-pressed', m.klony ? 'true' : 'false'); kl.disabled = false;
+    siteQueue(Array.isArray(m.k_odeslani) ? m.k_odeslani : []);
+    go.textContent = on ? '■ Zastavit' : '▶ Spustit'; go.classList.toggle('on', on); go.disabled = false;
+    list.textContent = '';
+    for (i = 0; i < items.length && i < 60; i++) {
+      if (!items[i] || !items[i].id) continue;
+      row = siteItem(items[i]);
+      if (S.socIds && !S.socIds[items[i].id]) row.classList.add('new');
+      seen[items[i].id] = 1;
+      list.appendChild(row);
+    }
+    S.socIds = seen;
+    $('siteE').hidden = items.length > 0;
+    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi || m.lajku) ? [
+      pocet(m.komentaru, 'komentář', 'komentáře', 'komentářů'), m.odpovedi ? pocet(m.odpovedi, 'odpověď', 'odpovědi', 'odpovědí') : '', m.lajku ? pocet(m.lajku, 'lajk', 'lajky', 'lajků') : '',
+      m.nalezu ? pocet(m.nalezu, 'nález', 'nálezy', 'nálezů') : '', pocet(m.uctu, 'účet', 'účty', 'účtů')].filter(Boolean).join(' · ') : '';
+    var badge = $('siteBadge'), n = cq || ((m.dnes || 0) + (m.sled || 0) + (m.lajk || 0) + (m.odp || 0));
+    badge.textContent = String(n); badge.hidden = !(on || n); badge.classList.toggle('hot', !!cq);
+    badge.title = cq ? 'Čeká na tvoje Odeslat' : 'Dnešní práce';
+    sizeUp();
+  }
+  function pocet(n, a, b, c) {           // 1 komentář · 2 komentáře · 5 komentářů
+    n = Math.max(0, Math.floor(Number(n) || 0));
+    return n + ' ' + (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+  }
+  var UCTY = [['facebook', 'Facebook', 'e-mail nebo telefon'], ['instagram', 'Instagram', 'uživatel nebo e-mail'],
+              ['tiktok', 'TikTok', 'e-mail nebo uživatel']];
+  function uctyCard(m) {
+    var p = (m && m.prehled) || {}, list = $('siteUL'), n = 0;
+    list.textContent = '';
+    UCTY.forEach(function (u) {
+      var row = el('div', 'site-ur'), sit = u[0], login, heslo, b;
+      row.appendChild(el('b', '', u[1]));
+      function btn(label, cls, fn) { var e = el('button', 'site-tg' + (cls ? ' ' + cls : ''), label); e.type = 'button'; e.addEventListener('click', fn); row.appendChild(e); return e; }
+      function form() {
+        row.textContent = ''; row.appendChild(el('b', '', u[1]));
+        login = el('input', 'site-ui'); login.type = 'text'; login.placeholder = u[2]; login.autocomplete = 'off';
+        login.setAttribute('autocapitalize', 'off'); login.setAttribute('spellcheck', 'false'); login.setAttribute('aria-label', u[1] + ': ' + u[2]);
+        heslo = el('input', 'site-ui'); heslo.type = 'password'; heslo.placeholder = 'heslo'; heslo.autocomplete = 'new-password';
+        heslo.setAttribute('aria-label', u[1] + ': heslo');
+        row.appendChild(login); row.appendChild(heslo);
+        b = btn('Uložit', '', function () {
+          if (!trim(login.value) || !heslo.value) { $('siteUn').textContent = 'Vyplň jméno i heslo.'; return; }
+          b.disabled = true;
+          post({ ucty: { action: 'ulozit', sit: sit, login: trim(login.value), heslo: heslo.value } });
+          heslo.value = '';
+        });
+        heslo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); b.click(); } });
+      }
+      if (p[sit]) {
+        n++;
+        row.appendChild(el('span', 'ok', '✓ ' + oneLine(p[sit], 40)));
+        btn('Změnit', '', form);
+        btn('Smazat', '', function () { this.disabled = true; post({ ucty: { action: 'smazat', sit: sit } }); });
+      } else {
+        form();
+      }
+      list.appendChild(row);
+    });
+    $('siteUs').textContent = n ? n + '/3 uloženo' : 'nic uloženo';
+    $('siteUn').textContent = oneLine(m && m.note, 200);
+    if (m && m.otevri) { openPart('site', true); $('siteU').open = true; }
+    sizeUp();
+  }
+  function siteQueue(xs) {
+    var box = $('siteQ'), list = $('siteQL'), i, live = 0;
+    list.textContent = '';
+    for (i = 0; i < xs.length && i < 30; i++) {
+      if (!xs[i] || !xs[i].id) continue;
+      if (xs[i].stav === 'ceka' || xs[i].stav === 'rucne') live++;
+      list.appendChild(siteQItem(xs[i]));
+    }
+    box.hidden = !list.firstChild;
+    $('siteQn').textContent = live ? String(live) : '';
+  }
+  function siteQItem(x) {
+    var row = el('div', 'site-qi'), head = el('p', 'site-m'), id = oneLine(x.id, 24), orig = oneLine(x.text, 1500), t, r, b, u,
+        KIND = { komentar: 'Komentář', odpoved: 'Odpověď', zprava: 'Zpráva', prispevek: 'Příspěvek' },
+        kde = [x.sit === 'instagram' ? 'Instagram' : x.sit === 'tiktok' ? 'TikTok' : '', oneLine(x.autor, 70)].filter(Boolean).join(' · ');
+    head.appendChild(el('span', 'site-k', KIND[x.druh] || 'Komentář'));
+    if (kde) head.appendChild(txt(' · ' + kde));
+    row.appendChild(head);
+    if (x.o_cem) row.appendChild(el('p', 'site-o sel', (x.druh === 'odpoved' || x.druh === 'zprava' ? 'na: „' : '') + oneLine(x.o_cem, 240) + (x.druh === 'odpoved' || x.druh === 'zprava' ? '“' : '')));
+    t = el('textarea', 'site-qt'); t.value = orig; t.setAttribute('aria-label', 'Text ' + id); t.setAttribute('spellcheck', 'true');
+    t.readOnly = x.stav !== 'ceka';
+    row.appendChild(t);
+    r = el('div', 'site-qr');
+    function btn(label, cls, msg) {
+      var e = el('button', 'site-qb' + (cls ? ' ' + cls : ''), label); e.type = 'button';
+      e.addEventListener('click', function () {
+        Array.prototype.forEach.call(r.querySelectorAll('button'), function (q) { q.disabled = true; });
+        var m = msg(); m.id = id; post({ social: m });
+      });
+      r.appendChild(e); return e;
+    }
+    if (x.stav === 'ceka') {
+      if (x.proc) row.insertBefore(el('p', 'site-w sel', oneLine(x.proc, 200)), t);
+      btn('Odeslat', '', function () { var m = { action: 'odeslat' }; if (trim(t.value) !== trim(orig)) m.text = oneLine(t.value, 600); return m; });
+      btn('Zahodit', 'o', function () { return { action: 'zahodit' }; });
+    } else if (x.stav === 'rucne') {
+      if (x.proc) row.insertBefore(el('p', 'site-w sel', oneLine(x.proc, 200)), t);
+      r.appendChild(el('span', 'site-qs', 'Text máš ve schránce: klikni do pole, ⌘V a odešli.'));
+      btn('Hotovo', '', function () { return { action: 'hotovo' }; });
+      btn('Znovu do schránky', 'o', function () { return { action: 'kopirovat' }; });
+      btn('Zahodit', 'o', function () { return { action: 'zahodit' }; });
+    } else {
+      r.appendChild(el('span', 'site-qs', x.stav === 'odesila' ? 'právě odesílá…' : 'odešle se po pauze…'));
+    }
+    u = safeUrl(x.url);
+    if (u) { b = linkish(el('span', 'lnk', 'otevřít ›'), u); r.appendChild(b); }
+    row.appendChild(r);
+    return row;
+  }
+  $('siteKlony').addEventListener('click', function () {
+    var on = this.getAttribute('aria-pressed') !== 'true';
+    this.setAttribute('aria-pressed', on ? 'true' : 'false'); this.disabled = true;
+    post({ social: { action: 'klony', on: on } });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.site-tg[data-co]'), function (t) {
+    t.addEventListener('click', function () {
+      var on = t.getAttribute('aria-pressed') !== 'true';
+      t.setAttribute('aria-pressed', on ? 'true' : 'false'); t.disabled = true;
+      post({ social: { action: 'cinnost', co: t.getAttribute('data-co'), on: on } });
+    });
+  });
+  $('siteGo').addEventListener('click', function () {
+    var on = !!(S.soc && S.soc.on);
+    this.disabled = true;
+    if (!on) { $('siteSt').textContent = 'Startuju…'; $('siteDot').className = 'site-dot run'; }
+    post({ social: { action: on ? 'stop' : 'start' } });
+  });
+
   function taskSign() {                    // anything that only happens during a task: the key check is over
     if (S.keyCheck) { S.keyCheck = false; keyDone(true); render(); }
   }
@@ -932,10 +1446,20 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     sendBtn.disabled = !stop && (locked || !trim(input.value));
     input.disabled = locked;
     input.placeholder = S.ask ? 'Odpověz tvorovi…' : locked ? 'Nejdřív vlož klíč v kartě nahoře' :
-      (S.busy || S.computer) ? 'Tvor pracuje… Esc ho zastaví' : (feed.children.length ? 'Napiš další zprávu…' : 'Co mám najít nebo udělat?');
+      (S.busy || S.computer) ? 'Tvor pracuje… Esc ho zastaví' : 'Co mám udělat?';
     var work = (S.busy || S.computer) && !S.ask && !S.keyMode;
     workingText.textContent = S.keyCheck ? 'ověřuju klíč…' : (S.computer ? 'ovládám počítač…' : 'pracuju…');
     if (working.hidden === work) { working.hidden = !work; if (S.stick) toBottom(); }
+    var acts = document.querySelectorAll('.act'), busyNow = S.busy || S.computer;
+    for (var i = 0; i < acts.length; i++) {
+      var a = acts[i].getAttribute('data-act');
+      acts[i].disabled = a === 'stop' ? !stop : (a === 'learn' || a === 'uklid') ? (busyNow || S.keyMode) : false;
+    }
+    den.classList.toggle('has-feed', !!feed.firstChild || busyNow || !!S.ask);
+    $('clr').hidden = !(feed.firstChild && !busyNow && !S.ask);
+    Array.prototype.forEach.call(document.querySelectorAll('.chip[data-task]'), function (c) { c.disabled = busyNow || S.keyMode; });
+    liveL.textContent = S.ask ? 'Ptám se' : S.computer ? 'Ovládám počítač' : busyNow ? 'Právě dělám' : 'Připraven';
+    if (!busyNow && !S.ask && !trim(liveT.textContent)) liveT.textContent = 'Čekám na úkol.';
   }
   function setBusy(on) {
     S.busy = !!on;
@@ -978,6 +1502,106 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     S.lastStop = now;
     post({ stop: true });
   }
+  function fresh() {                       // nový úkol = čistá tabule (žádná historie konverzace)
+    feed.textContent = ''; S.hoard = null;
+  }
+  function act(name) {
+    if (name === 'stop') { stop(); return; }
+    if (name === 'site') { openPart('site'); return; }
+    if (name === 'learn') {
+      if (S.busy || S.computer || S.keyMode) return;
+      fresh(); S.busy = true; post({ task: 'uč se' }); render(); return;
+    }
+    post({ action: name });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.act'), function (b) {
+    b.addEventListener('click', function () { act(b.getAttribute('data-act')); });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.chip:not([data-link])'), function (b) {
+    b.addEventListener('click', function () {
+      var task = b.getAttribute('data-task'), fill = b.getAttribute('data-fill');
+      if (task) {
+        if (S.busy || S.computer || S.keyMode) return;
+        fresh(); S.busy = true; post({ task: task }); render(); return;
+      }
+      input.value = fill || ''; grow(); render(); focusInput();
+      try { input.setSelectionRange(input.value.length, input.value.length); } catch (e) {}
+    });
+  });
+  function setPolicy(p) {
+    Array.prototype.forEach.call(document.querySelectorAll('.pref[data-pol]'), function (el) {
+      var k = el.getAttribute('data-pol');
+      if (k in p) el.setAttribute('aria-checked', p[k] ? 'true' : 'false');
+    });
+    var b = $('polBlocked');
+    if (b && document.activeElement !== b && p.blocked_apps) b.value = (p.blocked_apps || []).join(', ');
+    if (p.hard != null) $('polHard').textContent = p.hard;
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.pref[data-pol]'), function (el) {
+    function flip() {
+      var on = el.getAttribute('aria-checked') !== 'true';
+      el.setAttribute('aria-checked', on ? 'true' : 'false');
+      post({ policy: { key: el.getAttribute('data-pol'), value: on } });
+    }
+    el.addEventListener('click', flip);
+    el.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
+  });
+  (function () {
+    var b = $('polBlocked'), last = null;
+    function save() { if (b.value !== last) { last = b.value; post({ policy: { key: 'blocked_apps', value: b.value } }); } }
+    b.addEventListener('change', save);
+    b.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); save(); b.blur(); } });
+    b.addEventListener('focus', function () { if (last === null) last = b.value; });
+  })();
+  function setPrefs(v) {
+    if (v && 'admin' in v) { den.classList.toggle('admin', !!v.admin); if (S.sizeUp) S.sizeUp(); }
+    Array.prototype.forEach.call(document.querySelectorAll('.pref'), function (p) {
+      var k = p.getAttribute('data-key');
+      if (v && k in v) p.setAttribute('aria-checked', v[k] ? 'true' : 'false');
+    });
+  }
+  Array.prototype.forEach.call(document.querySelectorAll('.pref[data-key]'), function (p) {
+    function flip() {
+      var on = p.getAttribute('aria-checked') !== 'true';
+      p.setAttribute('aria-checked', on ? 'true' : 'false');
+      post({ setting: { key: p.getAttribute('data-key'), value: on } });
+    }
+    p.addEventListener('click', flip);
+    p.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
+  });
+  setTimeout(function () { post({ action: 'settings' }); post({ ucty: { action: 'nacti' } }); }, 300);
+  Array.prototype.forEach.call(document.querySelectorAll('[data-link]'), function (b) {
+    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'locker') post({ locker: true }); else if (l === 'shop') $('shop').click(); else if (l === 'site') openPart('site', true); }
+    b.addEventListener('click', go);
+    b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
+  });
+  function openPart(name, on) {
+    var cls = 'open-' + name, tab = document.querySelector('.tab[data-open=' + name + ']');
+    if (on == null) on = !den.classList.contains(cls);
+    if (on) { den.classList.remove('open-presets'); den.classList.remove('open-prefs'); den.classList.remove('open-site'); if (name !== 'chat') den.classList.remove('open-chat'); }
+    den.classList.toggle(cls, on);
+    var sa = document.querySelector('.act[data-act=site]');
+    if (sa) sa.setAttribute('aria-expanded', den.classList.contains('open-site') ? 'true' : 'false');
+    if (on && name === 'site') post({ social: { action: 'refresh' } });
+    Array.prototype.forEach.call(document.querySelectorAll('.tab[data-open]'), function (b) {
+      b.setAttribute('aria-expanded', den.classList.contains('open-' + b.getAttribute('data-open')) ? 'true' : 'false');
+    });
+    if (on && name === 'chat') { setTimeout(focusInput, 60); if (S.stick) toBottom(); }
+    sizeUp();
+  }
+  S.openPart = openPart;
+  Array.prototype.forEach.call(document.querySelectorAll('.tab[data-open]'), function (b) {
+    b.addEventListener('click', function () { openPart(b.getAttribute('data-open')); });
+  });
+  var lastH = 0;
+  function sizeUp() {
+    var h = den.classList.contains('open-chat') ? 540 : Math.ceil(den.getBoundingClientRect().height) + 2;
+    if (Math.abs(h - lastH) > 1) { lastH = h; post({ height: h }); }
+  }
+  S.sizeUp = sizeUp;
+  if (window.ResizeObserver) new ResizeObserver(sizeUp).observe(den);
+  setTimeout(sizeUp, 80);
+  $('clr').addEventListener('click', function () { fresh(); liveT.textContent = ''; render(); });
   function submit() {
     var text = trim(clean(input.value, 4000));
     if (S.keyMode || S.keyCheck) return;
@@ -989,11 +1613,12 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
       a.foot.hidden = true;
       closeAsk(null, true);
     } else if (S.busy || S.computer) {
-      nudge('Tvor ještě pracuje. Esc nebo tlačítko Stop ho zastaví.');
+      nudge('Tvor ještě pracuje. Mezerník ho pozastaví (můžeš mu to ukázat), Esc nebo Stop ho zastaví.');
       return;
     } else {
       if (!text) return;
       S.lastTask = text;
+      fresh();
       addMe(text);
       S.busy = true;                       // until the host says busy=false (no double sends)
       post({ task: text });
@@ -1007,21 +1632,27 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     if (!m || typeof m !== 'object') return false;
     try {
       switch (m.cmd) {
-        case 'status': var st = oneLine(m.text, 300); statusText.textContent = st; statusText.title = st; break;
-        case 'user':
+        case 'status': var st = oneLine(String(m.text == null ? '' : m.text).replace(/\*\*|__|`|^#+\s*/g, '').replace(/\s*[:：]\s*$/, ''), 300);
+          var cut = st.search(/[a-zá-ž)][.!?](\s|$)/i); if (cut > 20 && cut < st.length - 2) st = st.slice(0, cut + 2);
+          st = oneLine(st, 120); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
+        case 'settings': setPrefs(m.values); if (m.policy) setPolicy(m.policy); break;
+        case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat' : 'Schovat'; break;
+        case 'user': if (S.openPart) S.openPart('chat', true);
           var u = trim(clean(m.text, 4000));
           taskSign();
           if (u && u !== S.lastTask) addMe(u);
           S.lastTask = null;
           break;
         case 'note': note(m); break;
-        case 'answer': S.lastTask = null; answer(m); render(); break;
+        case 'answer': S.lastTask = null; if (S.openPart) S.openPart('chat', true); answer(m); render(); break;
         case 'busy': setBusy(m.on !== false && m.on !== 0); if (!S.busy) S.lastTask = null; break;
         case 'computer': S.computer = (m.on !== false && m.on !== 0); if (S.computer) taskSign(); render(); break;
         case 'need_key': needKey(m); break;
         case 'biz': biz(m); break;
         case 'queue': queueCard(m); break;
-        case 'ask': ask(m); break;
+        case 'social': socialCard(m); break;
+        case 'ucty': uctyCard(m); break;
+        case 'ask': if (S.openPart) S.openPart('chat', true); ask(m); break;
         case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
         case 'focus': focusInput(); break;
         case 'ping': post({ pong: true }); break;
@@ -1041,6 +1672,8 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   });
   sendBtn.addEventListener('click', function () { if (canStop()) stop(); else submit(); });
   $('gear').addEventListener('click', function () { post({ settings: true }); });
+  $('skin').addEventListener('click', function () { post({ locker: true }); });
+  $('skinTab').addEventListener('click', function () { post({ locker: true }); });
   $('shop').addEventListener('click', function () {
     if (S.biz && S.biz.box.parentNode) { feed.appendChild(S.biz.box); settle(true); }
     if (!S.busy) post({ biz: { open: true } });
@@ -1052,6 +1685,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   document.addEventListener('keydown', function (e) {
     if (e.key === 'Escape' && canStop()) { e.preventDefault(); stop(); }
     else if ((e.metaKey || e.ctrlKey) && e.key === ',') { e.preventDefault(); post({ settings: true }); }
+    else if ((e.metaKey || e.ctrlKey) && (e.key === 'k' || e.key === 'K')) { e.preventDefault(); post({ locker: true }); }
   });
   // nothing may ever replace the den: no dropped files/links, no "Reload" from the context menu
   document.addEventListener('dragover', function (e) { e.preventDefault(); });

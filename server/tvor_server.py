@@ -15,6 +15,8 @@ Spuštění:
   export ANTHROPIC_API_KEY=sk-ant-…            # tvůj klíč – zákazník ho nikdy nevidí
   export TVOR_ADMIN_HESLO=…                     # pro /admin (přehled zákazníků a spotřeby)
   uvicorn tvor_server:app --host 0.0.0.0 --port 8080
+  nebo lokálně:  python tvor_server.py            (načte server/.env, poslouchá na 127.0.0.1:8080;
+                                                  TVOR_HOST / TVOR_PORT to změní)
 
 Zákazníci z příkazové řádky:
   python tvor_server.py pridej jan@firma.cz start     → vypíše klíč tvor_…
@@ -36,6 +38,12 @@ import time
 import httpx
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse, Response
+
+try:                                    # server/.env (ANTHROPIC_API_KEY=…, TVOR_ADMIN_HESLO=…) – necommituje se
+    from dotenv import load_dotenv
+    load_dotenv(os.path.join(os.path.dirname(os.path.abspath(__file__)), ".env"))
+except ImportError:
+    pass
 
 DB_PATH = os.getenv("TVOR_DB", os.path.join(os.path.dirname(os.path.abspath(__file__)), "tvor.db"))
 WEB_DIR = os.getenv("TVOR_WEBY", os.path.join(os.path.dirname(os.path.abspath(__file__)), "weby"))
@@ -441,5 +449,10 @@ if __name__ == "__main__":
         print("ok")
     elif a[:1] == ["prehled"]:
         print(prehled_text())
+    elif a[:1] in ([], ["spust"], ["serve"]):
+        import uvicorn
+        if not os.getenv("ANTHROPIC_API_KEY"):
+            print("⚠️  Chybí ANTHROPIC_API_KEY (dej ho do server/.env) – dotazy na Claude budou končit chybou.")
+        uvicorn.run(app, host=os.getenv("TVOR_HOST", "127.0.0.1"), port=int(os.getenv("TVOR_PORT", "8080")))
     else:
         print(__doc__)

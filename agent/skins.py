@@ -238,6 +238,8 @@ class Trigon:
             ops.append(("circle", x, y, r, core_c + (_q(a),)))
             keep(x, y, r * 3.4 + 2 * s)
 
+        ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
+
         # everything drawn must be inside the bbox: the overlay repaints only the dirty rect
         bb = geo.get("bbox")
         if bb:
@@ -653,6 +655,7 @@ class Spider:
         # ---- ground shadows: body, abdomen, legs (offset by height)
         sh = geo["shadow"]
         ops.append(("radial_ellipse", sh["x"], sh["y"], sh["rx"] * 1.1, sh["ry"] * 1.1, sh["angle"], sc.SHADOW_STOPS))
+        keep(sh["x"], sh["y"], max(sh["rx"], sh["ry"]) * 1.1)
         sx, sy = ax_ + SV[0] * bz, ay_ + SV[1] * bz
         ops.append(("radial_ellipse", sx, sy, arx * 1.35, ary * 1.35, ang, sc.SHADOW_STOPS))
         keep(sx, sy, max(arx, ary) * 1.4)
@@ -764,6 +767,7 @@ class Spider:
             if tds[i].get("over"):
                 self._leg(ops, pts, Bd["legw"], s, tds[i].get("lift", 0.0), keep)
         glyph_ops(ops, geo, glow, keep)
+        ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
         bb = geo.get("bbox")
         if bb:
             xs.extend((bb[0], bb[2]))
@@ -877,7 +881,7 @@ class Mask:
 
         # the ink creature without its own eyes and glyphs (the mask and the skin colour take over)
         g2 = dict(geo)
-        g2.update(eyes=[], zs=(), qmark=None, dots=None, tosses=())
+        g2.update(eyes=[], zs=(), qmark=None, dots=None, tosses=(), souls=(), trophy=None)
         ops = sc.paint_ops(g2)
 
         face = geo.get("face") or {}
@@ -1012,6 +1016,7 @@ class Mask:
             if td.get("over"):
                 sc._tendril_ops(ops, td, s, t, lx, ly)
         glyph_ops(ops, geo, P["glow"], keep)
+        ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
         bb = geo.get("bbox")
         if bb:
             xs.extend((bb[0], bb[2]))
@@ -1024,7 +1029,7 @@ def s_(geo):
     return geo["size"]
 
 
-SKINS = (("pavouk", "liquid", "trigon", "trigon-zlato", "trigon-obsidian", "trigon-plazma")
+SKINS = (("pavouk", "trigon", "trigon-zlato", "trigon-obsidian", "trigon-plazma")
          + tuple(SPIDER_PALETTES) + tuple(MASK_PALETTES))
 
 
