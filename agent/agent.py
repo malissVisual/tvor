@@ -3902,13 +3902,26 @@ class Spider:
                 return k
         except Exception:
             k = None
+        front = None
+        try:
+            front = D.get_desktop().frontmost_app() if D.IS_MAC else None
+        except Exception:
+            front = None
         try:
             pr = cdp.Prohlizec(profil=KL.profil_chrome()).spust()
+            try:                                     # „Zobrazovat oznámení?“ ani jiné žádosti webů v Tvorově okně
+                for perm in ("notifications", "geolocation"):
+                    pr.br.call("Browser.setPermission", {"permission": {"name": perm}, "setting": "denied"})
+            except Exception as e:
+                dlog("[vlastní okno] oprávnění:", str(e)[:120])
             sw, sh = self.overlay.screen or (1440, 900)
             rect = (int(sw * 0.18), 40, int(sw * 0.64), int(sh - 130))
             k = pr.nove_okno("about:blank", rect=rect)
             self._moje_karta = k
             dlog("[vlastní okno] Chrome připraven", rect)
+            bid = (front or {}).get("bundle_id")
+            if bid and bid != "com.google.Chrome":   # fokus zpátky majiteli – Tvor kliká do okna i v pozadí
+                subprocess.run(["/usr/bin/open", "-b", bid], timeout=5, check=False)
             return k
         except Exception as e:
             dlog("[vlastní okno] nejde:", type(e).__name__, str(e)[:160])
@@ -3996,8 +4009,7 @@ class Spider:
             biz = getattr(self, "obchod", None)        # sezení obchodníka: nic nevratného bez potvrzení majitele
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
             soc = getattr(self, "socialni", None)      # kolo Sociálních sítí: komentář ano, lajky/zprávy ne
-            if vlastni_okno:                           # overlay si majitelovu myš nebere, packa jen ukazuje
-                _bez_mysi(True)
+            _bez_mysi(vlastni_okno)                    # vlastní okno: myš majitele zůstává jemu; plocha: smí ji vzít
             with KL.ruce_pro(self):                    # klon bez vlastní myši počká, až ji pustí ostatní
                 return self._pc_run(client, ex, pc_task, skills, biz, soc, karta)
         except D.DesktopError as e:
@@ -4015,8 +4027,7 @@ class Spider:
                         console.print("[green]   📚 Naučil jsem se nový postup (dovednosti.json).[/]")
                 except Exception as e:
                     dlog("dovednost se neuložila:", e)
-            if vlastni_okno:
-                _bez_mysi(False)
+            _bez_mysi(bool(JEN_OBRAZOVKA[0]))          # v tréninku mezi kroky myš nebrat
             ov.send("computer", on=False)
             if CA.STOP.is_set():
                 ov.send("stop")                      # zrušit rozběhnuté animace chapadel
@@ -6142,10 +6153,12 @@ class App:
             r, duvod = None, "dokončeno"
             try:
                 JEN_OBRAZOVKA[0] = True
+                _bez_mysi(True)                    # web ve vlastním okně; aplikace Macu si myš řeknou samy
                 try:
                     r = run_task(self.client, self.spider, uceni.VIZUALNE + ukol)
                 finally:
                     JEN_OBRAZOVKA[0] = False
+                    _bez_mysi(False)
                 if r and str(r.get("answer", "")).lstrip().startswith("⚠️"):
                     duvod = "nedokončeno (tvor sám hlásí, že úkol není hotový)"
             except TaskStopped:
