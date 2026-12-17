@@ -933,7 +933,7 @@ class Panel:
                     f = self.win.frame()
                     top = screen_h - (f.origin.y + f.size.height)
                     if f.origin.x - 90.0 * s <= x <= f.origin.x + f.size.width + 90.0 * s:
-                        x = f.origin.x - 70.0 * s
+                        x = f.origin.x - 170.0 * s          # místo i na štítek úlovků vpravo od něj
                         y = min(y, top + f.size.height - 40.0 * s)
                 return (x, y)
             except Exception:
