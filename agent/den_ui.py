@@ -420,6 +420,58 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 .pref.pin input:focus{box-shadow:0 0 0 1px rgba(46,196,170,.6)}
 .hard{margin:2px 2px 6px;font:400 10.5px/1.35 var(--round);color:var(--dim)}
 .den:not(.open-prefs) .prefs2{display:none !important}
+
+/* ================= čistý černobílý styl: žádná pavučina, žádné zelené záře ================= */
+:root{--ink:#0b0b0c;--bone:#f2f2f2;--mist:#a3a3a3;--dim:#7a7a7a;--glow:#ffffff;--teal:#ffffff;--teal-soft:#e6e6e6;
+  --glass:rgba(255,255,255,.05);--glass-hi:rgba(255,255,255,.09);--line:rgba(255,255,255,.09);
+  --round:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,sans-serif}
+::selection{background:rgba(255,255,255,.25)}
+.den{background:#0b0b0c !important}
+.den::before{display:none !important}
+.den::after{box-shadow:inset 0 0 0 1px rgba(255,255,255,.10) !important;border-radius:inherit}
+button:focus{outline-color:rgba(255,255,255,.6)}
+.live{background:transparent !important;box-shadow:none !important;padding:8px 6px 4px !important;margin:6px 8px 0 !important}
+.live-l{color:var(--dim) !important;letter-spacing:.06em}
+.live-l i{background:#fff !important;box-shadow:none !important}
+.live .mark{background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.act{background:rgba(255,255,255,.04) !important;box-shadow:none !important;color:var(--bone)}
+.act:hover{background:rgba(255,255,255,.09) !important;transform:none}
+.act .ic{background:transparent !important;color:#fff !important;width:22px;height:22px}
+.act.stop .ic{color:#fff !important}
+.act:disabled{opacity:.3}
+.tab{box-shadow:none !important;background:transparent;color:var(--dim)}
+.tab[aria-expanded=true]{background:rgba(255,255,255,.10) !important;box-shadow:none !important;color:#fff}
+.chip{background:rgba(255,255,255,.05);box-shadow:none}
+.prefs{background:rgba(255,255,255,.035) !important;box-shadow:none !important}
+.pref+.pref{border-top-color:rgba(255,255,255,.06)}
+.sw{background:rgba(255,255,255,.16)}
+.pref[aria-checked=true] .sw{background:#fff !important}
+.pref[aria-checked=true] .sw::after{background:#0b0b0c}
+.field{box-shadow:inset 0 0 0 1px rgba(255,255,255,.14) !important;background:rgba(255,255,255,.04) !important}
+.field:focus-within{box-shadow:inset 0 0 0 1px rgba(255,255,255,.35) !important}
+.send{background:#fff !important;color:#000 !important}
+.send:disabled{background:rgba(255,255,255,.12) !important;color:var(--dim) !important}
+.ask{box-shadow:inset 0 0 0 1px rgba(255,255,255,.14) !important;background:rgba(255,255,255,.04) !important}
+.ask-b{background:rgba(255,255,255,.08) !important;box-shadow:none !important;color:#fff !important}
+.note::before,.note.read::before{background:#fff !important;box-shadow:none !important}
+.hoard::before,.hoard.tied::before{background:rgba(255,255,255,.18) !important}
+
+/* hacker-tool nádech: monospace popisky, ostřejší rohy, tenké linky */
+.live-l,.tab,.act,.sec-h,.chip,.pref small,.hard,.live-t{font-family:var(--mono) !important}
+.tab,.act,.sec-h,.live-l{text-transform:uppercase;letter-spacing:.08em}
+.tab{font-size:10px !important;border-radius:6px !important}
+.act{font-size:9.5px !important;border-radius:8px !important}
+.live-t{font-size:12px !important;color:#d9d9d9}
+.live-t::before{content:"> ";color:var(--dim)}
+.chip{border-radius:6px !important;font-size:11.5px !important}
+.chip::before{content:"$ ";color:var(--dim)}
+.prefs{border-radius:8px !important}
+.live .mark{border-radius:7px}
+.sw{border-radius:4px !important;width:30px !important;height:16px !important}
+.sw::after{border-radius:2px !important;width:12px !important;height:12px !important}
+.pref[aria-checked=true] .sw::after{transform:translateX(14px) !important}
+.field{border-radius:8px !important}
+.field textarea{font-family:var(--mono) !important;font-size:12.5px !important}
 </style>
 </head>
 <body>
@@ -476,22 +528,22 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   </nav>
 
   <nav class="tabs" aria-label="Rozbalit">
-    <button class="tab" type="button" data-open="presets" aria-expanded="false">⚡ Úkoly</button>
-    <button class="tab" type="button" data-open="prefs" aria-expanded="false">⚙︎ Nastavení</button>
-    <button class="tab" type="button" data-open="chat" aria-expanded="false">💬 Chat</button>
-    <button class="tab" type="button" id="skinTab" title="Šatna – skiny pavouka (⌘K)">👕 Šatna</button>
+    <button class="tab" type="button" data-open="presets" aria-expanded="false">Úkoly</button>
+    <button class="tab" type="button" data-open="prefs" aria-expanded="false">Nastavení</button>
+    <button class="tab" type="button" data-open="chat" aria-expanded="false">Chat</button>
+    <button class="tab" type="button" id="skinTab" title="Šatna – skiny pavouka (⌘K)">Šatna</button>
   </nav>
 
   <section class="presets" aria-label="Předvolby">
     <div class="sec-h">Rychlé úkoly</div>
     <div class="chips">
-      <button class="chip" type="button" data-task="Shrň mi nejdůležitější zprávy dne v Česku (5 bodů se zdroji).">📰 Zprávy dne</button>
-      <button class="chip" type="button" data-task="Jaké bude dnes a zítra počasí v Praze? Krátce, se zdrojem.">⛅ Počasí</button>
-      <button class="chip" type="button" data-task="Co mám teď na obrazovce? Krátce popiš.">👀 Co vidíš?</button>
-      <button class="chip" type="button" data-task="Kdo má dnes svátek a co zajímavého se dnes stalo v historii? Krátce.">📅 Dnešek</button>
-      <button class="chip" type="button" data-fill="Najdi na Macu soubor ">🔎 Najdi soubor…</button>
-      <button class="chip" type="button" data-fill="Najdi na webu ">🌐 Najdi na webu…</button>
-      <button class="chip" type="button" data-link="shop">🛒 Obchod</button>
+      <button class="chip" type="button" data-task="Shrň mi nejdůležitější zprávy dne v Česku (5 bodů se zdroji).">Zprávy dne</button>
+      <button class="chip" type="button" data-task="Jaké bude dnes a zítra počasí v Praze? Krátce, se zdrojem.">Počasí</button>
+      <button class="chip" type="button" data-task="Co mám teď na obrazovce? Krátce popiš.">Co vidíš?</button>
+      <button class="chip" type="button" data-task="Kdo má dnes svátek a co zajímavého se dnes stalo v historii? Krátce.">Dnešek</button>
+      <button class="chip" type="button" data-fill="Najdi na Macu soubor ">Najdi soubor…</button>
+      <button class="chip" type="button" data-fill="Najdi na webu ">Najdi na webu…</button>
+      <button class="chip" type="button" data-link="shop">Obchod</button>
     </div>
   </section>
 
@@ -505,12 +557,12 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 
   <section class="prefs prefs2" aria-label="Co tvor smí">
     <div class="sec-h">Co smí</div>
-    <div class="pref" role="switch" tabindex="0" data-pol="web" aria-checked="true"><span>🌐 Internet</span><i class="sw"></i></div>
-    <div class="pref" role="switch" tabindex="0" data-pol="apps_files" aria-checked="true"><span>📂 Aplikace a soubory</span><i class="sw"></i></div>
-    <div class="pref" role="switch" tabindex="0" data-pol="control" aria-checked="true"><span>🖱️ Ovládat Mac<small>myš a klávesnice · Esc ho zastaví</small></span><i class="sw"></i></div>
-    <div class="pref" role="switch" tabindex="0" data-pol="ask" aria-checked="false"><span>✋ Ptát se před každou akcí</span><i class="sw"></i></div>
-    <div class="pref" role="switch" tabindex="0" data-pol="publish_own" aria-checked="false"><span>📣 Zveřejňovat bez ptaní<small>jen na mých účtech, když o to požádám</small></span><i class="sw"></i></div>
-    <label class="pref pin"><span>🚫 Nesahej na</span><input id="polBlocked" type="text" placeholder="např. Terminál, Klíčenka" autocomplete="off" spellcheck="false"></label>
+    <div class="pref" role="switch" tabindex="0" data-pol="web" aria-checked="true"><span>Internet</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="apps_files" aria-checked="true"><span>Aplikace a soubory</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="control" aria-checked="true"><span>Ovládat Mac<small>myš a klávesnice · Esc ho zastaví</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="ask" aria-checked="false"><span>Ptát se před každou akcí</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="publish_own" aria-checked="false"><span>Zveřejňovat bez ptaní<small>jen na mých účtech, když o to požádám</small></span><i class="sw"></i></div>
+    <label class="pref pin"><span>Nesahej na</span><input id="polBlocked" type="text" placeholder="např. Terminál, Klíčenka" autocomplete="off" spellcheck="false"></label>
     <p id="polHard" class="hard"></p>
   </section>
 
