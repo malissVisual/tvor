@@ -2348,19 +2348,31 @@ def _kurzor_skryj(skryt):
             cg.CGMainDisplayID.restype = ctypes.c_uint32
             cg.CGDisplayHideCursor.argtypes = [ctypes.c_uint32]
             cg.CGDisplayShowCursor.argtypes = [ctypes.c_uint32]
+            cg.CGDisplayHideCursor.restype = cg.CGDisplayShowCursor.restype = ctypes.c_int32
+            cg.CGSSetConnectionProperty.restype = ctypes.c_int32
             cf.CFStringCreateWithCString.restype = ctypes.c_void_p
             cf.CFStringCreateWithCString.argtypes = [ctypes.c_void_p, ctypes.c_char_p, ctypes.c_uint32]
             key = cf.CFStringCreateWithCString(None, b"SetsCursorInBackground", 0x08000100)
             ano = ctypes.c_void_p.in_dll(cf, "kCFBooleanTrue").value
             cid = cg._CGSDefaultConnection()
-            cg.CGSSetConnectionProperty(cid, cid, key, ano)
+            _kurzor_log("SetsCursorInBackground err=%s cid=%s" % (cg.CGSSetConnectionProperty(cid, cid, key, ano), cid))
             _KURZOR["fn"] = (cg.CGDisplayHideCursor, cg.CGDisplayShowCursor, cg.CGMainDisplayID)
         hide, show, disp = _KURZOR["fn"]
-        (hide if skryt else show)(disp())
+        err = (hide if skryt else show)(disp())
         _KURZOR["skryty"] = skryt
+        _kurzor_log("%s err=%s" % ("schovat" if skryt else "ukázat", err))
         return True
-    except Exception:
+    except Exception as e:
+        _kurzor_log("CHYBA %s: %r" % ("schovat" if skryt else "ukázat", e))
         return False
+
+
+def _kurzor_log(t):
+    try:
+        with open("/tmp/tvor-kurzor.log", "a") as f:
+            f.write("%s %s\n" % (time.strftime("%H:%M:%S"), t))
+    except OSError:
+        pass
 
 
 def _post_mouse_move(x, y):
@@ -3606,11 +3618,11 @@ class Overlay:
             return
         # na kurzoru visí jen při práci (majitel mu myš vzal); v klidu za myší nechodí, leží v rohu
         sim.set_hang(None, None)               # za myší majitele nikdy nechodí (ani při práci nevisí pod kurzorem)
-        leg = sim.holding_leg() if busy and not user and self._mys_ok and not self._skryty() else None
-        packa = leg is not None and getattr(self, "_packa_on", True)
-        if leg is not None and getattr(self, "_majitel_kde", None) is None:
+        drzi = busy and not user and self._mys_ok and not self._skryty()
+        leg = sim.holding_leg() if drzi else None
+        if drzi and getattr(self, "_majitel_kde", None) is None:
             self._majitel_kde = (mx, my)               # kde měl majitel kurzor, než si ho Tvor vzal
-        if packa:
+        if drzi and getattr(self, "_packa_on", True):
             _kurzor_skryj(True)                        # vidět je jen packa, která ťuká
         if leg is not None:
             tx, ty = float(leg.fx), float(leg.fy)
@@ -3622,15 +3634,15 @@ class Overlay:
             else:
                 self._held_t = now
         else:
+            self._warp = None
+            self._warps = []
+        if not drzi:
             kde = getattr(self, "_majitel_kde", None)
             self._majitel_kde = None
             if kde is not None and not user and not busy and _KURZOR["skryty"]:
                 _post_mouse_move(*kde)                 # hotovo → kurzor zpátky, kde ho majitel nechal
                 self._last_mp = kde
-                self._warps = [kde]
             _kurzor_skryj(False)
-            self._warp = None
-            self._warps = []
         if now - self._torcka_wr > 0.2:
             self._torcka_wr = now
             try:
