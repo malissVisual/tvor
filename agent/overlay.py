@@ -58,7 +58,7 @@ FPS = 60.0
 PANEL_W, PANEL_H = 400.0, 300.0
 PANEL_CMDS = ("need_key", "status", "answer", "busy", "panel",
               "confirm", "confirm_close", "computer", "permissions", "settings", "ask", "ask_close", "biz",
-              "note", "user", "queue", "social")
+              "note", "user", "queue", "social", "ucty")
 # the den (DenPanel): commands the HTML page renders itself ("status" reaches it through set_status)
 DEN_CMDS = ("answer", "busy", "need_key", "ask", "ask_close", "computer", "note", "user", "biz", "queue", "social")
 DEN_W, DEN_H = 440.0, 620.0
@@ -1776,11 +1776,45 @@ class DenPanel(Panel):
 
     # --- agent -> page ------------------------------------------------------------------------------
     def handle(self, m):
+        if m.get("cmd") == "ucty":            # karta Účty: přehled si overlay čte z Klíčenky sám (hesla agentovi nejdou)
+            self.den_ucty_karta(otevri=bool(m.get("otevri")))
+            return
         try:
             Panel.handle(self, m)             # the native controls mirror everything (fallback loses nothing)
         finally:                              # ... and a hiccup in the mirror must not starve the page
             if self.web is not None and m.get("cmd") in DEN_CMDS:
                 self.den_send(m)
+
+    # --- Účty: přihlášení k sítím v Klíčence (trezor.py) --------------------------------------------------
+    def den_ucty(self, q):
+        """Formulář Účty v Doupěti: uložit / smazat.  Heslo jde rovnou do Klíčenky – agentovi, do logu ani zpátky
+        na stránku se nedostane (agent dostane jen, která síť se změnila)."""
+        import trezor
+        if not isinstance(q, dict):
+            return
+        a, sit = q.get("action"), str(q.get("sit") or "")
+        jmeno = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}.get(sit, sit)
+        note = ""
+        if a == "ulozit":
+            err = trezor.uloz(sit, q.get("login"), q.get("heslo"))
+            q.pop("heslo", None)
+            note = err or "Uloženo do Klíčenky: %s. Příště se přihlásím sám." % jmeno
+            if not err:
+                self.owner.emit({"ucty": {"action": "ulozeno", "sit": sit}})
+        elif a == "smazat":
+            trezor.smaz(sit)
+            note = "Smazáno: %s." % jmeno
+            self.owner.emit({"ucty": {"action": "smazano", "sit": sit}})
+        self.den_ucty_karta(note=note)
+
+    def den_ucty_karta(self, note="", otevri=False):
+        try:
+            import trezor
+            prehled = {s_: trezor.zakryj(lg) for s_, lg in trezor.prehled().items()}
+        except Exception:
+            report("ucty")
+            prehled = {}
+        self.den_send({"cmd": "ucty", "prehled": prehled, "note": str(note or "")[:200], "otevri": bool(otevri)})
 
     def set_status(self, text):
         Panel.set_status(self, text)
@@ -1897,6 +1931,8 @@ class DenPanel(Panel):
                 if q.get("text") is not None:
                     out["text"] = str(q.get("text"))[:3000]
                 self.owner.emit({"queue": out})
+        elif "ucty" in m:                     # the "Účty" form: logins to the networks (Keychain, never the agent)
+            self.den_ucty(m.get("ucty"))
         elif "social" in m:                   # the "SÍTĚ" card: start / stop, switches, open a screenshot, refresh
             q = m.get("social")
             if isinstance(q, dict) and q.get("action") in ("start", "stop", "refresh", "snimek", "cinnost", "klony",
@@ -2382,9 +2418,11 @@ def _menubar_image():
 
 # ------------------------------------------------------------------------------------- klon (černobíle)
 KLON_STAVY = {"start": "vylézá", "premysli": "přemýšlí", "ceka": "čeká na myš", "ruce": "klikám", "hotovo": "hotovo",
-              "chyba": "chyba", "konec": "zastaveno", "prihlasit": "přihlas se"}
+              "chyba": "chyba", "konec": "zastaveno", "prihlasit": "přihlas se", "prihlasuje": "přihlašuje se"}
 _SIPKA = ((0.0, 0.0), (0.0, 18.0), (4.6, 14.0), (7.8, 21.0), (10.6, 19.8), (7.5, 13.2), (13.0, 13.2))
 _BILA, _CERNA = (1.0, 1.0, 1.0, 1.0), (0.0, 0.0, 0.0, 1.0)
+ULOVEK_S = 7.0          # jak dlouho visí štítek s hotovou věcí („◎ vytáhl jsem: …“) u okna klona
+ULOVKU = 4              # nejvýš tolik štítků nad sebou
 
 
 def klon_bidlo(klon, s=1.0):
@@ -2417,6 +2455,40 @@ def klon_kurzor_box(k, now, s=1.0):
     if not p:
         return None
     return (p[0] - 22.0 * s, p[1] - 22.0 * s, p[0] + 30.0 * s, p[1] + 34.0 * s)
+
+
+def klon_ulovky_ops(klon, now, s=1.0):
+    """Živý přísun úlovků: každá hotová věc klona přijede zprava jako štítek do pravého dolního rohu jeho okna,
+    nejnovější dole (bílý), starší nad ním (černé), po ULOVEK_S zmizí.  Černobíle."""
+    r = klon.get("rect")
+    if not r or len(r) != 4:
+        return []
+    x, y, w, h = r
+    zive = [u for u in (klon.get("ulovky") or ()) if 0.0 <= now - u["t"] < ULOVEK_S][-ULOVKU:]
+    ops = []
+    ch, sirka_znaku = 22.0 * s, 6.6 * s
+    max_w = max(80.0 * s, w - 24.0 * s)
+    for i, u in enumerate(reversed(zive)):
+        age = now - u["t"]
+        text = str(u.get("text") or "")
+        maxc = int((max_w - 22.0 * s) / sirka_znaku)
+        if len(text) > maxc:
+            text = text[:max(1, maxc - 1)] + "…"
+        cw = min(max_w, len(text) * sirka_znaku + 22.0 * s)
+        jed = 1.0 - (1.0 - min(1.0, age / 0.3)) ** 3                 # přijede zprava (0,3 s)
+        a = 1.0 if age < ULOVEK_S - 1.0 else max(0.0, ULOVEK_S - age)
+        cx = x + w - 12.0 * s - cw + (1.0 - jed) * 70.0 * s
+        cy = y + h - 14.0 * s - (i + 1) * (ch + 5.0 * s)
+        if cy < y + 4.0 * s:
+            break
+        novy = i == 0
+        bg = (1.0, 1.0, 1.0, 0.97 * a) if novy else (0.0, 0.0, 0.0, 0.88 * a)
+        fg = (0.0, 0.0, 0.0, a) if novy else (1.0, 1.0, 1.0, a)
+        box = [(cx, cy), (cx + cw, cy), (cx + cw, cy + ch), (cx, cy + ch)]
+        ops.append(("poly", box, bg))
+        ops.append(("line", box + [box[0]], 1.0 * s, (1.0, 1.0, 1.0, 0.9 * a) if not novy else (0.0, 0.0, 0.0, 0.5 * a)))
+        ops.append(("text", cx + cw / 2.0, cy + ch / 2.0, 11.0 * s, text, fg))
+    return ops
 
 
 def klon_ops(klon, kurzor, now, s=1.0):
@@ -2452,6 +2524,7 @@ def klon_ops(klon, kurzor, now, s=1.0):
         if kurzor.get("akce") == "click" and 0.0 <= dt < 0.4:     # klik: kroužek kolem špičky
             ops.append(("ring", kx, ky, (6.0 + 26.0 * dt) * s, 1.5 * s, (1.0, 1.0, 1.0, 1.0 - dt / 0.4)))
             ops.append(("ring", kx, ky, (7.5 + 26.0 * dt) * s, 1.0 * s, (0.0, 0.0, 0.0, 0.6 * (1.0 - dt / 0.4))))
+    ops.extend(klon_ulovky_ops(klon, now, s))
     return ops
 
 
@@ -3438,6 +3511,10 @@ class Overlay:
                             "akce": str(m.get("akce") or "move")}
             self.klon["aktivni"] = now
             return
+        if m.get("ulovek"):                       # hotová věc (komentář, lajk, sledování, úlovek) → štítek
+            u = self.klon.setdefault("ulovky", [])
+            u.append({"t": now, "text": " ".join(str(m["ulovek"]).split())[:90]})
+            del u[:-ULOVKU]
         for k in ("name", "stav", "text", "prohlizec"):
             if m.get(k) is not None:
                 self.klon[k] = str(m[k])[:40]
@@ -3489,6 +3566,11 @@ class Overlay:
         akt = self.klon.get("aktivni") or 0.0
         if akt and 1.4 < now - akt < 1.6:          # jmenovka „klikám“ → zpátky „přemýšlí“
             self._klon_dirty = True
+        for u in self.klon.get("ulovky") or ():    # štítek úlovku přijíždí / mizí → překreslit
+            age = now - u["t"]
+            if age < 0.4 or ULOVEK_S - 1.05 < age < ULOVEK_S + 0.3:
+                self._klon_dirty = True
+                break
 
     def invalidate(self, geo):
         """Redraw only where the creature was and is (the window itself never moves)."""

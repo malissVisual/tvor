@@ -48,6 +48,7 @@ import obchod  # noqa: E402
 import prodej  # noqa: E402
 import socialni  # noqa: E402
 import klony as KL  # noqa: E402
+import trezor  # noqa: E402
 import cdp  # noqa: E402
 import plocha_klona as PK  # noqa: E402
 import video as VID  # noqa: E402
@@ -4989,6 +4990,10 @@ class App:
             except Exception as e:
                 ov.status(f"Návrh se nepovedlo zpracovat: {str(e)[:120]}")
             return True
+        if "ucty" in m:                            # Účty: overlay uložil / smazal přihlášení (hesla sem nechodí)
+            u = m.get("ucty") if isinstance(m.get("ucty"), dict) else {}
+            dlog("[ucty]", str(u.get("action"))[:20], str(u.get("sit"))[:20])
+            return True
         if "social" in m:                          # karta SÍTĚ: spustit / zastavit smyčku, snímek, obnovit
             sm = m.get("social") if isinstance(m.get("social"), dict) else {}
             if sm.get("action") == "klony":        # přepínač „Klony (sítě najednou)“
@@ -5122,7 +5127,17 @@ class App:
             if k is not None and k.prihlasit and not self._klon_cekej_prihlaseni(k, chrome):
                 return {"answer": "%s: nepřihlásil ses, klon tentokrát nepracoval." % k.jmeno.capitalize(),
                         "sources": []}
-            return socialni.kolo(client, spider, run_task_, policy=policy, sit=sit, **kw_)
+            while True:                            # kola za sebou bez čekání na ostatní klony (žádné umělé pauzy)
+                t0 = time.monotonic()
+                r = socialni.kolo(client, spider, run_task_, policy=policy, sit=sit, **kw_)
+                if k is None:
+                    return r
+                k.kol += 1
+                if not KL.jeste_kolo(socialni, sit, hejno.do, time.monotonic() - t0):
+                    return r
+                spider.check_quit()
+                dlog("[klony] další kolo hned:", sit, k.kol + 1)
+                k.nastav("premysli")
 
         dlog("[klony] pouštím:", ", ".join("%s=%s" % (s_, kde.get(s_)) for s_ in site))
         hejno.kolo(self.client, rt, site, kolo_klona, argumenty=argumenty, prohlizece=kde)
@@ -5171,10 +5186,14 @@ class App:
                 "sources": []}
 
     def _klony_chrome(self):
-        """Majitelův Chrome pro klony.  Spojení drží Tvor celou dobu, ať se na „Povolit“ kliká jen jednou."""
+        """Chrome pro klony.  Výchozí: Tvorův vlastní Chrome (svůj profil, viditelná okna na monitoru majitele) –
+        Chrome se na nic neptá a přihlášení píše Tvor z Účtů.  KLONY_CHROME=majitel: majitelův Chrome s laděním
+        z chrome://inspect (Chrome pak při každém připojení chce „Povolit“)."""
         p = getattr(self, "chrome", None)
         if p is not None and p.br is not None and not p.br.mrtve:
             return p, KL.susenky_chromu(p)
+        if os.getenv("KLONY_CHROME", "").strip().lower() != "majitel":
+            return self._klony_chrome_vlastni()
         p = cdp.Prohlizec.majitele()
         self._chrome_chyba = ""
         try:
@@ -5204,6 +5223,24 @@ class App:
             self.overlay.send("note", text="Klony: k Chromu se nepřipojím (%s). %s" % (self._chrome_chyba, rada))
             return None, []
         dlog("[klony] chrome připojený, port", p.port)
+        self.chrome = p
+        return p, KL.susenky_chromu(p)
+
+    def _klony_chrome_vlastni(self):
+        """Tvorův Chrome: běží-li z minula, připojí se k němu, jinak ho pustí (viditelně).  Žádné „Povolit“."""
+        p = cdp.Prohlizec(KL.profil_chrome())
+        self._chrome_chyba = ""
+        try:
+            p.spust()
+        except (Stop, SF.NotAllowed):
+            raise
+        except Exception as e:
+            self._chrome_chyba = str(e)[:200]
+            dlog("[klony] vlastní chrome:", repr(e)[:300])
+            self.overlay.send("note", text="Klony: Chrome se nespustil (%s). Je nainstalovaný Google Chrome?"
+                                           % self._chrome_chyba)
+            return None, []
+        dlog("[klony] vlastní chrome připojený, port", p.port, "| profil", p.profil)
         self.chrome = p
         return p, KL.susenky_chromu(p)
 
@@ -5256,9 +5293,12 @@ class App:
         pozn = []
         for s_, k in kde.items():
             jm = KL.JMENA.get(s_, s_).capitalize()
-            if k == "prihlasit" and chrome is not None:
-                pozn.append("%s: v Chromu nejsi přihlášený – klon ti ve svém okně otevřel přihlášení. Přihlas se, "
-                            "počká na tebe %d minut a pak začne." % (jm, KL.CEKAT_PRIHLASENI_S // 60))
+            if k == "prihlasit" and chrome is not None and trezor.login(s_):
+                pozn.append("%s: přihlásím se sám (údaje z Účtů)." % jm)
+            elif k == "prihlasit" and chrome is not None:
+                pozn.append("%s: nejsi přihlášený. Ulož si přihlášení v SÍTĚ → Účty a příště se přihlásím sám. "
+                            "Teď se můžeš přihlásit v okně klona, počká na tebe %d minut."
+                            % (jm, KL.CEKAT_PRIHLASENI_S // 60))
             elif k == "safari" and chrome is not None:
                 pozn.append("%s v Chromu přihlášený není, klon pracuje v Safari a půjčuje si tvoji myš." % jm)
             elif k == "nejde":
@@ -5278,8 +5318,25 @@ class App:
         if klon.prohlizec == "chrome":
             ch = hejno.chrome
             zab = [k.spider.sf.tid for k in hejno.klony if k.spider is not None and hasattr(k.spider.sf, "tid")]
-            karta = ch.vezmi_okno(KL.DOMENY[klon.sit], zabrane=zab, rect=klon.rect) or \
-                ch.nove_okno((KL.LOGIN if klon.prihlasit else KL.UVOD)[klon.sit], klon.rect)
+            dom = KL.DOMENY[klon.sit]
+            karta = ch.vezmi_okno(dom, zabrane=zab, rect=klon.rect, vlastni=KL.okno_site(klon.sit),
+                                  prazdne=not ch.majitel)
+            if karta is None:
+                karta = ch.nove_okno((KL.LOGIN if klon.prihlasit else KL.UVOD)[klon.sit], klon.rect)
+            else:                                  # okno z minula: když mezitím odešlo z té sítě, vrátit ho
+                try:
+                    host = (urllib.parse.urlsplit(karta.info()[0]).hostname or "").lower()
+                    if not (host == dom or host.endswith("." + dom)):
+                        karta.open((KL.LOGIN if klon.prihlasit else KL.UVOD)[klon.sit])
+                except Exception:
+                    pass
+            KL.zapamatuj_okno(klon.sit, karta.tid)
+            try:                                   # stará okna s přihlášením z minulých startů (jen ta) pryč
+                n_ = ch.zavri_duplikaty(dom, karta.tid)
+                if n_:
+                    dlog("[klony] zavřel jsem staré okno s přihlášením:", klon.sit, n_)
+            except Exception as e:
+                dlog("[klony] staré okno nezavřu:", e)
 
             def kurzor(x, y, ms, akce, karta=karta, ov=ov):
                 try:
@@ -5298,16 +5355,70 @@ class App:
                 prohlizec=klon.prohlizec)
         return sp
 
+    def _klon_prihlas_sam(self, klon, chrome):
+        """Klon se přihlásí sám z Účtů (Klíčenka).  → True = přihlášený; False = musí majitel (nic uloženo,
+        ověření kódem / captcha, špatné heslo) – to mu klon řekne."""
+        udaje = trezor.udaje(klon.sit)
+        if not udaje:
+            return False
+        jm = KL.JMENA.get(klon.sit, klon.sit).capitalize()
+        klon.nastav("prihlasuje")
+        try:
+            vysl = KL.prihlas_sam(klon.spider.sf, klon.sit, udaje, lambda: KL.susenky_chromu(chrome),
+                                  stop=CA.STOP)
+        except Exception as e:
+            dlog("[klony] přihlášení:", klon.sit, type(e).__name__, str(e)[:160])
+            vysl = "chyba"
+        finally:
+            udaje = None
+        dlog("[klony] přihlášení:", klon.sit, vysl)
+        if vysl == "ok":
+            KL.ohlas_klona(klon, "✓ přihlášeno")
+            return True
+        veta = {"overeni": "%s chce ověření (kód nebo captcha) – dokonči ho v okně klona, pak pokračuju sám.",
+                "spatne": "%s nevzal jméno nebo heslo z Účtů – oprav je v SÍTĚ → Účty. Znovu to sám zkoušet "
+                          "nebudu (ať síť účet nezamkne).",
+                "formular": "%s: přihlašovací formulář jsem nenašel – přihlas se prosím v okně klona.",
+                }.get(vysl, "%s: přihlášení nevyšlo – dokonči ho prosím v okně klona.")
+        self.overlay.send("note", text="Klony: " + veta % jm)
+        self.spider.say(veta.split(" – ")[0] % jm, nahlas=True)
+        return False
+
     def _klon_cekej_prihlaseni(self, klon, chrome):
-        """Klon stojí u svého okna s přihlášením, dokud se majitel nepřihlásí (nejvýš CEKAT_PRIHLASENI_S)."""
+        """Klon se zkusí přihlásit sám (Účty); když to nejde, stojí u svého okna s přihlášením, dokud se majitel
+        nepřihlásí (nejvýš CEKAT_PRIHLASENI_S)."""
+        if self._klon_prihlas_sam(klon, chrome):
+            klon.prihlasit = False
+            klon.nastav("premysli")
+            try:
+                klon.spider.sf.open(KL.UVOD[klon.sit])
+            except Exception:
+                pass
+            return True
         klon.nastav("prihlasit")
         try:
             klon.spider.sf.dopredu()               # přihlášení musí majitel vidět
         except Exception:
             pass
         konec = time.monotonic() + KL.CEKAT_PRIHLASENI_S
+        zkousel, n = trezor.udaje(klon.sit), 0
         while time.monotonic() < konec:
             klon.spider.check_quit()
+            n += 1
+            if n % 3 == 0:                         # majitel mezitím uložil (nebo opravil) údaje v Účtech → zkusit znovu
+                nove = trezor.udaje(klon.sit)
+                if nove and nove != zkousel:
+                    zkousel = nove
+                    if self._klon_prihlas_sam(klon, chrome):
+                        klon.prihlasit = False
+                        klon.nastav("premysli")
+                        try:
+                            klon.spider.sf.open(KL.UVOD[klon.sit])
+                        except Exception:
+                            pass
+                        return True
+                    klon.nastav("prihlasit")
+                nove = None
             if KL.prihlasen(KL.susenky_chromu(chrome), klon.sit):
                 dlog("[klony] přihlášeno:", klon.sit)
                 klon.prihlasit = False

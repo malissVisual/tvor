@@ -17,7 +17,8 @@ import urllib.parse
 import computer_agent as CA
 import permissions as P
 
-POLE_POLITIKY = (("social_round", False), ("social_follow_until", 0.0), ("social_post_until", 0.0))
+POLE_POLITIKY = (("social_round", False), ("social_follow_until", 0.0), ("social_post_until", 0.0),
+                 ("social_like_until", 0.0))
 CHROME = {"name": "Google Chrome", "bundle_id": "com.google.Chrome", "pid": None, "own": False}
 MOD_BITY = {"alt": 1, "ctrl": 2, "cmd": 4, "shift": 8}
 SCROLL_KLIK = 100.0                     # px na jedno „cvaknutí“ kolečka

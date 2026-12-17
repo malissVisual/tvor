@@ -395,9 +395,9 @@ ok(SO.z_okna({"action": "cinnost", "co": "odpovidat", "on": True}, sp) is None a
    "přepínač z karty zapne odpovídání")
 soc = [m for m in sp.overlay.sent if m["cmd"] == "social"]
 ok(soc and soc[-1]["cinnosti"]["odpovidat"] is True and "Zapnuto" in soc[-1]["note"], "karta hned ukáže nový stav přepínačů")
-ok(SO.nastav_cinnost("lajkovat", True) is None and "lajkovat" not in SO.cinnosti(), "neznámý přepínač nic nezapne")
+ok(SO.nastav_cinnost("sdilet", True) is None and "sdilet" not in SO.cinnosti(), "neznámý přepínač nic nezapne")
 SO.nastav_cinnost("komentovat", False)
-ok(SO.plan_kola("facebook") == ["sledovat", "odpovidat"], "plán kola = jen zapnuté činnosti (%s)" % SO.plan_kola("facebook"))
+ok(SO.plan_kola("facebook") == ["sledovat", "lajkovat", "odpovidat"], "plán kola = jen zapnuté činnosti (%s)" % SO.plan_kola("facebook"))
 ex = SO.Extra(cekej=lambda s: None, sit="facebook", plan=SO.plan_kola("facebook"))
 ok("sit_komentar" not in ex.names and "sit_odpoved" in ex.names and "sit_ucet" in ex.names,
    "model dostane jen nástroje zapnutých činností")
@@ -410,7 +410,7 @@ SO.nastav_cinnost("odpovidat", False)
 # ------------------------------------------------------------------------------- Instagram: vlastní kola a limity
 fresh()
 SO.nastav_cinnost("instagram", True)
-ok(SO.plan_kola("instagram") == ["komentovat", "sledovat"], "Instagram má stejné činnosti")
+ok(SO.plan_kola("instagram") == ["komentovat", "sledovat", "lajkovat"], "Instagram má stejné činnosti")
 for i in range(SO.LIMIT_DEN):
     SO.zapis("komentar", sit="facebook", url="https://www.facebook.com/q/%d" % i, text="fb text %d %s" % (i, "y" * i))
 ok(SO.dnes_komentaru("facebook") == SO.LIMIT_DEN and SO.dnes_komentaru("instagram") == 0, "limity se počítají po sítích")
@@ -595,7 +595,7 @@ ok(PR.polozka(qid)["stav"] == "odeslano" and SO.historie()[-1]["druh"] == "prisp
 fresh()
 ok(not SO.cinnosti()["tiktok"] and SO.plan_kola("tiktok") == [], "TikTok je ve výchozím stavu vypnutý")
 SO.nastav_cinnost("tiktok", True)
-ok(SO.plan_kola("tiktok") == ["komentovat", "sledovat"], "po zapnutí má stejné činnosti (bez příspěvků)")
+ok(SO.plan_kola("tiktok") == ["komentovat", "sledovat", "lajkovat"], "po zapnutí má stejné činnosti (bez příspěvků)")
 tt = SO.Extra(cekej=lambda s: None, sit="tiktok", prohlizec="chrome")
 sp = FakeSpider()
 ok(SO.sit_z_url("https://www.tiktok.com/@farmar/video/123") == "tiktok" and
@@ -1000,6 +1000,72 @@ ex.adresa = lambda: "https://www.facebook.com/search/pages/?q=x"
 ex.text_stranky = lambda: ""
 ex.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/search/pages/?q=x", "nazev": "Statek X"}, FakeSpider())
 ok(not ex.sledovane[-1].get("url"), "sledování se pod adresou hledání nezapíše")
+
+# ------------------------------------------------------------------------------- lajky (přání majitele) a ohlas u klona
+import permissions as PM
+fresh()
+pol3 = PM.Policy({"publish_own": False, "computer_control": True, "typing": True, "see_screen": True, "confirm": "never"})
+pol3.publish_task, pol3.task_text, pol3.social_round = True, "", True
+sp = FakeSpider()
+ok("lajkovat" in SO.plan_kola("facebook"), "lajkování je ve výchozím plánu (majitel si ho přál)")
+ex = SO.Extra(cekej=lambda s: None, policy=pol3, sit="facebook", plan=SO.plan_kola("facebook"))
+ex.adresa = lambda: ""
+ex.text_stranky = lambda: ""
+ok("sit_smim_lajk" in ex.names and "sit_lajknuto" in ex.names and "LAJKY" in ex.system, "kolo dostane nástroje i pravidla lajků")
+PL = "https://www.facebook.com/stajnapoli/posts/pfbid0AbC"
+ok(klik(pol3, "To se mi líbí") == PM.CONFIRM, "bez schválení kódem lajk neprojde ani v kole")
+r = ex.handle("sit_smim_lajk", {"odkaz": PL}, sp)
+ok(r.startswith("NE") and "sit_nalez" in r, "nezapsaný příspěvek lajknout nesmí (%s)" % r[:40])
+ok(ex.handle("sit_smim_lajk", {"odkaz": "https://www.facebook.com/search/top/?q=kone"}, sp).startswith("NE"),
+   "adresu hledání lajknout nesmí")
+ex.handle("sit_nalez", {"odkaz": PL, "autor": "Stáj NaPoli", "o_cem": "fotky z jarního výcviku"}, sp)
+r = ex.handle("sit_smim_lajk", {"odkaz": PL}, sp)
+ok(r.startswith("ANO"), "zapsaný nález lajknout smí (%s)" % r[:40])
+ok(klik(pol3, "To se mi líbí") == PM.ALLOW and klik(pol3, "Like") == PM.ALLOW, "po ANO kód pustí jeden klik na To se mi líbí")
+ok(klik(pol3, "Sledovat") == PM.CONFIRM and klik(pol3, "Sdílet") == PM.CONFIRM, "Sledovat ani Sdílet tím neprojdou")
+ok(klik(pol3, "To se mi líbí", okno="Zprávy – Seznam") == PM.CONFIRM, "mimo sociální síť lajk neprojde")
+r = ex.handle("sit_lajknuto", {"odkaz": PL}, sp)
+ok(r.startswith("Zapsáno") and SO.dnes_lajku() == 1 and SO.historie()[-1]["druh"] == "lajk", "lajk se zapíše jako hotový úkol")
+ok(SO.historie()[-1].get("autor") == "Stáj NaPoli", "u lajku je vidět, čí příspěvek (z nálezu)")
+ok(klik(pol3, "To se mi líbí") == PM.CONFIRM, "po zápisu se okno pro lajk zase zavře")
+ok(ex.handle("sit_smim_lajk", {"odkaz": PL}, sp).startswith("NE"), "podruhé stejný příspěvek ne")
+ok(SO.dnes_prace() == 1 and SO.karta()["lajk"] == 1 and SO.karta()["lajku"] == 1, "lajk se počítá do dnešní práce i na kartě")
+ok("1 lajk" in SO.souhrn(ex), "souhrn kola lajky vyjmenuje")
+SO.nastav_cinnost("lajkovat", False)
+ok("lajkovat" not in SO.plan_kola("facebook"), "přepínač Lajkuje lajky vypne")
+ex2 = SO.Extra(cekej=lambda s: None, policy=pol3, sit="facebook", plan=SO.plan_kola("facebook"))
+ok("sit_smim_lajk" not in ex2.names and "LAJKY" not in ex2.system and "bez ANO od sit_smim_lajk" in ex2.system,
+   "vypnuté lajky: žádný nástroj a v pravidlech nelajkovat")
+SO.nastav_cinnost("lajkovat", True)
+SO.nastav_cinnost("komentovat", False)
+SO.nastav_cinnost("sledovat", False)
+ok(SO.plan_kola("facebook") == [], "samotné lajky kolo nespustí (lajkuje jen u kola, které prochází příspěvky)")
+SO.nastav_cinnost("komentovat", True)
+SO.nastav_cinnost("sledovat", True)
+
+
+class KlonSpider(FakeSpider):
+    klon = object()
+
+
+ks = KlonSpider()
+ok(SO.ohlas(ks, "nalez", "Stáj NaPoli") == "◎ vytáhl jsem: Stáj NaPoli"
+   and ks.overlay.sent[-1] == {"cmd": "klon", "ulovek": "◎ vytáhl jsem: Stáj NaPoli"}, "klon ohlásí úlovek štítkem u okna")
+ex3 = SO.Extra(cekej=lambda s: None, sit="facebook", plan=["komentovat"])
+ex3.adresa = lambda: ""
+ex3.text_stranky = lambda: ""
+ex3.handle("sit_nalez", {"odkaz": "https://www.facebook.com/farma/posts/pfbid0Q", "autor": "Farma Lhota",
+                         "o_cem": "nové seno"}, ks)
+ex3.handle("sit_komentar", {"odkaz": "https://www.facebook.com/farma/posts/pfbid0Q", "autor": "Farma Lhota",
+                            "text": "Krásné seno, ať se daří!"}, ks)
+ul = [m["ulovek"] for m in ks.overlay.sent if m["cmd"] == "klon"]
+ok(ul[-2:] == ["◎ vytáhl jsem: Farma Lhota", "✎ komentář k odeslání: Farma Lhota"], "každá hotová věc hned štítek (%s)" % ul[-2:])
+said = []
+sp1 = FakeSpider()
+sp1.overlay.say = lambda text, for_=None: said.append(text)
+SO.ohlas(sp1, "sledovani", "Statek Radihošť")
+ok(said == ["+ sleduju: Statek Radihošť"] and not [m for m in sp1.overlay.sent if m["cmd"] == "klon"],
+   "jeden Tvor (bez klonů) to řekne bublinou")
 
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)

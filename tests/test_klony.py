@@ -42,6 +42,25 @@ ok(t[-1][0] + t[-1][2] <= 1512 and all(r[1] >= 60 for r in t), "vejdou se na mon
 u = KL.dlazdice(3, (1024, 700))
 ok(u[-1][0] + u[-1][2] <= 1024 and all(r[2] >= 400 for r in u), "úzký monitor: vějíř, ale pořád na obrazovce")
 ok(KL.dlazdice(1, (1440, 900))[0][2] > 1000, "jeden klon = celá šířka")
+c3 = KL.dlazdice(3, (1470, 956), min_w=KL.CHROME_MIN_W)
+ok(all(r[2] >= 500 for r in c3) and c3[-1][0] + c3[-1][2] <= 1470 - 8 and c3[0][0] == 8,
+   "Chrome (min. 500 px): dlaždice jsou tak široké, jak je Chrome opravdu udělá, a vejdou se na MacBook Air")
+
+# ------------------------------------------------------------------------------- Účty (trezor) – mimo Mac v paměti
+import trezor
+trezor.ULOZISTE = trezor.Pamet()
+ok(trezor.prehled() == {} and trezor.udaje("facebook") is None, "prázdný trezor: nic uloženo")
+ok(trezor.uloz("facebook", "  pavel@example.cz ", "tajne heslo ř") is None, "uložit jméno a heslo")
+ok(trezor.prehled() == {"facebook": "pavel@example.cz"} and trezor.udaje("facebook") == ("pavel@example.cz", "tajne heslo ř"),
+   "přehled má jen jména, heslo jen udaje() pro psaní do přihlášení")
+ok(trezor.uloz("facebook", "pavel@example.cz", "nove") is None and trezor.udaje("facebook")[1] == "nove", "změna přepíše")
+ok(trezor.uloz("myspace", "a", "b") and trezor.uloz("instagram", "", "b") and trezor.uloz("instagram", "a", "x\ny"),
+   "neznámá síť, prázdné jméno a heslo se zalomením se neuloží")
+ok(trezor.zakryj("pavel@example.cz") == "pa…@example.cz" and trezor.zakryj("halytexas") == "hal…", "na kartu jen kousek jména")
+ok(trezor.stav()[0] == {"sit": "facebook", "ulozeno": True} and not trezor.stav()[1]["ulozeno"], "stav pro průvodce")
+ok(trezor.smaz("facebook") and trezor.prehled() == {}, "smazat")
+src_tr = open(os.path.join(os.path.dirname(KL.__file__), "trezor.py"), encoding="utf-8").read()
+ok("open(" not in src_tr and "subprocess" not in src_tr, "trezor nepíše soubory ani nevolá příkazovou řádku (heslo v ps)")
 
 # ------------------------------------------------------------------------------- ruce
 r = KL.Ruce()
@@ -333,6 +352,49 @@ ok(KL.okno_klona([W(3, "Safari", 20, 40, 1400, 880)], "chrome", DLAZ)[0] is None
    "okno klona na obrazovce není (zavřené / minimalizované) → nic nekreslit")
 ok(KL.okno_klona([W(5, "Claude", 0, 0, 900, 900), W(3, "Safari", 20, 40, 1400, 880)], "safari", DLAZ)[1:] ==
    ((20.0, 40.0, 1400.0, 880.0), False), "klon v Safari: jeho okno Safari, zakryté aplikací Claude → schovaný")
+bublina = [W(7, "Google Chrome", 560, 90, 380, 330), W(2, "Google Chrome", 500, 60, 480, 800)]
+ok(KL.okno_klona(bublina, "chrome", DLAZ) == (2, (500.0, 60.0, 480.0, 800.0), True),
+   "bublina Chromu nad oknem klona (Správce hesel) není zakrytí → rámeček a tvor zůstanou")
+cizi = [W(8, "Google Chrome", 480, 40, 520, 840), W(2, "Google Chrome", 500, 60, 480, 800)]
+ok(KL.okno_klona(cizi, "chrome", DLAZ, num=2)[2] is False, "jiné velké okno Chromu přes klona → schovaný")
+
+# ------------------------------------------------------------------------------- kola za sebou (bez čekání)
+class FakeSoc:
+    def __init__(self, on=True, var=False, rada="facebook"):
+        self.on, self.var, self.rada = on, var, rada
+    def zapnuto(self):
+        return self.on
+    def ma_varovani(self):
+        return self.var
+    def na_rade(self, t=None, sit=None):
+        return self.rada if sit in (None, self.rada) else None
+ok(KL.jeste_kolo(FakeSoc(), "facebook", 1000.0, 90.0, ted=10.0), "síť má co dělat, sezení běží → hned další kolo")
+ok(not KL.jeste_kolo(FakeSoc(), "facebook", 1000.0, 90.0, ted=1001.0), "sezení hejna skončilo → klon jde domů")
+ok(not KL.jeste_kolo(FakeSoc(var=True), "facebook", 1000.0, 90.0, ted=10.0), "varování sítě → žádné další kolo")
+ok(not KL.jeste_kolo(FakeSoc(on=False), "facebook", 1000.0, 90.0, ted=10.0), "Sítě vypnuté → žádné další kolo")
+ok(not KL.jeste_kolo(FakeSoc(rada=None), "facebook", 1000.0, 90.0, ted=10.0), "dnes hotovo / mimo čas → konec")
+ok(not KL.jeste_kolo(FakeSoc(), "facebook", 1000.0, 5.0, ted=10.0), "podezřele krátké kolo → nezacyklit se")
+ok(not KL.jeste_kolo(FakeSoc(), "facebook", None, 90.0, ted=10.0), "bez sezení (jeden Tvor) nic")
+
+# ------------------------------------------------------------------------------- štítky úlovků u okna klona
+try:
+    import overlay as OV
+except Exception:                            # mimo Mac (bez AppKit): jen čisté funkce štítků přímo ze zdrojáku
+    import ast
+    import types
+    OV = types.SimpleNamespace()
+    _src = open(os.path.join(os.path.dirname(KL.__file__), "overlay.py"), encoding="utf-8").read()
+    for _n in ast.parse(_src).body:
+        if ((isinstance(_n, ast.FunctionDef) and _n.name == "klon_ulovky_ops") or
+                (isinstance(_n, ast.Assign) and any(getattr(t, "id", "") in ("ULOVEK_S", "ULOVKU") for t in _n.targets))):
+            exec(compile(ast.Module([_n], []), "overlay.py", "exec"), OV.__dict__)
+if True:
+    kl = {"rect": [500.0, 60.0, 480.0, 800.0], "ulovky": [{"t": 1.0, "text": "◎ vytáhl jsem: Stáj NaPoli"},
+                                                         {"t": 3.0, "text": "♥ lajk: Farma Lhota"}]}
+    ops = OV.klon_ulovky_ops(kl, 3.1)
+    txt = [o[4] for o in ops if o[0] == "text"]
+    ok(txt == ["♥ lajk: Farma Lhota", "◎ vytáhl jsem: Stáj NaPoli"], "nejnovější úlovek dole, starší nad ním")
+    ok(OV.klon_ulovky_ops(kl, 3.0 + OV.ULOVEK_S + 0.1) == [], "po chvíli štítky zmizí")
 
 class FakeSp2(FakeSp):
     pass
@@ -376,12 +438,24 @@ else:
             "e.isTrusted));document.getElementById('l').addEventListener('click',e=>log.push('odkaz:'+"
             "e.isTrusted))</script></body></html>")
 
+    LOGIN_PAGE = ("<!doctype html><html><head><title>Přihlášení</title></head><body>"
+                  "<div id=cc><button onclick=\"document.getElementById('cc').remove();"
+                  "document.getElementById('f').style.display='block'\">Odmítnout volitelné soubory cookie</button></div>"
+                  "<form id=f style='display:none' onsubmit=\"event.preventDefault();var p=document.getElementById('p').value;"
+                  "window.got=[document.getElementById('e').value,p,event.isTrusted];"
+                  "if(location.pathname.indexOf('overeni')>=0){history.pushState(null,'','/checkpoint/');"
+                  "document.body.innerText='Zadejte kód, který jsme vám poslali v SMS';}"
+                  "else if(p==='spravne heslo ř'){document.cookie='c_user=1; path=/';}"
+                  "else{document.body.insertAdjacentHTML('beforeend','<p>Zadali jste nesprávné heslo.</p>');}\">"
+                  "<input id=e name=email type=text value='stary@x.cz'><input id=p name=pass type=password>"
+                  "<button type=submit name=login>Přihlásit se</button></form></body></html>")
+
     class H(http.server.BaseHTTPRequestHandler):
         def do_GET(self):
             self.send_response(200)
             self.send_header("Content-Type", "text/html; charset=utf-8")
             self.end_headers()
-            self.wfile.write(PAGE.encode())
+            self.wfile.write((LOGIN_PAGE if "prihlas" in self.path else PAGE).encode())
         def log_message(self, *a):
             pass
     srv = http.server.HTTPServer(("127.0.0.1", 0), H)
@@ -437,6 +511,39 @@ else:
         k3 = pr.vezmi_okno("127.0.0.1")
         ok(k3 is not None and k3.tid == k.tid, "otevřenou kartu se sítí klon převezme (nejdřív použij, co je otevřené)")
         ok(not KL.prihlasen(KL.susenky_chromu(pr), "facebook"), "čistý profil: na Facebooku nikdo přihlášený")
+        k4 = pr.vezmi_okno("instagram.com", vlastni=k.tid)
+        ok(k4 is not None and k4.tid == k.tid, "okno klona z minula (zapamatované) si klon vezme znovu")
+        stare = pr.nove_okno(url + "login", (40, 80, 520, 600))
+        zavreno = pr.zavri_duplikaty("127.0.0.1", k.tid)
+        for _ in range(20):                          # zavření karty Chrome dokončí asynchronně
+            if not any(t["targetId"] == stare.tid for t in pr.stranky()):
+                break
+            time.sleep(0.1)
+        ok(zavreno == 1 and not any(t["targetId"] == stare.tid for t in pr.stranky())
+           and any(t["targetId"] == k.tid for t in pr.stranky()), "staré okno s přihlášením se zavře, klonovo zůstane")
+        ok(pr.zavri_duplikaty("127.0.0.1", k.tid) == 0, "jiné karty (ne přihlášení) zůstanou")
+        # --- klon se přihlásí sám z Účtů (trezor): jméno, heslo (i s háčkem), odeslání; ověření a špatné heslo
+        puvodni = dict(KL.LOGIN_HESLO), dict(KL.PRIHLASENI)
+        try:
+            KL.PRIHLASENI["facebook"] = ("127.0.0.1", "c_user")
+            kp = pr.nove_okno("about:blank", (30, 70, 520, 600))
+            sus = lambda: KL.susenky_chromu(pr)                                       # noqa: E731
+            KL.LOGIN_HESLO["facebook"] = url + "prihlas-spatne"
+            r = KL.prihlas_sam(kp, "facebook", ("pavel@example.cz", "spatne"), sus, limit_s=6)
+            ok(r == "spatne", "síť heslo nevzala → „spatne“ (a znovu to sám nezkouší) (%s)" % r)
+            KL.LOGIN_HESLO["facebook"] = url + "prihlas-overeni"
+            r = KL.prihlas_sam(kp, "facebook", ("pavel@example.cz", "spravne heslo ř"), sus, limit_s=6)
+            ok(r == "overeni", "síť chce kód z SMS → „overeni“ (dokončí majitel) (%s)" % r)
+            KL.LOGIN_HESLO["facebook"] = url + "prihlas-ok"
+            r = KL.prihlas_sam(kp, "facebook", ("pavel@example.cz", "spravne heslo ř"), sus, limit_s=8)
+            got = kp.eval("window.got")
+            ok(r == "ok" and got == ["pavel@example.cz", "spravne heslo ř", True],
+               "lišta cookies pryč (jen volitelné odmítnuto), staré jméno přepsané, heslo celé, odesláno klikem "
+               "(isTrusted) → přihlášeno (%s, %s)" % (r, got and got[:1]))
+            ok(kp.js("document.querySelectorAll('#cc').length") == "0", "souhlas: kliklo se na Odmítnout volitelné")
+        finally:
+            KL.LOGIN_HESLO.clear(); KL.LOGIN_HESLO.update(puvodni[0])
+            KL.PRIHLASENI.clear(); KL.PRIHLASENI.update(puvodni[1])
     finally:
         pr.ukonci()
 

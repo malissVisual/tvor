@@ -458,13 +458,28 @@ class Prohlizec:
             tid = self.br.call("Target.createTarget", {"url": url or "about:blank", "newWindow": True})["targetId"]
         return self._karta(tid, rect)
 
-    def vezmi_okno(self, domena, zabrane=(), rect=None):
-        """Nejdřív použij, co už je otevřené: karta se sítí (domena), která je v okně vpředu a to okno nemá
-        jiný klon.  → Karta | None (pak nove_okno)."""
+    def vezmi_okno(self, domena, zabrane=(), rect=None, vlastni=None, prazdne=False):
+        """Nejdřív použij, co už je otevřené: okno, které měl klon té sítě minule (vlastni = id karty), jinak karta
+        se sítí (domena), která je v okně vpředu, jinak karta se sítí sama ve svém okně (okno klona z minula,
+        i schované za jinými).  prazdne=True (Tvorův vlastní Chrome): nakonec i prázdné okno (nová karta
+        po spuštění Chromu).  Okno nesmí mít jiný klon.  → Karta | None (pak nove_okno)."""
         zab = set(zabrane or ())
         okna_zabrana = {self.okno_karty(t) for t in zab} - {None}
-        for t in self.stranky():
+        stranky = self.stranky()
+        if vlastni and vlastni not in zab and any(t["targetId"] == vlastni for t in stranky):
+            if self.okno_karty(vlastni) not in okna_zabrana:
+                return self._karta(vlastni, rect)
+        samotne = prazdna = None
+        okna = {}
+        for t in stranky:
+            okna.setdefault(self.okno_karty(t["targetId"]), []).append(t["targetId"])
+        for t in stranky:
             host = (urllib.parse.urlsplit(t.get("url") or "").hostname or "").lower()
+            if (prazdne and prazdna is None and t["targetId"] not in zab and
+                    (t.get("url") or "") in ("about:blank", "chrome://newtab/", "chrome://new-tab-page/")):
+                w_ = self.okno_karty(t["targetId"])
+                if w_ is not None and w_ not in okna_zabrana and len(okna.get(w_) or ()) == 1:
+                    prazdna = t["targetId"]
             if not domena or not (host == domena or host.endswith("." + domena)) or t["targetId"] in zab:
                 continue
             wid = self.okno_karty(t["targetId"])
@@ -483,7 +498,36 @@ class Prohlizec:
                 pass
             if viditelna:                                 # karta vpředu ve svém okně → to okno klon převezme
                 return self._karta(t["targetId"], rect)
-        return None
+            if samotne is None and wid is not None and len(okna.get(wid) or ()) == 1:
+                samotne = t["targetId"]                   # sama ve svém okně: nejspíš okno klona z minula
+        vzit = samotne or prazdna
+        return self._karta(vzit, rect) if vzit else None
+
+    def zavri_duplikaty(self, domena, nechat, cesty=("/login", "/accounts/login")):
+        """Staré okno s přihlášením na stejnou síť (jediná karta v okně, adresa přihlášení) zavře – klon má svoje.
+        Jiná okna a karty majitele nechá být.  → kolik zavřel"""
+        n = 0
+        stranky = self.stranky()
+        okna = {}
+        for t in stranky:
+            okna.setdefault(self.okno_karty(t["targetId"]), []).append(t["targetId"])
+        nechat_okno = self.okno_karty(nechat) if nechat else None
+        for t in stranky:
+            u = urllib.parse.urlsplit(t.get("url") or "")
+            host = (u.hostname or "").lower()
+            if t["targetId"] == nechat or not domena or not (host == domena or host.endswith("." + domena)):
+                continue
+            if not any(u.path.rstrip("/") == c or u.path.startswith(c + "/") for c in cesty):
+                continue
+            wid = self.okno_karty(t["targetId"])
+            if wid is None or wid == nechat_okno or len(okna.get(wid) or ()) != 1:
+                continue
+            try:
+                self.br.call("Target.closeTarget", {"targetId": t["targetId"]}, timeout=5)
+                n += 1
+            except CDPError:
+                pass
+        return n
 
     def odpoj(self):
         """Klony skončily: karty pustit, okna a přihlášení zůstávají.  Spojení drží Tvor dál (další „Povolit“
@@ -835,6 +879,11 @@ class Karta:
             self.s.call("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
                                                    "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}, timeout=10)
             self.sleep(self.rng.uniform(0.04, 0.09))
+
+    def vloz_tajne(self, text):
+        """Heslo do pole najednou (Input.insertText): stránka ho bere jako vstup, Tvor ho nikam nehlásí – ani
+        kurzoru klona, ani do logu."""
+        self.s.call("Input.insertText", {"text": str(text or "")}, timeout=10)
 
     def pis(self, text, stop=None, cps=None):
         """Píše po znacích lidským tempem.  Znaky z anglické klávesnice jako úhozy, ostatní (háčky, čárky,
