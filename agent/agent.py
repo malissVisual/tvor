@@ -3978,6 +3978,7 @@ class Spider:
             rect = (int(sw * 0.18), 40, int(sw * 0.64), int(sh - 130))
             k = pr.nove_okno("about:blank", rect=rect)
             self._moje_karta = k
+            MOJE_KARTA[0] = k
             dlog("[vlastní okno] Chrome připraven", rect)
             bid = (front or {}).get("bundle_id")
             if bid and bid != "com.google.Chrome":   # fokus zpátky majiteli – Tvor kliká do okna i v pozadí
@@ -4646,10 +4647,22 @@ def publish_task(task, history=None):
     return any(PUBLISH_TASK_RX.search(t or "") for t in said)
 
 
-def snimek_obrazovky(long_side=1024):
-    """Zmenšený snímek obrazovky pro trenéra (jen na Macu a jen když majitel povolil pohled na obrazovku)."""
+MOJE_KARTA = [None]                                  # Tvorovo vlastní okno Chromu (pro snímek trenérovi)
+
+
+def snimek_obrazovky(long_side=1024, web=None):
+    """Zmenšený snímek obrazovky pro trenéra (jen na Macu a jen když majitel povolil pohled na obrazovku).
+    Webové kolo tréninku: snímek jen Tvorova okna – majitelova okna (Finder…) trenéra ani tvora nezajímají."""
     if not (D.IS_MAC and POLICY.can_see):
         return None
+    k = MOJE_KARTA[0] if (JEN_WEB[0] if web is None else web) else None
+    if k is not None:
+        try:
+            vw, vh = k.viewport()
+            z = min(1.0, float(long_side) / max(vw, vh, 1))
+            return k.snimek(int(vw * z), int(vh * z))
+        except Exception as e:
+            dlog("[uceni] snímek okna:", repr(e)[:120])
     try:
         desk = D.get_desktop()
         w, h = desk.screen_size()
@@ -6194,8 +6207,8 @@ class App:
         self.tasks_done += 1
 
     # ---------- učení: trenér Claude kontroluje, jak tvor pracoval ----------
-    def _snimek(self):
-        return snimek_obrazovky()
+    def _snimek(self, web=None):
+        return snimek_obrazovky(web=web)
 
     def _zaznam(self, task, answer, duvod):
         return uceni.zaznam(task, getattr(self.spider, "trace", None) or [],
@@ -6242,6 +6255,7 @@ class App:
         def beh(ukol):
             self._task_t0 = time.monotonic()
             r, duvod = None, "dokončeno"
+            web = BEZ_MYSI_WEB and not mac_aplikace(ukol)
             try:
                 JEN_OBRAZOVKA[0] = True
                 JEN_WEB[0] = BEZ_MYSI_WEB and not mac_aplikace(ukol)   # webové kolo: plochu ani aplikace nesahat
@@ -6260,7 +6274,7 @@ class App:
                 raise
             except Exception as e:
                 duvod = "chyba: " + str(e)[:200]
-            return self._zaznam(ukol, r, duvod), self._snimek()
+            return self._zaznam(ukol, r, duvod), self._snimek(web)
 
         _bez_mysi(True)                            # celé učení: myš majitele jen pro aplikace Macu (use_computer)
         try:
