@@ -82,7 +82,12 @@ h = den_ui.DEN_HTML
 for t in ("presets", "site", "ucty", "prefs"):
     ok('data-open="%s"' % t in h, "menu: %s" % t)
 ok('data-open="klony"' not in h and "if (name === 'klony')" in h, "klony jsou v záložce Sítě a klony")
-ok("Počasí" not in h and "Zprávy dne" not in h and "Odpověz na poptávky" in h, "Teď: rychlé úkoly pro byznys, ne počasí")
+ok("Počasí" not in h and "Zprávy dne" not in h, "Teď: žádné počasí")
+import re as _re
+_tiles = _re.findall(r'<button class="tile"[^>]*>', h)
+ok(len(_tiles) == 5 and sum(" hidden" not in t for t in _tiles) == 2, "Teď: jen 2 funkční dlaždice (Uklidit, Sítě), zbytek schovaný")
+ok('id="tedQp"' in h and 'id="tedCh"' in h and "$('tedQn').textContent" in h and "$('tedChn').textContent" in h, "Teď: ke schválení + chybí")
+ok("$('tedQp').addEventListener" in h and "openPart(go, true)" in h, "dlaždice a pilulky jsou klikací")
 ok('id="tedQ"' not in h and h.index('id="siteQ"') < h.index('<section class="prefs"'), "Ke schválení je na Teď")
 ok('details class="pokr"' in h and 'aria-label="CLOVV"' in h, "Pokročilé schované, nové logo")
 ids_h = set(re.findall(r'id="([^"]+)"', h))
