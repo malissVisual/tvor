@@ -2327,7 +2327,7 @@ _CG = None
 
 
 _KURZOR = {"skryty": False, "fn": None}
-MYS_SAM_PO = float(os.getenv("TVOR_MYS_SAM_PO", "20") or 0)   # s bez pohybu majitelovy myši → Tvor si ji vezme sám
+MYS_SAM_PO = float(os.getenv("TVOR_MYS_SAM_PO", "10") or 0)   # s bez pohybu majitelovy myši → Tvor si ji vezme sám
 
 
 def _kurzor_skryj(skryt):
@@ -3705,7 +3705,7 @@ class Overlay:
             return
         if self._mys_ok and user:                 # majitel sáhl na myš: hned ji pustí a počká na další klik
             self._mys_ok = False
-            self.inq.put({"cmd": "say", "text": "Pouštím myš. Klikni na mě, až ji zase můžu vzít.", "for": 3.0})
+            self.inq.put({"cmd": "say", "text": "Pouštím myš. Až ji necháš chvíli být, pokračuju sám.", "for": 3.0})
             return
         # majitel u Macu není (myš se nehnula MYS_SAM_PO s) → Tvor si ji vezme sám, aby práce nestála;
         # pohne-li majitel myší, hned ji zase pustí (kurzor mu packa vrátí, kde byl)
