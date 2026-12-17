@@ -212,3 +212,17 @@ otázky tvora píše do jednoho pole (Enter odešle, Shift+Enter nový řádek);
   html, Bing, obecné odkazy). Tvor ťuká do okna Safari (`bounds`) a táhne stránku (`Overlay.scroll` + `scrollBy`).
 - `ACTIVE_NOTE` (dodatek systémového promptu) říká modelu, že pracuje v Safari a klikání/psaní dělá `use_computer`.
 - `Spider.show_url` (propojení aplikace z karty Obchod) otevírá v Safari, jinak ve vlastním okně.
+
+## Verze 10 – vizuální vrstva (src/visual_agent.py)
+
+- Nový povel overlaye `highlight{x,y,w,h[,for][,rgb]}`: svítící rámeček s rohy kolem oblasti obrazovky (body,
+  počátek vlevo nahoře). Bez potvrzení, práci neruší, náběh a doznění `HIGHLIGHT_FADE`, výchozí doba
+  `HIGHLIGHT_DUR` (meze `HIGHLIGHT_MIN`–`HIGHLIGHT_MAX`), nejvýš `HIGHLIGHT_LIMIT` rámečků, stejná oblast
+  znovu = jen prodlouží svícení. Ořízne se na obrazovku; `highlight{clear:true}` (nebo bez `w,h`) a `stop`
+  zhasnou všechny. `rgb` = barva v 0..1, jinak barva skinu. Kreslí `spider_core.highlight_ops` (pavouk i Trigon);
+  `geometry()` ho počítá do `bbox`, takže overlay překresluje jen to, co musí.
+- `visual_agent.Visual(overlay)` nad `agent.Overlay` nebo vlastním `OverlayProcess` (`overlay.py --no-panel`):
+  `focus_area`, `read_area`, `point(x, y, on_tap)`, `walk_to`, `message`, `mood`, `switch_to`, `clear`.
+  Modul nikdy neklikne ani nepíše; `point` zavolá `on_tap` volajícího v okamžiku ťuknutí (bez overlaye hned,
+  po Stop nikdy). Bez overlaye jen vypisuje `[Vizuál] …`. Ukázka `python src/visual_agent.py [--kola N]`
+  je konečná a ukazuje jen uprostřed obrazovky.
