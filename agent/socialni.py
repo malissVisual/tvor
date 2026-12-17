@@ -88,7 +88,7 @@ VAROVANI_RX = re.compile(
 LIMIT_ODP = int(_num("SITE_LIMIT_ODPOVEDI", 15, 0, 60))     # odpovědí na komentáře pod našimi příspěvky za den
 ODP_NA_KOLO = int(_num("SITE_ODPOVEDI_NA_KOLO", 5, 1, 15))
 PAUZA_ODP_S = _num("SITE_PAUZA_ODP_S", 0, 0, 1800)
-ODP_KAZDYCH_MIN = _num("SITE_ODPOVEDI_KAZDYCH_MIN", 30, 0, 1440)     # jak často projít komentáře u nás
+ODP_KAZDYCH_MIN = _num("SITE_ODPOVEDI_KAZDYCH_MIN", 0, 0, 1440)      # jak často projít oznámení a zprávy (0 = každé kolo)
 LIMIT_NAVRHU_TYDEN = int(_num("SITE_NAVRHU_TYDNE", 3, 0, 14))         # návrhů vlastních příspěvků za týden
 NAVRHU_CEKA_MAX = int(_num("SITE_NAVRHU_CEKA", 2, 1, 10))             # víc neschválených najednou nedělá
 NAVRH_ROZESTUP_H = _num("SITE_NAVRH_ROZESTUP_H", 20, 1, 240)
@@ -110,10 +110,10 @@ SITE = ("facebook", "instagram", "tiktok")
 SIT_CS = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}
 CINNOSTI = ("komentovat", "sledovat", "odpovidat", "prispevky")
 CINNOSTI_CS = {"komentovat": "komentuje příspěvky", "sledovat": "hledá a sleduje účty z oboru",
-               "odpovidat": "odpovídá na komentáře pod našimi příspěvky",
+               "odpovidat": "odpovídá na komentáře u nás, na odpovědi pod našimi komentáři a na zprávy",
                "prispevky": "připravuje návrhy vlastních příspěvků ke schválení"}
 # co je zapnuté, dokud majitel na kartě SÍTĚ nepřepne jinak (nové činnosti jsou vypnuté – rozhoduje majitel)
-VYCHOZI = {"komentovat": True, "sledovat": True, "odpovidat": False, "prispevky": False,
+VYCHOZI = {"komentovat": True, "sledovat": True, "odpovidat": True, "prispevky": False,
            "facebook": True, "instagram": False, "tiktok": False}
 _SIT_KLICE = ("running", "dalsi", "kol", "posledni_komentar", "posledni_sledovani", "fails", "posledni_kolo")
 
@@ -191,16 +191,20 @@ Sledování je JEDEN krok use_computer: „Na téhle stránce klikni na tlačít
 ukazuje Sledujete.“ Limit ani pauzy nejsou – sleduj všechny účty, které opravdu sedí, a pracuj svižně."""
 
 ROLE_ODPOVIDAT = """
-ODPOVĚDI NA KOMENTÁŘE POD NAŠIMI PŘÍSPĚVKY (za %(ucet)s; připravíš je, odešle majitel jedním klikem)
-- sit_odpoved(odkaz, komu, jejich_komentar, text) – připraví odpověď do fronty „K odeslání“ v Doupěti. Odkaz přímo
-  na náš příspěvek (klikni na jeho čas, otevře se ve stejné kartě).
+ODPOVĚDI LIDEM, KTEŘÍ NÁM NAPSALI (za %(ucet)s; připravíš je, odešle majitel jedním klikem) – má přednost
+- Komentáře pod našimi příspěvky, odpovědi pod našimi komentáři u cizích příspěvků a zmínky najdeš v oznámeních;
+  zprávy ve zprávách. open_url vrátí pod textem odkazy (u oznámení vedou přímo na komentář) a KONVERZACE.
+- sit_odpoved(odkaz, komu, jejich_komentar, text) – připraví odpověď na komentář do fronty „K odeslání“ v Doupěti.
+  Odkaz přímo na příspěvek – nejlépe ten z oznámení (vede rovnou na komentář).
+- sit_zprava(odkaz, komu, jejich_zprava, text) – připraví odpověď na zprávu. Odkaz na tu konverzaci.
 - sit_k_vyrizeni(odkaz, komu, co, proc) – co má vyřídit majitel sám.
-Odpovídej krátce (1–2 věty), mile a věcně, jen na komentáře, pod kterými od nás odpověď ještě není. Poděkuj
-za pochvalu, odpověz na jednoduchý dotaz jen tím, co je opravdu vidět v příspěvku nebo profilu účtu. Dotaz na cenu,
+Odpovídej krátce (1–2 věty), mile a věcně, jen tam, kde od nás odpověď ještě není (poslední slovo má ten
+druhý). Poděkuj za pochvalu, odpověz na jednoduchý dotaz jen tím, co je opravdu vidět v příspěvku nebo profilu účtu. Dotaz na cenu,
 termín, nabídku nebo konkrétní stavbu: poděkuj a pozvi do zpráv nebo na halytexas.cz, a navíc sit_k_vyrizeni
-(majitel se ozve). Stížnost, hádka, cokoliv citlivého nebo nejasného: žádnou odpověď nepřipravuj, jen
+(majitel se ozve). Ve zprávě na cenu nebo nabídku: poděkuj, napiš, že se brzy ozveme s nabídkou, a navíc
+sit_k_vyrizeni. Stížnost, hádka, cokoliv citlivého nebo nejasného: žádnou odpověď nepřipravuj, jen
 sit_k_vyrizeni. Spam a boty přeskoč. Nic nevymýšlej (ceny, termíny, technické údaje, zkušenosti).
-Do polí odpovědí NIC nepiš a nic neodesílej – odeslání je až na majiteli."""
+Do polí odpovědí ani zpráv NIC nepiš a nic neodesílej – odeslání je až na majiteli."""
 
 ROLE_PRISPEVKY = """
 NÁVRH VLASTNÍHO PŘÍSPĚVKU (jen návrh – zveřejní ho až majitel schválením)
@@ -244,6 +248,11 @@ PC_SEND = ("\n\nODESLÁNÍ SCHVÁLENÉHO TEXTU: majitel tenhle jeden komentář 
            "nepiš, nelajkuj, nesdílej, nesleduj a nepiš zprávy. Když to udělat nechceš nebo nejde, nic nepiš "
            "a jednou větou řekni proč – majitel to pak odešle sám.")
 
+PC_SEND_ZPRAVA = ("\n\nODESLÁNÍ SCHVÁLENÉ ODPOVĚDI NA ZPRÁVU: majitel tuhle jednu odpověď v Doupěti přečetl a sám "
+                  "klikl na Odeslat. Když to uděláš, napiš ji jen do té jedné konverzace, zkontroluj ji a odešli – "
+                  "jednou. Do jiných konverzací nic nepiš, nic nelajkuj, nesdílej ani nesleduj. Když to udělat "
+                  "nechceš nebo nejde, nic nepiš a jednou větou řekni proč – majitel to pak odešle sám.")
+
 PC_POST = ("\n\nZVEŘEJNĚNÍ SCHVÁLENÉHO PŘÍSPĚVKU: majitel tenhle jeden příspěvek v Doupěti schválil. Když to uděláš, "
            "napiš přesně zadaný text (odstavce zachovej), zkontroluj ho a klikni na Zveřejnit – jednou. Nic jiného "
            "nezveřejňuj, nekomentuj, nelajkuj, nesdílej, nesleduj a nepiš zprávy. Když to udělat nechceš nebo nejde, "
@@ -284,13 +293,24 @@ TOOLS = [
      "input_schema": {"type": "object", "properties": {"odkaz": {"type": "string"}, "nazev": {"type": "string"}},
                       "required": ["odkaz"]}},
     {"name": "sit_odpoved",
-     "description": "Připrav odpověď na komentář pod naším příspěvkem do fronty K odeslání (odešle ji majitel).",
+     "description": "Připrav odpověď na komentář pod naším příspěvkem nebo na odpověď pod naším komentářem do fronty "
+                    "K odeslání (odešle ji majitel).",
      "input_schema": {"type": "object", "properties": {
-         "odkaz": {"type": "string", "description": "odkaz na náš příspěvek (nebo na ten komentář)"},
+         "odkaz": {"type": "string", "description": "odkaz na příspěvek, nejlépe přímo na ten komentář (z oznámení)"},
          "komu": {"type": "string", "description": "jméno autora komentáře"},
          "jejich_komentar": {"type": "string", "description": "co napsal (doslova, zkráceně)"},
          "text": {"type": "string", "description": "přesný text naší odpovědi"}},
          "required": ["odkaz", "komu", "jejich_komentar", "text"]}},
+    {"name": "sit_zprava",
+     "description": "Připrav odpověď na zprávu, kterou nám někdo poslal (Messenger / Direct), do fronty K odeslání "
+                    "(odešle ji majitel jedním klikem).",
+     "input_schema": {"type": "object", "properties": {
+         "odkaz": {"type": "string", "description": "adresa té konverzace (facebook.com/messages/t/…, "
+                                                    "instagram.com/direct/t/…)"},
+         "komu": {"type": "string", "description": "jméno, kdo zprávu poslal"},
+         "jejich_zprava": {"type": "string", "description": "co napsal (doslova, zkráceně)"},
+         "text": {"type": "string", "description": "přesný text naší odpovědi"}},
+         "required": ["odkaz", "komu", "jejich_zprava", "text"]}},
     {"name": "sit_k_vyrizeni",
      "description": "Komentář nebo dotaz, který má vyřídit majitel sám (cena, nabídka, stížnost, cokoliv citlivého).",
      "input_schema": {"type": "object", "properties": {
@@ -317,7 +337,7 @@ TOOLS = [
 NAMES = tuple(t["name"] for t in TOOLS)
 TOOL_CINNOST = {"sit_nalez": "komentovat", "sit_komentar": "komentovat",
                 "sit_ucet": "sledovat", "sit_smim_sledovat": "sledovat", "sit_sledovano": "sledovat",
-                "sit_odpoved": "odpovidat", "sit_k_vyrizeni": "odpovidat",
+                "sit_odpoved": "odpovidat", "sit_zprava": "odpovidat", "sit_k_vyrizeni": "odpovidat",
                 "sit_navrh": "prispevky", "sit_neprihlasen": None, "sit_varovani": None}
 
 
@@ -472,9 +492,13 @@ def vypni(proc="vypnul jsi to"):
 def cinnosti():
     """Co majitel na kartě SÍTĚ zapnul (komentovat, sledovat, odpovidat, prispevky, facebook, instagram)."""
     c = dict(VYCHOZI)
-    raw = stav().get("cinnosti")
+    st = stav()
+    raw = st.get("cinnosti")
     if isinstance(raw, dict):
         c.update({k: bool(v) for k, v in raw.items() if k in VYCHOZI})
+        if not st.get("odp_zapnuto_2"):        # majitel o odpovědi na reakce a zprávy požádal (17. 12.) → jednou
+            c["odpovidat"] = True              # zapnout; dál platí jen jeho přepínač na kartě
+            _set(cinnosti=c, odp_zapnuto_2=True)
     return c
 
 
@@ -485,7 +509,7 @@ def nastav_cinnost(co, on):
         return None
     c = cinnosti()
     c[co] = bool(on)
-    _set(cinnosti=c)
+    _set(cinnosti=c, odp_zapnuto_2=True)         # přepínač majitele platí (jednorázové zapnutí odpovídání už ne)
     if on and co in SITE:                        # nově zapnutá síť: první kolo hned, jak bude Tvor volný
         _sset(co, dalsi=0, fails=0)
     if on and co == "odpovidat":
@@ -562,10 +586,11 @@ def dnes_odpovedi(sit=None):
 def dnes_prace():
     """Štos u pavouka: dnešní komentáře, sledování, odpovědi a zveřejněné příspěvky."""
     h = historie()
-    return sum(_dnes(d, h=h) for d in ("komentar", "sledovani", "odpoved", "prispevek"))
+    return sum(_dnes(d, h=h) for d in ("komentar", "sledovani", "odpoved", "zprava", "prispevek"))
 
 
-_KLIC_URL = ("story_fbid", "fbid", "id", "v")     # parametry, které určují konkrétní příspěvek, fotku nebo video
+_KLIC_URL = ("story_fbid", "fbid", "id", "v")
+_KLIC_KOMENTARE = ("comment_id", "reply_comment_id")     # odkaz z oznámení vede přímo na komentář / odpověď     # parametry, které určují konkrétní příspěvek, fotku nebo video
 
 
 def norm_url(u):
@@ -720,8 +745,35 @@ def ciste_url(u):
     if not m:
         return u
     q = urllib.parse.parse_qs(m.group(3) or "")
-    klic = "&".join("%s=%s" % (k, q[k][0]) for k in _KLIC_URL if q.get(k))
+    klic = "&".join("%s=%s" % (k, q[k][0]) for k in _KLIC_URL + _KLIC_KOMENTARE if q.get(k))
     return "https://www." + m.group(1).lower() + (m.group(2) or "").rstrip("/") + ("?" + klic if klic else "")
+
+
+_KONVERZACE_RX = re.compile(r"(facebook\.com/(messages/(e2ee/)?t/[\w.-]+|latest/inbox/[\w/-]*)|"
+                            r"instagram\.com/direct/t/[\w-]+)", re.I)
+
+
+def je_konverzace(u):
+    """Odkaz na jednu konverzaci ve zprávách (Messenger, schránka stránky, Instagram Direct)."""
+    return bool(_KONVERZACE_RX.search(re.sub(r"^(https?://)?([\w-]+\.)*(?=(facebook|instagram)\.com)", "",
+                                             str(u or "").strip())))
+
+
+def konverzace_ze_stranky(radky, sit=None, kolik=25):
+    """Řádky „adresa<TAB>text“ → [(konverzace, popisek)…] (jméno a začátek zprávy) bez duplicit."""
+    out, videno = [], {}
+    for r in str(radky or "").splitlines():
+        h, _, t = r.partition("\t")
+        h, t = h.strip().split("?")[0].rstrip("/"), " ".join(t.split())[:120]
+        if not je_konverzace(h) or (sit and sit_z_url(h) != sit):
+            continue
+        if h in videno:
+            if t and not videno[h][1]:
+                videno[h][1] = t
+            continue
+        videno[h] = [h, t]
+        out.append(videno[h])
+    return [tuple(x) for x in out[:kolik]]
 
 
 def odkazy_ze_stranky(radky, sit=None, kolik=25):
@@ -733,10 +785,12 @@ def odkazy_ze_stranky(radky, sit=None, kolik=25):
         s = sit_z_url(h)
         if not s or (sit and s != sit):
             continue
-        n = norm_url(h)
+        n = ciste_url(h).lower()           # i komentář z oznámení (comment_id) je samostatný odkaz
         if n in videno:
             if t and not videno[n][1]:
                 videno[n][1] = t
+            continue
+        if je_konverzace(h):
             continue
         if je_prispevek(h):
             videno[n] = [ciste_url(h), t]
@@ -747,9 +801,12 @@ def odkazy_ze_stranky(radky, sit=None, kolik=25):
     return [tuple(x) for x in prispevky[:kolik]], [tuple(x) for x in ucty[:kolik]]
 
 
-def odkazy_text(prispevky, ucty):
+def odkazy_text(prispevky, ucty, konverzace=()):
     """Odkazy pro hlavního agenta (přidají se k výsledku open_url na síti)."""
     out = ""
+    if konverzace:
+        out += ("\n\nKONVERZACE VE ZPRÁVÁCH (přesné adresy – otevři přes open_url, přečti a odpověď připrav přes "
+                "sit_zprava):\n" + "\n".join("- %s%s" % (u, " — " + t if t else "") for u, t in konverzace))
     if prispevky:
         out += ("\n\nODKAZY NA PŘÍSPĚVKY NA TÉTO STRÁNCE (přesné adresy – dej je do sit_nalez / sit_komentar, nebo "
                 "příspěvek otevři přes open_url):\n" + "\n".join("- %s%s" % (u, " — " + t if t else "")
@@ -961,8 +1018,8 @@ def plan_kola(sit, t=None):
         out.append("komentovat")
     if c["sledovat"] and _sled_ok(sit, t):
         out.append("sledovat")
-    if (c["odpovidat"] and not plno and _odp_dnes(sit) < LIMIT_ODP
-            and t - float(sst(sit).get("odp_kontrola") or 0) >= ODP_KAZDYCH_MIN * 60):
+    if (c["odpovidat"] and t - float(sst(sit).get("odp_kontrola") or 0) >= ODP_KAZDYCH_MIN * 60):
+        # lidé, kteří nám napsali (komentář, odpověď, zpráva): každé kolo, i když komentářů čeká hodně
         out.append("odpovidat")
     if c["prispevky"] and sit == "facebook" and navrh_na_rade(t):
         out.append("prispevky")
@@ -976,7 +1033,7 @@ def hotovo_dnes(sit):
         return True
     return not ((c["komentovat"] and _kom_dnes(sit) < LIMIT_DEN) or
                 (c["sledovat"] and _sled_ok(sit)) or
-                (c["odpovidat"] and _odp_dnes(sit) < LIMIT_ODP))
+                c["odpovidat"])                    # zprávy a reakce lidí hlídá celý den
 
 
 def naplanuj_dalsi(sit="facebook", t=None, minut=None):
@@ -1073,6 +1130,8 @@ BEZ_ODKAZU = ("Odkaz nevede přímo na příspěvek (jen na hledání nebo strá
 
 def _bez_odkazu(x):
     """Komentář nebo odpověď, u kterých odkaz nevede přímo na příspěvek (vznikly před opravou odkazů)."""
+    if x.get("druh") == "zprava":
+        return not je_konverzace(x.get("url"))
     return x.get("druh") in ("komentar", "odpoved") and not je_prispevek(x.get("url"))
 
 
@@ -1113,7 +1172,7 @@ def karta(note=""):
             "uctu": sum(1 for z in vse if z.get("druh") in ("ucet", "sledovani")),
             "nalezu": sum(1 for z in vse if z.get("druh") == "nalez"),
             "komentaru": sum(1 for z in vse if z.get("druh") == "komentar"),
-            "odpovedi": sum(1 for z in vse if z.get("druh") == "odpoved"),
+            "odpovedi": sum(1 for z in vse if z.get("druh") in ("odpoved", "zprava")),
             "posledni": max(((sst(s).get("posledni_kolo") or {}) for s in SITE),
                             key=lambda p: p.get("t") or 0).get("veta", ""),
             "note": _t(note, 300), "items": items}
@@ -1444,6 +1503,20 @@ class Extra:
             self._vysaj(spider, True)
             ukaz(spider, "Nová odpověď k odeslání: %s" % (_t(args.get("komu"), 40) or "komentář"))
             return "Připraveno (%s) – čeká v K odeslání, odešle ji majitel. Nic nepiš a pokračuj." % x["id"]
+        if name == "sit_zprava":
+            text = " ".join(str(args.get("text") or "").split())
+            url, chyba = self.odkaz_konverzace(url)
+            if chyba:
+                return chyba
+            r = self.smim_odpoved(url, args.get("komu"), args.get("jejich_zprava"), text, druh="zprava")
+            if not r.startswith("ANO"):
+                return r
+            x = pripravit("zprava", self.sit, url, text, autor=args.get("komu"), o_cem=args.get("jejich_zprava"),
+                          prohlizec=self.prohlizec)
+            self.odpovedi.append(x)
+            self._vysaj(spider, True)
+            ukaz(spider, "Nová odpověď na zprávu k odeslání: %s" % (_t(args.get("komu"), 40) or "zpráva"))
+            return "Připraveno (%s) – čeká v K odeslání, odešle ji majitel. Nic nepiš a pokračuj." % x["id"]
         if name == "sit_k_vyrizeni":
             co = _t(args.get("co"), 240)
             if not co:
@@ -1557,8 +1630,19 @@ class Extra:
             self.policy.social_follow_until = time.time() + 180.0
         return "ANO – na téhle stránce klikni jen na Sledovat a ověř, že ukazuje Sledujete: " + url
 
-    def smim_odpoved(self, url, komu, jejich, text, spider=None):
-        """Smí Tvor připravit tuhle odpověď?  → "ANO – …" / "NE – …" """
+    def odkaz_konverzace(self, url):
+        """Adresa jedné konverzace ve zprávách → (url, None); jinak z adresního řádku; jinak (None, "NE – …")."""
+        url = str(url or "").strip()
+        if je_konverzace(url):
+            return url.split("?")[0].rstrip("/"), None
+        ted = self._adresa()
+        if je_konverzace(ted) and sit_z_url(ted) == self.sit:
+            return ted.split("?")[0].rstrip("/"), None
+        return None, ("NE – potřebuju adresu té konverzace (facebook.com/messages/t/…, instagram.com/direct/t/…). "
+                      "Otevři ji přes open_url z KONVERZACE VE ZPRÁVÁCH nebo klikem a zavolej nástroj znovu.")
+
+    def smim_odpoved(self, url, komu, jejich, text, spider=None, druh="odpoved"):
+        """Smí Tvor připravit tuhle odpověď (na komentář nebo zprávu)?  → "ANO – …" / "NE – …" """
         text = " ".join(str(text or "").split())
         komu, jejich = _t(komu, 120), _t(jejich, 240)
         if "odpovidat" not in self.plan:
@@ -1573,22 +1657,25 @@ class Extra:
             return ("NE – v textu je vymyšlená osobní zkušenost („%s“). Napiš to bez ní." % ZAZITEK_RX.search(
                 fold(text)).group(0))
         if not jejich:
-            return "NE – napiš, na jaký komentář odpovídáš (jejich_komentar)."
+            return ("NE – napiš, na jakou zprávu odpovídáš (jejich_zprava)." if druh == "zprava" else
+                    "NE – napiš, na jaký komentář odpovídáš (jejich_komentar).")
         sit = sit_z_url(url) or self.sit
         if sit != self.sit:
             return "NE – v tomhle kole jen %s." % SIT_CS[self.sit]
-        if _odp_dnes(sit) >= LIMIT_ODP:
+        if druh == "odpoved" and _odp_dnes(sit) >= LIMIT_ODP:
             return "NE – na dnešek je odpovědí dost (%d)." % LIMIT_ODP
         if len(self.odpovedi) >= ODP_NA_KOLO:
             return "NE – v tomhle kole už je %d odpovědí." % ODP_NA_KOLO
-        if len(cekajici()) >= CEKA_MAX:
-            return "NE – majitel má k odeslání %d nevyřízených návrhů. Další nepřipravuj." % len(cekajici())
-        nu = norm_url(url)
-        vse = [z for z in historie() if z.get("druh") == "odpoved"] + [
-            x for x in fronta() if x.get("druh") == "odpoved"]
+        cekaji = [x for x in cekajici() if x.get("druh") in ("odpoved", "zprava")]
+        if len(cekaji) >= CEKA_MAX:
+            return "NE – majitel má k odeslání %d nevyřízených odpovědí. Další nepřipravuj." % len(cekaji)
+        nu = norm_url(url) if druh == "odpoved" else url.split("?")[0].rstrip("/").lower()
+        klic = (lambda u: norm_url(u)) if druh == "odpoved" else (lambda u: str(u or "").split("?")[0].rstrip("/").lower())
+        vse = [z for z in historie() if z.get("druh") == druh] + [x for x in fronta() if x.get("druh") == druh]
         for z in vse:
-            if norm_url(z.get("url")) == nu and fold(z.get("autor")) == fold(komu) and podobne(z.get("o_cem"), jejich):
-                return "NE – na tenhle komentář už odpověď od nás je nebo čeká."
+            if klic(z.get("url")) == nu and fold(z.get("autor")) == fold(komu) and podobne(z.get("o_cem"), jejich):
+                return ("NE – na tuhle zprávu už odpověď od nás je nebo čeká." if druh == "zprava" else
+                        "NE – na tenhle komentář už odpověď od nás je nebo čeká.")
         for z in vse[-80:]:
             if podobne(text, z.get("text")):
                 return "NE – skoro stejnou odpověď už jsme psali („%s“). Napiš ji jinak, ke konkrétnímu komentáři." % _t(
@@ -1674,18 +1761,23 @@ def zadani(k, sit="facebook", plan=None):
     u = ucet()
     kroky = []
     if "odpovidat" in plan:
-        kde = {"facebook": "https://www.facebook.com/me/ (stránka účtu %s; komentáře najdeš i v oznámeních "
-                           "https://www.facebook.com/notifications)" % u,
-               "instagram": "svůj profil na Instagramu (https://www.instagram.com/ → Profil; komentáře najdeš "
-                            "i v Oznámeních)",
-               "tiktok": "svůj profil na TikToku (https://www.tiktok.com/ → Profil; komentáře najdeš i v Doručené "
-                         "poště → Aktivita)"}[sit]
+        kde = {"facebook": ("oznámení https://www.facebook.com/notifications (odpovědi pod našimi komentáři, "
+                            "komentáře u našich příspěvků, zmínky)", "zprávy https://www.facebook.com/messages/ "
+                            "(u stránky případně https://business.facebook.com/latest/inbox/all)",
+                            "https://www.facebook.com/me/ (stránka účtu %s)" % u),
+               "instagram": ("oznámení (https://www.instagram.com/ → Oznámení)",
+                             "zprávy https://www.instagram.com/direct/inbox/", "svůj profil na Instagramu"),
+               "tiktok": ("Doručenou poštu → Aktivita (https://www.tiktok.com/ → Doručená pošta)",
+                          "", "svůj profil na TikToku")}[sit]
         kroky.append(
-            "ODPOVĚDI: otevři %s a projdi komentáře pod posledními asi 5 našimi příspěvky. Na každý komentář, pod "
-            "kterým od nás odpověď ještě není, připrav odpověď nástrojem sit_odpoved (do pole nic nepiš). Cena, "
-            "nabídka, termín: připrav poděkování s pozváním do zpráv nebo na halytexas.cz a navíc sit_k_vyrizeni. "
-            "Stížnost nebo cokoliv citlivého: nic nepřipravuj, jen sit_k_vyrizeni. Nejvýš %d odpovědí."
-            % (kde, ODP_NA_KOLO))
+            "ODPOVĚDI (NEJDŘÍV): otevři %s a projdi nové reakce. Každou otevři (odkaz z oznámení vede přímo na "
+            "komentář) a tam, kde poslední slovo má ten druhý, připrav odpověď nástrojem sit_odpoved.%s Pak projdi "
+            "komentáře pod posledními asi 5 příspěvky na %s. Do polí nic nepiš. Cena, nabídka, termín: poděkuj, "
+            "pozvi do zpráv nebo na halytexas.cz a navíc sit_k_vyrizeni. Stížnost nebo cokoliv citlivého: nic "
+            "nepřipravuj, jen sit_k_vyrizeni. Nejvýš %d odpovědí za kolo."
+            % (kde[0], (" Potom otevři %s, u nepřečtených konverzací (KONVERZACE VE ZPRÁVÁCH) si přečti poslední "
+                        "zprávu a odpověď připrav nástrojem sit_zprava." % kde[1]) if kde[1] else "",
+               kde[2], ODP_NA_KOLO))
     if "komentovat" in plan:
         sled = sledovane_stranky(sit, i)
         if sit == "facebook":
@@ -1760,7 +1852,7 @@ def souhrn(extra, veta=""):
                                                                                   "návrhů")))
     out.append(("Tvor " + ", ".join(hlavni) + ". " if hlavni else "") + dalsi_cs().capitalize() + ".")
     for x in extra.pripravene + extra.odpovedi:
-        out.append("- %s**%s**: „%s“%s" % ("↩ " if x.get("druh") == "odpoved" else "", x.get("autor") or "příspěvek",
+        out.append("- %s**%s**: „%s“%s" % (ZNACKA.get(x.get("druh"), ""), x.get("autor") or "příspěvek",
                                            x.get("text"), " · [otevřít](%s)" % x["url"]
                                            if str(x.get("url", "")).startswith("http") else ""))
     if extra.pripravene or extra.odpovedi:
@@ -1867,6 +1959,8 @@ class Odeslani:
         self.varovani = False
 
 
+ZNACKA = {"odpoved": "↩ ", "zprava": "✉ "}
+CO_CS = {"odpoved": "odpověď", "zprava": "odpověď na zprávu", "prispevek": "příspěvek", "komentar": "komentář"}
 OK_RX = re.compile(r"\bODESL[AÁ]NO\b|\bZVE[RŘ]EJN[EĚ]NO\b")
 ODMITNUTI_RX = re.compile(r"(nemuzu|nemohu|nebudu|nechci|odmit|tohle za tebe|nelze|nesmim|cannot|can't|won't|unable|refus)")
 
@@ -1874,6 +1968,16 @@ ODMITNUTI_RX = re.compile(r"(nemuzu|nemohu|nebudu|nechci|odmit|tohle za tebe|nel
 def _zadani_odeslani(x):
     sit = x.get("sit") or "facebook"
     okno = "Ve svém okně Chrome" if x.get("prohlizec") == "chrome" else "V Safari"
+    if x.get("druh") == "zprava":
+        return ("Majitel v Doupěti přečetl tuhle odpověď na zprávu na síti %s a sám klikl na Odeslat. %s otevři "
+                "konverzaci %s – použij kartu, kde už je, nic dalšího neotvírej. Ověř, že je to konverzace s %s "
+                "(poslední zpráva: „%s“) a že píšeš za účet %s – když ne, nic nepiš a řekni to. Klikni do pole pro "
+                "zprávu a napiš přesně tento text, nic jiného:\n«%s»\nPřibliž si pole a zkontroluj text znak po znaku "
+                "(mezery, háčky, čárky, žádná autokorekce), oprav, co nesedí, pak odešli (Enter) – jednou – a ověř, že "
+                "je zpráva v konverzaci vidět. Když je opravdu vidět, napiš na konec ODESLÁNO. Když to nejde nebo to "
+                "udělat nechceš, nic nepiš a jednou větou řekni proč."
+                % (SIT_CS.get(sit, sit), okno, x.get("url") or "té konverzace", x.get("autor") or "pisatelem",
+                   _t(x.get("o_cem"), 120), ucet(), x.get("text")))
     if x.get("druh") == "odpoved":
         kde = "u komentáře od %s („%s“) klikni na Odpovědět" % (x.get("autor") or "autora", _t(x.get("o_cem"), 120))
         co = "odpověď"
@@ -1900,7 +2004,7 @@ def _rucne(x, spider, proc=""):
     except Exception:
         pass
     ukaz(spider, "Text je ve schránce: klikni do pole, ⌘V a odešli. Pak dej Hotovo.")
-    co = {"odpoved": "odpověď", "prispevek": "příspěvek"}.get(x.get("druh"), "komentář")
+    co = CO_CS.get(x.get("druh"), "komentář")
     return {"answer": ("### Sociální sítě · %s odešli sám\n„%s“\n\nTvor ho neodeslal (%s). Text máš ve schránce a stránku "
                        "otevřenou: klikni do pole, ⌘V a odešli. Pak v SÍTÍCH dej **Hotovo**."
                        % (co.capitalize(), _t(x.get("text"), 300), _t(proc, 160) or "nešlo to")), "sources": []}
@@ -1938,9 +2042,10 @@ def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep,
     if stav().get("odmita") == _den():          # ovládání dnes odeslání odmítlo: žádné přemlouvání, rovnou majiteli
         return _rucne(x, spider, "ovládání počítače dnes odesílání odmítlo")
     _fronta_set(x["id"], stav="odesila")
-    ukaz(spider, "Odesílám %s…" % ("odpověď" if x.get("druh") == "odpoved" else "komentář"))
+    ukaz(spider, "Odesílám %s…" % CO_CS.get(x.get("druh"), "komentář"))
     try:
-        out = _pc(spider, client, _zadani_odeslani(x), policy, PC_SEND, ("social_send_until", 300.0),
+        out = _pc(spider, client, _zadani_odeslani(x), policy,
+                  PC_SEND_ZPRAVA if x.get("druh") == "zprava" else PC_SEND, ("social_send_until", 300.0),
                   x.get("prohlizec") or "safari")
     except Exception as e:
         if _is_stop(e):                         # Esc: zpátky k majiteli, nic se neodeslalo
@@ -1960,6 +2065,10 @@ def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep,
         _fronta_set(x["id"], stav="odeslano", hid=z["id"])
         _vysaj(spider, bod, True)
         ukaz(spider, "Odesláno.")
+        if x.get("druh") in ("odpoved", "zprava"):     # odpověď člověku, který nám napsal = hotový úkol ve feedu
+            return {"answer": "### ✅ Hotovo · %s odeslána\n**%s** napsal(a): „%s“\n\nOdpověděli jsme: „%s“%s" % (
+                CO_CS[x["druh"]], x.get("autor") or SIT_CS.get(sit, sit), _t(x.get("o_cem"), 200), x.get("text"),
+                " · [otevřít](%s)" % x["url"] if str(x.get("url", "")).startswith("http") else ""), "sources": []}
         return {"answer": "### Sociální sítě · odesláno\n**%s**: „%s“%s" % (
             x.get("autor") or SIT_CS.get(sit, sit), x.get("text"),
             " · [otevřít](%s)" % x["url"] if str(x.get("url", "")).startswith("http") else ""), "sources": []}
@@ -2042,9 +2151,9 @@ def zprava():
                k["dnes"], k["limit"], k["sled"], k["odp"], k["dalsi"], k["nalezu"], k["komentaru"], k["odpovedi"]),
            "Zapnuto: %s." % (", ".join([CINNOSTI_CS[a] for a in CINNOSTI if k["cinnosti"].get(a)] +
                                        [SIT_CS[s] for s in k["site"]]) or "nic")]
-    for z in [z for z in historie(60) if z.get("druh") in ("komentar", "odpoved")][-5:][::-1]:
+    for z in [z for z in historie(60) if z.get("druh") in ("komentar", "odpoved", "zprava")][-5:][::-1]:
         out.append("- %s %s**%s**: „%s“" % (datetime.datetime.fromtimestamp(z.get("t") or 0).strftime("%H:%M"),
-                                            "↩ " if z.get("druh") == "odpoved" else "", z.get("autor") or "příspěvek",
+                                            ZNACKA.get(z.get("druh"), ""), z.get("autor") or "příspěvek",
                                             z.get("text")))
     for z in [z for z in historie(60) if z.get("druh") == "k_vyrizeni"][-3:][::-1]:
         out.append("- ❗ pro tebe: **%s** – „%s“" % (z.get("autor") or "komentář", z.get("o_cem")))
@@ -2106,8 +2215,9 @@ def _upraveny_text(x, text):
         return None, "prázdný text"
     if len(text) > MAX_TEXT:
         return None, "moc dlouhé (%d znaků)" % len(text)
-    if _odkaz_v_textu(text, dovolene=("halytexas.cz",) if x.get("druh") == "odpoved" else ()):
-        return None, "v komentáři nesmí být odkaz" if x.get("druh") != "odpoved" else "odkaz jen na halytexas.cz"
+    odp = x.get("druh") in ("odpoved", "zprava")
+    if _odkaz_v_textu(text, dovolene=("halytexas.cz",) if odp else ()):
+        return None, "v komentáři nesmí být odkaz" if not odp else "odkaz jen na halytexas.cz"
     return text, None
 
 
@@ -2128,7 +2238,7 @@ def z_okna(m, spider):
         return None
     x = polozka(m.get("id")) if a in ("odeslat", "zahodit", "hotovo", "kopirovat") else None
     if a == "odeslat":
-        if x is None or x.get("stav") != "ceka" or x.get("druh") not in ("komentar", "odpoved"):
+        if x is None or x.get("stav") != "ceka" or x.get("druh") not in ("komentar", "odpoved", "zprava"):
             ukaz(spider)
             return None
         kw = {"stav": "schvaleno", "schvaleno": round(time.time(), 1)}
@@ -2158,7 +2268,7 @@ def z_okna(m, spider):
             z = zapis(x.get("druh") or "komentar", sit=sit, url=x.get("url") if x.get("druh") != "prispevek" else "",
                       autor=x.get("autor"), o_cem=x.get("o_cem") if x.get("druh") != "prispevek" else "",
                       text=x.get("text"), qid=x.get("qid"))
-            if x.get("druh") in ("komentar", "odpoved"):
+            if x.get("druh") in ("komentar", "odpoved", "zprava"):
                 _sset(sit, posledni_komentar=time.time())
             if x.get("druh") == "prispevek" and x.get("qid"):
                 try:

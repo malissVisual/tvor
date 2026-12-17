@@ -1228,9 +1228,9 @@ section.live .mark{border-radius:7px}
 
   // ------------------------------------------------------------------ SÍTĚ: smyčka na sociálních sítích + štos úlovků
   function siteItem(it) {
-    var kom = /^(komentar|sledovani|odpoved|prispevek)$/.test(it.druh || ''), vyr = it.druh === 'k_vyrizeni',
+    var kom = /^(komentar|sledovani|odpoved|zprava|prispevek)$/.test(it.druh || ''), vyr = it.druh === 'k_vyrizeni',
         row = el('div', 'site-i ' + (vyr ? 'v' : kom ? 'k' : 'n')), head = el('p', 'site-m'), links, u, b,
-        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', odpoved: '↩ odpověď',
+        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', odpoved: '↩ odpověď', zprava: '✉ zpráva',
                  k_vyrizeni: '! pro tebe', navrh: '▢ návrh příspěvku', prispevek: '▲ zveřejněno',
                  ucet: it.typ === 'skupina' ? '◇ skupina pro tebe' : '◇ účet' },
         STAV = { ceka: 'čeká na tvoje schválení', schvaleno: 'schválený, zveřejní ho', odesila: 'právě ho zveřejňuje',
@@ -1239,7 +1239,7 @@ section.live .mark{border-radius:7px}
     head.appendChild(txt('  ' + oneLine(it.cas, 20) + (it.sit === 'instagram' ? ' · IG' : '') + ' · ' +
       oneLine(it.autor || 'příspěvek', 70)));
     row.appendChild(head);
-    if (it.o_cem) row.appendChild(el('p', 'site-o sel', (it.druh === 'odpoved' ? 'na: „' : '') + oneLine(it.o_cem, 240) + (it.druh === 'odpoved' ? '“' : '')));
+    if (it.o_cem) row.appendChild(el('p', 'site-o sel', (it.druh === 'odpoved' || it.druh === 'zprava' ? 'na: „' : '') + oneLine(it.o_cem, 240) + (it.druh === 'odpoved' || it.druh === 'zprava' ? '“' : '')));
     if (it.text) row.appendChild(el('p', 'site-t sel', '„' + oneLine(it.text, it.druh === 'navrh' || it.druh === 'prispevek' ? 600 : 400) + '“'));
     if (it.proc) row.appendChild(el('p', 'site-w sel', oneLine(it.proc, 240)));
     if (it.druh === 'navrh' && it.stav) row.appendChild(el('p', 'site-w', STAV[it.stav] || oneLine(it.stav, 30)));
@@ -1311,11 +1311,11 @@ section.live .mark{border-radius:7px}
   }
   function siteQItem(x) {
     var row = el('div', 'site-qi'), head = el('p', 'site-m'), id = oneLine(x.id, 24), orig = oneLine(x.text, 1500), t, r, b, u,
-        KIND = { komentar: '✎ komentář', odpoved: '↩ odpověď', prispevek: '▲ příspěvek' };
+        KIND = { komentar: '✎ komentář', odpoved: '↩ odpověď', zprava: '✉ zpráva', prispevek: '▲ příspěvek' };
     head.appendChild(el('span', 'site-k', KIND[x.druh] || '✎ komentář'));
     head.appendChild(txt('  ' + (x.sit === 'instagram' ? 'IG · ' : x.sit === 'tiktok' ? 'TikTok · ' : '') + oneLine(x.autor || 'příspěvek', 70)));
     row.appendChild(head);
-    if (x.o_cem) row.appendChild(el('p', 'site-o sel', (x.druh === 'odpoved' ? 'na: „' : '') + oneLine(x.o_cem, 240) + (x.druh === 'odpoved' ? '“' : '')));
+    if (x.o_cem) row.appendChild(el('p', 'site-o sel', (x.druh === 'odpoved' || x.druh === 'zprava' ? 'na: „' : '') + oneLine(x.o_cem, 240) + (x.druh === 'odpoved' || x.druh === 'zprava' ? '“' : '')));
     t = el('textarea', 'site-qt'); t.value = orig; t.setAttribute('aria-label', 'Text ' + id); t.setAttribute('spellcheck', 'true');
     t.readOnly = x.stav !== 'ceka';
     row.appendChild(t);

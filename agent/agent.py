@@ -3198,10 +3198,12 @@ class Spider:
         try:
             sf.js(socialni.ODKAZY_PRIPRAV_JS)
             time.sleep(0.3)                                    # FB doplní adresy odkazů na čas příspěvku
-            pr, uc = socialni.odkazy_ze_stranky(sf.js(socialni.ODKAZY_JS) or "", sit)
-            if pr or uc:
-                dlog("[síť] odkazy ze stránky: %d příspěvků, %d účtů" % (len(pr), len(uc)))
-            return socialni.odkazy_text(pr, uc)
+            radky = sf.js(socialni.ODKAZY_JS) or ""
+            pr, uc = socialni.odkazy_ze_stranky(radky, sit)
+            kv = socialni.konverzace_ze_stranky(radky, sit)
+            if pr or uc or kv:
+                dlog("[síť] odkazy ze stránky: %d příspěvků, %d účtů, %d konverzací" % (len(pr), len(uc), len(kv)))
+            return socialni.odkazy_text(pr, uc, kv)
         except (Stop, SF.NotAllowed):
             raise
         except Exception as e:

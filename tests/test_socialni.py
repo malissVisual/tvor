@@ -388,8 +388,10 @@ with open(os.path.join(SO.BASE, "stav.json"), "w") as f:        # stav z verze, 
 ok(SO.sst("facebook").get("kol") == 4 and SO.sst("facebook").get("dalsi") == 123 and SO.zapnuto(),
    "starý stav.json se načte jako stav Facebooku")
 c = SO.cinnosti()
-ok(c["komentovat"] and c["sledovat"] and c["facebook"] and not c["odpovidat"] and not c["prispevky"] and not c["instagram"],
-   "výchozí: komentuje a sleduje na Facebooku; odpovídání, příspěvky a Instagram zapne majitel")
+ok(c["komentovat"] and c["sledovat"] and c["facebook"] and c["odpovidat"] and not c["prispevky"] and not c["instagram"],
+   "výchozí: komentuje, sleduje a odpovídá na Facebooku; příspěvky a Instagram zapne majitel")
+SO.nastav_cinnost("odpovidat", False)
+ok(not SO.cinnosti()["odpovidat"], "vypnuté odpovídání zůstane vypnuté (jednorázové zapnutí se neopakuje)")
 sp = FakeSpider()
 ok(SO.z_okna({"action": "cinnost", "co": "odpovidat", "on": True}, sp) is None and SO.cinnosti()["odpovidat"],
    "přepínač z karty zapne odpovídání")
@@ -410,7 +412,7 @@ SO.nastav_cinnost("odpovidat", False)
 # ------------------------------------------------------------------------------- Instagram: vlastní kola a limity
 fresh()
 SO.nastav_cinnost("instagram", True)
-ok(SO.plan_kola("instagram") == ["komentovat", "sledovat"], "Instagram má stejné činnosti")
+ok(SO.plan_kola("instagram") == ["komentovat", "sledovat", "odpovidat"], "Instagram má stejné činnosti")
 for i in range(SO.LIMIT_DEN):
     SO.zapis("komentar", sit="facebook", url="https://www.facebook.com/q/%d" % i, text="fb text %d %s" % (i, "y" * i))
 ok(SO.dnes_komentaru("facebook") == SO.LIMIT_DEN and SO.dnes_komentaru("instagram") == 0, "limity se počítají po sítích")
@@ -503,7 +505,7 @@ ok(ex.handle("sit_k_vyrizeni", {"odkaz": U, "komu": "Petr", "co": "Kolik by stá
 k = SO.karta()
 ok(k["odp"] == 1 and any(i["druh"] == "k_vyrizeni" for i in k["items"]), "karta ukazuje odpovědi i co je pro majitele")
 SO._sset("facebook", odp_kontrola=time.time())
-ok("odpovidat" not in SO.plan_kola("facebook"), "komentáře u nás projde zase až za pár hodin")
+ok("odpovidat" in SO.plan_kola("facebook"), "oznámení a zprávy hlídá každé kolo (lidé, kteří nám napsali)")
 ok("facebook.com/me" in SO.zadani(2, "facebook", ["odpovidat"]), "zadání odpovědí vede na stránku účtu")
 
 # ------------------------------------------------------------------------------- vlastní příspěvky: jen návrh, ven až po schválení
@@ -595,7 +597,7 @@ ok(PR.polozka(qid)["stav"] == "odeslano" and SO.historie()[-1]["druh"] == "prisp
 fresh()
 ok(not SO.cinnosti()["tiktok"] and SO.plan_kola("tiktok") == [], "TikTok je ve výchozím stavu vypnutý")
 SO.nastav_cinnost("tiktok", True)
-ok(SO.plan_kola("tiktok") == ["komentovat", "sledovat"], "po zapnutí má stejné činnosti (bez příspěvků)")
+ok(SO.plan_kola("tiktok") == ["komentovat", "sledovat", "odpovidat"], "po zapnutí má stejné činnosti (bez příspěvků)")
 tt = SO.Extra(cekej=lambda s: None, sit="tiktok", prohlizec="chrome")
 sp = FakeSpider()
 ok(SO.sit_z_url("https://www.tiktok.com/@farmar/video/123") == "tiktok" and
@@ -686,6 +688,64 @@ if sync_playwright:
         b.close()
     ok(pr == [("https://www.facebook.com/statek/posts/pfbid0Xy", "3 h")] and uc == [("https://www.facebook.com/statek", "Statek")],
        "JavaScript: čas příspěvku dostane adresu po fokusu a odkazy se přečtou (%s %s)" % (pr, uc))
+
+
+# ------------------------------------------------------------------------------- odpovědi na reakce a zprávy
+fresh()
+ok(SO.cinnosti()["odpovidat"] and "odpovidat" in SO.plan_kola("facebook"), "odpovídání je zapnuté a běží každé kolo")
+with open(os.path.join(SO.BASE, "stav.json"), "w") as f:       # majitel dřív přepínal, odpovídání bylo vypnuté
+    json.dump({"zapnuto": True, "cinnosti": {"komentovat": True, "sledovat": True, "odpovidat": False}}, f)
+ok(SO.cinnosti()["odpovidat"] and SO.stav().get("odp_zapnuto_2"), "dřívější vypnuté odpovídání se jednou zapne (majitel o to požádal)")
+z = SO.zadani(1, "facebook", ["odpovidat", "komentovat"])
+ok(z.index("ODPOVĚDI") < z.index("KOMENTÁŘE") and "facebook.com/notifications" in z and "facebook.com/messages" in z
+   and "sit_zprava" in z, "zadání: nejdřív oznámení a zprávy, pak komentování")
+for u in ("https://www.facebook.com/messages/t/1000123/", "https://www.facebook.com/messages/e2ee/t/77",
+          "https://business.facebook.com/latest/inbox/all?selected_item_id=1", "https://www.instagram.com/direct/t/3402/"):
+    ok(SO.je_konverzace(u), "konverzace: " + u)
+for u in ("https://www.facebook.com/messages/", "https://www.facebook.com/statek/posts/pfbid0A", "https://www.facebook.com/statek"):
+    ok(not SO.je_konverzace(u), "není konverzace: " + u)
+radky = "\n".join(["https://www.facebook.com/messages/t/1000123/\tJana Nová · Dobrý den, kolik stojí hala? · 5 min",
+                   "https://www.facebook.com/messages/t/1000123/\t",
+                   "https://www.facebook.com/statek/posts/pfbid0Ab?comment_id=55&reply_comment_id=66&notif_id=9\tPetr odpověděl na váš komentář"])
+kv = SO.konverzace_ze_stranky(radky, "facebook")
+pr, uc = SO.odkazy_ze_stranky(radky, "facebook")
+ok(kv == [("https://www.facebook.com/messages/t/1000123", "Jana Nová · Dobrý den, kolik stojí hala? · 5 min")],
+   "konverzace ze stránky zpráv (%s)" % kv)
+ok(pr == [("https://www.facebook.com/statek/posts/pfbid0Ab?comment_id=55&reply_comment_id=66", "Petr odpověděl na váš komentář")],
+   "odkaz z oznámení vede přímo na komentář (comment_id zůstane, notif_id ne): %s" % pr)
+ok("KONVERZACE VE ZPRÁVÁCH" in SO.odkazy_text([], [], kv), "konverzace jdou hlavnímu agentovi")
+exz = SO.Extra(cekej=lambda s: None, plan=["odpovidat"])
+exz.adresa = lambda: ""
+exz.text_stranky = lambda: ""
+spz = FakeSpider()
+r = exz.handle("sit_zprava", {"odkaz": "https://www.facebook.com/statek", "komu": "Jana", "jejich_zprava": "Kolik stojí hala?",
+                              "text": "Dobrý den, děkujeme za zprávu, brzy se ozveme s nabídkou."}, spz)
+ok(r.startswith("NE") and "konverzace" in r, "odpověď na zprávu jen s adresou konverzace")
+r = exz.handle("sit_zprava", {"odkaz": "https://www.facebook.com/messages/t/1000123/", "komu": "Jana",
+                              "jejich_zprava": "Kolik stojí hala?", "text": "Dobrý den, děkujeme za zprávu, brzy se ozveme s nabídkou."}, spz)
+q = [x for x in SO.fronta() if x.get("druh") == "zprava"]
+ok(r.startswith("Připraveno") and len(q) == 1 and q[0]["url"] == "https://www.facebook.com/messages/t/1000123"
+   and q[0]["stav"] == "ceka", "odpověď na zprávu čeká v K odeslání (nic neodešle sama)")
+r = exz.handle("sit_zprava", {"odkaz": "https://www.facebook.com/messages/t/1000123", "komu": "Jana",
+                              "jejich_zprava": "Kolik stojí hala?", "text": "Díky, ozveme se."}, spz)
+ok(r.startswith("NE") and "už odpověď" in r, "na stejnou zprávu jen jedna odpověď")
+r = exz.handle("sit_odpoved", {"odkaz": "https://www.facebook.com/statek/posts/pfbid0Ab?comment_id=55&reply_comment_id=66",
+                               "komu": "Petr", "jejich_komentar": "Taky máme plachtovou halu, super!",
+                               "text": "To rádi slyšíme, ať slouží!"}, spz)
+ok(r.startswith("Připraveno"), "odpověď pod naším komentářem u cizího příspěvku (odkaz z oznámení)")
+kz = SO._k_odeslani_karta(q[0])
+ok(kz["druh"] == "zprava" and "proc" not in kz, "karta: zpráva s adresou konverzace bez upozornění")
+zad = SO._zadani_odeslani(q[0])
+ok("messages/t/1000123" in zad and "Enter" in zad and "ODESLÁNO" in zad and "Kolik stojí hala" in zad,
+   "odeslání zprávy: otevřít konverzaci, ověřit pisatele, Enter, ODESLÁNO")
+ok(SO.z_okna({"action": "odeslat", "id": q[0]["id"]}, spz) == "odesli" and SO.polozka(q[0]["id"])["stav"] == "schvaleno",
+   "majitel klikne Odeslat → zpráva je schválená k odeslání")
+calls = []
+spz.use_computer = lambda client, task: (calls.append(task), "Napsal jsem odpověď a je vidět. ODESLÁNO")[1]
+spz.socialni = None
+r = SO.odesli(None, spz, prohlizec="safari")
+ok(SO.polozka(q[0]["id"])["stav"] == "odeslano" and "✅ Hotovo" in r["answer"] and "Kolik stojí hala" in r["answer"]
+   and SO.historie()[-1]["druh"] == "zprava", "po odeslání: hotový úkol ve feedu a zápis v historii (%s)" % r["answer"][:80])
 
 
 # ------------------------------------------------------------------------------- Safari: žádná zbytečná okna
