@@ -10,46 +10,38 @@ DIR="$(cd "$(dirname "$0")" && pwd)"
 APP="${TVOR_APP_PATH:-$HOME/Applications/Tvor.app}"
 mkdir -p "$(dirname "$APP")"
 
-# Applet zůstává otevřený (stay-open), dokud Tvor běží: macOS tak oprávnění dál přičítá „Tvorovi“.
-#   spuštění / dvojklik / klik v Docku → start.sh (běží-li už Tvor, druhá kopie jen řekne „otevři Doupě“)
-#   Tvor skončí → applet se sám ukončí (kontrola co 10 s)
-SCRIPT="property spusteno : 0
-on tvor()
-	do shell script \"cd \" & quoted form of \"$DIR\" & \" && TVOR_APP=1 nohup /bin/bash start.sh </dev/null >> spider-app.log 2>&1 &\"
-	set spusteno to (current date)
-end tvor
-on run
-	tvor()
-end run
-on reopen
-	tvor()
-end reopen
-on idle
-	if ((current date) - spusteno) > 90 then
-		try
-			do shell script \"/usr/bin/pgrep -qf 'python agent.py'\"
-		on error
-			quit
-		end try
-	end if
-	return 10
-end idle"
+# Tvor.app = malý nativní spouštěč (TvorApp.m): pustí start.sh, při dalším dvojkliku řekne běžícímu Tvorovi
+# „otevři Doupě“ a skončí, když skončí Tvor.  Agent běží jako dítě aplikace → oprávnění patří Tvorovi.
+command -v clang >/dev/null || { echo "Chybí Xcode Command Line Tools (xcode-select --install)"; exit 1; }
 TMP="$(mktemp -d)/Tvor.app"
-printf '%s\n' "$SCRIPT" > "$(dirname "$TMP")/tvor.applescript"
-osacompile -s -o "$TMP" "$(dirname "$TMP")/tvor.applescript" >/dev/null
-/usr/libexec/PlistBuddy -c "Add :CFBundleIdentifier string cz.tvor.agent" "$TMP/Contents/Info.plist" 2>/dev/null \
-  || /usr/libexec/PlistBuddy -c "Set :CFBundleIdentifier cz.tvor.agent" "$TMP/Contents/Info.plist"
-/usr/libexec/PlistBuddy -c "Set :CFBundleName Tvor" "$TMP/Contents/Info.plist" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Add :LSUIElement bool true" "$TMP/Contents/Info.plist" 2>/dev/null || true
-/usr/libexec/PlistBuddy -c "Add :NSAppleEventsUsageDescription string 'Tvor ovládá Safari, aby za tebe hledal a četl.'" \
-  "$TMP/Contents/Info.plist" 2>/dev/null || true
+mkdir -p "$TMP/Contents/MacOS" "$TMP/Contents/Resources"
+clang -O2 -fobjc-arc -mmacosx-version-min=12.0 -framework Cocoa -DTVOR_DIR="\"$DIR\"" \
+  "$DIR/TvorApp.m" -o "$TMP/Contents/MacOS/Tvor"
+cat > "$TMP/Contents/Info.plist" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>CFBundleIdentifier</key><string>cz.tvor.agent</string>
+  <key>CFBundleName</key><string>Tvor</string>
+  <key>CFBundleDisplayName</key><string>Tvor</string>
+  <key>CFBundleExecutable</key><string>Tvor</string>
+  <key>CFBundleIconFile</key><string>Tvor</string>
+  <key>CFBundlePackageType</key><string>APPL</string>
+  <key>CFBundleShortVersionString</key><string>1.0</string>
+  <key>LSMinimumSystemVersion</key><string>12.0</string>
+  <key>LSUIElement</key><true/>
+  <key>NSHighResolutionCapable</key><true/>
+  <key>NSAppleEventsUsageDescription</key><string>Tvor ovládá Safari a Chrome, aby za tebe hledal, četl a psal.</string>
+  <key>NSScreenCaptureUsageDescription</key><string>Tvor vidí obrazovku, aby věděl, kam kliknout.</string>
+</dict></plist>
+PL
 if [ -f "$DIR/icon.png" ]; then
   ICONSET="$(mktemp -d)/Tvor.iconset"; mkdir -p "$ICONSET"
   for s in 16 32 128 256 512; do
     sips -z $s $s "$DIR/icon.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
     sips -z $((s*2)) $((s*2)) "$DIR/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
   done
-  iconutil -c icns "$ICONSET" -o "$TMP/Contents/Resources/applet.icns" 2>/dev/null || true
+  iconutil -c icns "$ICONSET" -o "$TMP/Contents/Resources/Tvor.icns" 2>/dev/null || true
 fi
 # Stálý podpis: místní certifikát „Tvor (mistni)“ v Klíčence (vyrobí se jednou).  macOS pak pozná, že nová
 # Tvor.app je pořád ten samý Tvor, a nechá jí Zpřístupnění i Záznam obrazovky.  Ad-hoc podpis („-“) se
@@ -80,7 +72,7 @@ fi
 SIG="-"
 security find-certificate -c "$IDENT" "$HOME/Library/Keychains/login.keychain-db" >/dev/null 2>&1 && SIG="$IDENT"
 # otisk = skript + ikona + podpis: když se změní něco z toho, aplikace se vyrobí znovu
-{ printf '%s\n' "$SCRIPT"; [ -f "$DIR/icon.png" ] && shasum "$DIR/icon.png" | cut -c1-40; echo "podpis $SIG"; } \
+{ printf '%s\n' "$DIR"; shasum "$DIR/TvorApp.m" "$DIR/tvor_app.sh" | cut -c1-40; [ -f "$DIR/icon.png" ] && shasum "$DIR/icon.png" | cut -c1-40; echo "podpis $SIG"; } \
   > "$TMP/Contents/Resources/tvor-src.txt"
 if ! codesign --force --deep -s "$SIG" "$TMP" >/dev/null 2>&1; then
   codesign --force --deep -s - "$TMP" >/dev/null 2>&1 || true
@@ -92,6 +84,7 @@ if [ -d "$APP" ] && cmp -s "$TMP/Contents/Resources/tvor-src.txt" "$APP/Contents
   same=1
 fi
 if [ "$same" = 0 ]; then
+  pkill -f "$APP/Contents/MacOS/" 2>/dev/null || true      # starý spouštěč (Tvor sám běží dál)
   rm -rf "$APP"
   mv "$TMP" "$APP"
   xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
