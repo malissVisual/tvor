@@ -69,7 +69,9 @@ našel se na obrazovce rychle?  klikal přesně a napoprvé?  netočil se v kruh
 jako u člověka?  Za úkol vyřešený jen přes web_search/read_pages bez práce na obrazovce dej nejvýš 5.
 „dalsi_ukol“ volej tak, aby procvičil orientaci na obrazovce (najít tlačítko, menu, pole, posunout k údaji, přepnout
 okno/aplikaci) – vždy bezpečně, nic neodesílat, nemazat a v aplikacích majitele nic nevytvářet (poznámky, soubory).  Web dělá tvor ve SVÉM okně Chromu, ne v Safari
-majitele – v zadání „dalsi_ukol“ Safari nezmiňuj a za práci v Chromu ho nekárej.""" % PRANI
+majitele – v zadání „dalsi_ukol“ Safari nezmiňuj a za práci v Chromu ho nekárej.  „dalsi_ukol“ dávej hlavně na
+webu (asi 4 z 5); v aplikacích Macu jen čtení.  Nikdy nezadávej Nastavení systému (oprávnění, Zpřístupnění), nic,
+co chce potvrzení majitele, ani úkoly o posouvání samotného Tvora.""" % PRANI
 
 
 # --------------------------------------------------------------------------------------------- soubory
@@ -391,7 +393,7 @@ VYCHOZI_UKOLY = (
     "najdi na Seznam Zprávách hlavní zprávu dne, otevři ji a shrň ji ve třech větách",
     "najdi tři firmy, které v Česku prodávají ocelové haly, a dej mi jejich weby",
     "otevři Kalkulačku, spočítej 23 × 47 a řekni výsledek (nic neukládej)",
-    "v Nastavení systému zjisti, jakou verzi macOS mám (nic neměň)",
+    "přes menu Apple → O tomto Macu zjisti, jakou verzi macOS mám, a okno zase zavři",
 )
 
 
