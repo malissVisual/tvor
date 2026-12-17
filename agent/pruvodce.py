@@ -1,7 +1,7 @@
 # -*- coding: utf-8 -*-
 """
 pruvodce.py – průvodce prvním spuštěním.  Kupující stáhne Tvora a za pár kliků má hotovo to, co majitel řešil
-ručně: oprávnění macOS, Chrome („Povolit“), přihlášení na sítích, spuštění po přihlášení a Mac, který neusne.
+ručně: oprávnění macOS, vlastní Chrome pro klony, přihlášení na sítích, spuštění po přihlášení a Mac, který neusne.
 
 Apple oprávnění (Zpřístupnění, Záznam obrazovky, Plný přístup k disku, Automatizace) musí zapnout člověk – obejít
 to nejde.  Průvodce proto u každého kroku jen otevře SPRÁVNÝ panel Nastavení (nebo vyvolá systémový dotaz, kde jen
@@ -42,7 +42,8 @@ KROKY = (
     ("automation", "Ovládání Safari a Chromu", "macOS se zeptá – jen klikni Povolit.", "Povolit", True),
     ("disk", "Plný přístup k disku", "Kvůli Chromu a souborům. Přetáhni Tvor do seznamu.",
      "Otevřít Nastavení", False),
-    ("chrome", "Připojit Chrome", "Klony pracují v tvém Chromu. V Chromu jednou klikni Povolit.", "Připojit", False),
+    ("chrome", "Chrome pro klony", "Tvor si pustí vlastní Chrome (svůj profil, nic nepovoluješ). Tvůj Chrome nechá být.",
+     "Spustit", False),
     ("ucty", "Účty na sítích", "Přihlas se jednou – Tvor si to pamatuje.", "Přihlásit", False),
     ("login", "Spouštět s Macem", "Tvor naběhne sám po zapnutí Macu.", "Zapnout", False),
     ("awake", "Mac neusne", "Dokud Tvor běží, Mac ani monitor neusnou.", "", False),
