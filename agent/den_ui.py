@@ -471,6 +471,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     <button class="tab" type="button" data-open="presets" aria-expanded="false">⚡ Úkoly</button>
     <button class="tab" type="button" data-open="prefs" aria-expanded="false">⚙︎ Nastavení</button>
     <button class="tab" type="button" data-open="chat" aria-expanded="false">💬 Chat</button>
+    <button class="tab" type="button" id="skinTab" title="Šatna – skiny pavouka (⌘K)">👕 Šatna</button>
   </nav>
 
   <section class="presets" aria-label="Předvolby">
@@ -1171,14 +1172,14 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     if (on == null) on = !den.classList.contains(cls);
     if (on) { den.classList.remove('open-presets'); den.classList.remove('open-prefs'); if (name !== 'chat') den.classList.remove('open-chat'); }
     den.classList.toggle(cls, on);
-    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tab[data-open]'), function (b) {
       b.setAttribute('aria-expanded', den.classList.contains('open-' + b.getAttribute('data-open')) ? 'true' : 'false');
     });
     if (on && name === 'chat') { setTimeout(focusInput, 60); if (S.stick) toBottom(); }
     sizeUp();
   }
   S.openPart = openPart;
-  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+  Array.prototype.forEach.call(document.querySelectorAll('.tab[data-open]'), function (b) {
     b.addEventListener('click', function () { openPart(b.getAttribute('data-open')); });
   });
   var lastH = 0;
@@ -1259,6 +1260,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   sendBtn.addEventListener('click', function () { if (canStop()) stop(); else submit(); });
   $('gear').addEventListener('click', function () { post({ settings: true }); });
   $('skin').addEventListener('click', function () { post({ locker: true }); });
+  $('skinTab').addEventListener('click', function () { post({ locker: true }); });
   $('shop').addEventListener('click', function () {
     if (S.biz && S.biz.box.parentNode) { feed.appendChild(S.biz.box); settle(true); }
     if (!S.busy) post({ biz: { open: true } });
