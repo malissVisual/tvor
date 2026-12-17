@@ -908,9 +908,9 @@ class Panel:
     def perch(self, screen_h, s):
         si = getattr(self.owner, "status_item", None)
         up = getattr(self.owner, "_user_perch", None)
-        if up is not None and (not self.win.isVisible() or self.win.isMiniaturized()):
+        if up is not None and (si is not None or not self.win.isVisible() or self.win.isMiniaturized()):
             return up                              # majitel ho sám položil: zůstane tam
-        if si is not None and (not self.win.isVisible() or self.win.isMiniaturized()):
+        if si is not None:                         # v liště: za menu neběhá, leží ve svém rohu
             # bublina schovaná: pavouk si po práci lehne do pravého dolního rohu (nad Dock, ne přes okna)
             try:
                 v = NSScreen.mainScreen().visibleFrame()
