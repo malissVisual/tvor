@@ -5170,8 +5170,17 @@ class App:
         except Exception as e:
             self._chrome_chyba = (cdp.PORT_CHYBA[0] or str(e))[:200]
             dlog("[klony] chrome:", repr(e)[:300], "|", cdp.PORT_CHYBA[0])
-            rada = ("macOS Tvorovi nedovolí číst data Chromu: Nastavení systému → Soukromí a zabezpečení → Plný přístup "
-                    "k disku → zapni Tvor (a Python)." if cdp.PORT_CHYBA[0].startswith("nesmím") else cdp.NAVOD)
+            nesmim = cdp.PORT_CHYBA[0].startswith("nesmím")
+            rada = ("macOS Tvorovi nedovolí číst data Chromu (jen tak zjistí, kam se k Chromu připojit). Otevřel jsem "
+                    "ti Nastavení → Soukromí a zabezpečení → **Plný přístup k disku**: zapni tam **Tvor** (když tam "
+                    "není, přidej ho tlačítkem + z Aplikace ve tvé složce) a pak napiš „klony“." if nesmim else cdp.NAVOD)
+            if nesmim and D.IS_MAC and not getattr(self, "_fda_ukazano", False):
+                self._fda_ukazano = True
+                try:
+                    subprocess.run(["/usr/bin/open", "x-apple.systempreferences:com.apple.preference.security?"
+                                    "Privacy_AllFiles"], timeout=10, capture_output=True)
+                except Exception:
+                    pass
             self.overlay.send("note", text="Klony: k Chromu se nepřipojím (%s). %s" % (self._chrome_chyba, rada))
             return None, []
         dlog("[klony] chrome připojený, port", p.port)
