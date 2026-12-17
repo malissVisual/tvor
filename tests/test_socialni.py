@@ -220,5 +220,77 @@ ok(len(sim.souls) == 1, "absorb bez místa nic nedělá (overlay ho doplní)")
 sim.handle({"cmd": "trophies", "n": 0})
 ok(sim.geometry()["trophy"] is None, "0 = štos zmizí")
 
+# ------------------------------------------------------------------------------- růst dosahu: účty a sledování
+fresh()
+SO.PAUZA_SLED_S = 0
+pol2 = P.Policy({"publish_own": False, "computer_control": True, "typing": True, "see_screen": True, "confirm": "never"})
+pol2.publish_task, pol2.task_text, pol2.social_round = True, "", True
+sp = FakeSpider()
+ex = SO.Extra(cekej=lambda s: None, policy=pol2)
+ok(ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/stajnapoli", "nazev": "Stáj NaPoli", "typ": "stranka",
+                          "proc": "jezdecká stáj, přidává každý týden"}, sp).startswith("Zapsáno"), "účet z oboru se zapíše")
+ok(ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/stajnapoli/", "nazev": "Stáj NaPoli", "typ": "stranka"}, sp)
+   == "Už ho máme v úlovcích.", "stejný účet podruhé ne")
+ok("nepřidávej" in ex.handle("sit_ucet", {"odkaz": "https://www.facebook.com/groups/konevcechach", "nazev": "Koně v Čechách",
+                                         "typ": "skupina"}, sp), "skupina se jen doporučí")
+ok(klik(pol2, "Sledovat") == P.CONFIRM, "bez schválení kódem Sledovat neprojde ani v kole")
+r = ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/stajnapoli"}, sp)
+ok(r.startswith("ANO"), "sledovat stránku z oboru smí (%s)" % r[:40])
+ok(klik(pol2, "Sledovat") == P.ALLOW, "po schválení kódem Sledovat projde")
+ok(klik(pol2, "To se mi líbí") == P.CONFIRM, "lajk ani tak ne")
+ok(klik(pol2, "Přidat se ke skupině") == P.CONFIRM, "přidat se do skupiny ani tak ne")
+ex.handle("sit_sledovano", {"odkaz": "https://www.facebook.com/stajnapoli", "nazev": "Stáj NaPoli"}, sp)
+ok(klik(pol2, "Sledovat") == P.CONFIRM, "po zápisu sledování se okno pro Sledovat zase zavře")
+ok(SO.dnes_sledovani() == 1 and SO.dnes_prace() == 1, "sledování se počítá do dnešní práce (štos)")
+ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/stajnapoli"}, sp).startswith("NE"), "podruhé stejný účet ne")
+ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/groups/konevcechach"}, sp).startswith("NE"), "skupinu ne")
+ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://example.com/x"}, sp).startswith("NE"), "mimo Facebook ne")
+ex.sledovane = [{}] * SO.SLED_NA_KOLO
+ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/farmaA"}, sp).startswith("NE"), "víc než SLED_NA_KOLO v kole ne")
+ex.sledovane = []
+for i in range(SO.LIMIT_SLED):
+    SO.zapis("sledovani", url="https://www.facebook.com/f%d" % i)
+ok(ex.handle("sit_smim_sledovat", {"odkaz": "https://www.facebook.com/farmaB"}, sp).startswith("NE"), "po denním limitu sledování ne")
+k = SO.karta()
+ok(k["sled"] >= SO.LIMIT_SLED and k["limit_sled"] == SO.LIMIT_SLED and k["uctu"] >= 2, "karta ukazuje sledování a účty")
+ok(any(i.get("typ") == "skupina" for i in k["items"]), "skupina je v úlovcích označená")
+ok("Koho sledovat" in SO.profil() and "sit_smim_sledovat" in SO.zadani(1), "profil i zadání kola počítají se sledováním")
+
+# ------------------------------------------------------------------------------- Safari: žádná zbytečná okna
+import safari as SF
+
+def fake_safari(adopt_out):
+    calls = []
+    def run(script, *args, **kw):
+        name = [k for k, v in vars(SF).items() if v is script and k.startswith("S_")][0]
+        calls.append((name,) + args)
+        if name == "S_ADOPT":
+            return adopt_out
+        if name == "S_NEW":
+            return "99"
+        if name == "S_JS":
+            return "1"
+        if name == "S_TEXT":
+            return "text"
+        return ""
+    sf = SF.Safari(run=run, sleep=lambda s: None)
+    sf.js_ok = False
+    return sf, calls
+
+sf, calls = fake_safari("17,tab")
+sf.open("https://www.facebook.com/groups/feed/", timeout=0.01)
+ok(sf.win == 17 and not any(c[0] == "S_NEW" for c in calls), "otevřený Facebook: pracuje v jeho kartě, žádné nové okno")
+ok(any(c[0] == "S_ADOPT" and c[1] == "facebook.com" for c in calls), "karta se hledá podle webu (facebook.com)")
+ok(any(c[0] == "S_OPEN" and c[1] == 17 for c in calls), "adresa se otevře v nalezeném okně")
+sf, calls = fake_safari("23,new")
+sf.open("https://www.seznam.cz/", timeout=0.01)
+ok(sf.win == 23 and not any(c[0] == "S_NEW" for c in calls), "jiný web: nová karta v otevřeném okně, ne nové okno")
+sf, calls = fake_safari("")
+sf.open("https://www.seznam.cz/", timeout=0.01)
+ok(sf.win == 99 and any(c[0] == "S_NEW" for c in calls), "Safari bez oken: teprve pak nové okno")
+calls.clear()
+sf.open("https://www.facebook.com/", timeout=0.01)
+ok(not any(c[0] in ("S_ADOPT", "S_NEW") for c in calls), "jednou nalezené okno se používá dál")
+
 print("\n%d chyb" % fails)
 sys.exit(1 if fails else 0)

@@ -40,6 +40,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -231,6 +232,7 @@ SOCIAL_TITLE_RX = _rx(r"(facebook|instagram|linkedin|tiktok|youtube|threads|\bx\
 DM_TITLE_RX = _rx(r"(messenger|zpravy|messages|inbox|chat|direct)")
 ENGAGE_RX = _rx(r"^(to se mi libi|libi se mi|like|liked|sledovat|follow|follow back|odebirat|pridat se ke skupine|"
                 r"pridat se|join|join group|pridat do pratel|add friend|potvrdit zadost|reagovat|react)$")
+FOLLOW_RX = _rx(r"^(sledovat|follow|odebirat)$")
 SHARE_RX = _rx(r"^(sdilet|sdilet ted|share|share now|sdilet do kanalu|sdilet jako prispevek|repost)$")
 ENGAGE_ASK_RX = _rx(r"(^|[^a-z])(lajkni|lajkuj|olajkuj|dej like|dej lajk|sleduj|zacni sledovat|follow|pridej se|pridat se|"
                     r"pridej do pratel|odebirej)")
@@ -433,6 +435,7 @@ class Policy:
     def __init__(self, data=None, path=None):
         self.publish_task = False         # běžící úkol majitele žádá o příspěvek (nastavuje agent u každého úkolu)
         self.social_round = False         # běží kolo Sociálních sítí (majitel ho zapnul): komentáře bez ptaní
+        self.social_follow_until = 0.0    # do kdy smí kliknout na Sledovat (kód Sociálních sítí to právě schválil)
         self.task_text = ""               # zadání běžícího úkolu majitele (lajk/sledování/sdílení jen na výslovné přání)
         self.path = path                  # None = jen v paměti (testy); load() dává DEFAULT_PATH
         self._lock = threading.RLock()
@@ -769,6 +772,9 @@ class Policy:
             ukol = fold(self.task_text)
             if in_browser and SHARE_RX.search(label) and not SHARE_ASK_RX.search(ukol):
                 return CONFIRM, "Sdílet cizí příspěvek budu, jen když o sdílení výslovně požádáš."
+            if (in_browser and self.social_round and FOLLOW_RX.search(label) and time.time() < self.social_follow_until
+                    and SOCIAL_TITLE_RX.search(fold(a.get("window_title")))):
+                return None                        # Sociální sítě: tohle sledování právě schválil kód (limit, pauza)
             if in_browser and ENGAGE_RX.search(label) and not ENGAGE_ASK_RX.search(ukol):
                 return CONFIRM, "Lajky, sledování a přidávání do skupin dělám, jen když o ně výslovně požádáš."
             m = PUBLISH_RX.search(texts)

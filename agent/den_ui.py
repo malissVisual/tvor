@@ -637,7 +637,7 @@ section.live .mark{border-radius:7px}
 
   <section class="site" aria-label="Sociální sítě">
     <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
-    <p id="siteN" class="site-n">Tvor sám projde Facebook, najde příspěvky, které k tvému účtu sedí, a pod pár z nich napíše krátký komentář. Nejvýš 10 denně, s pauzami. Zastavíš ho tady nebo Esc.</p>
+    <p id="siteN" class="site-n">Tvor sám projde Facebook, najde příspěvky, které k tvému účtu sedí, a pod pár z nich napíše krátký komentář. Najde i účty z oboru a začne je sledovat. Nejvýš 10 komentářů a 10 sledování denně, s pauzami. Zastavíš ho tady nebo Esc.</p>
     <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
     <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
     <div id="siteL" class="site-l" role="log" aria-live="polite"></div>
@@ -1183,8 +1183,10 @@ section.live .mark{border-radius:7px}
 
   // ------------------------------------------------------------------ SÍTĚ: smyčka na sociálních sítích + štos úlovků
   function siteItem(it) {
-    var kom = it.druh === 'komentar', row = el('div', 'site-i ' + (kom ? 'k' : 'n')), head = el('p', 'site-m'), links, u, b;
-    head.appendChild(el('span', 'site-k', kom ? '✎ komentář' : '◎ nalezeno'));
+    var kom = it.druh === 'komentar' || it.druh === 'sledovani', row = el('div', 'site-i ' + (kom ? 'k' : 'n')),
+        head = el('p', 'site-m'), links, u, b,
+        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', ucet: it.typ === 'skupina' ? '◇ skupina pro tebe' : '◇ účet' };
+    head.appendChild(el('span', 'site-k', KIND[it.druh] || '◎ nalezeno'));
     head.appendChild(txt('  ' + oneLine(it.cas, 20) + ' · ' + oneLine(it.autor || 'příspěvek', 70)));
     row.appendChild(head);
     if (it.o_cem) row.appendChild(el('p', 'site-o sel', oneLine(it.o_cem, 240)));
@@ -1206,7 +1208,8 @@ section.live .mark{border-radius:7px}
     $('siteDot').className = 'site-dot' + (run ? ' run' : on ? ' on' : '');
     $('siteSt').textContent = run ? 'Právě loví' : on ? 'Běží' : 'Vypnuto';
     $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + 'facebook', 60);
-    $('siteN').textContent = oneLine('dnes ' + (m.dnes || 0) + '/' + (m.limit || 10) + ' komentářů · ' + oneLine(m.dalsi, 80) +
+    $('siteN').textContent = oneLine('dnes ' + (m.dnes || 0) + '/' + (m.limit || 10) + ' komentářů · ' +
+      (m.limit_sled ? (m.sled || 0) + '/' + m.limit_sled + ' sledování · ' : '') + oneLine(m.dalsi, 80) +
       (m.note ? ' · ' + m.note : ''), 300);
     go.textContent = on ? '■ Zastavit' : '▶ Spustit'; go.classList.toggle('on', on); go.disabled = false;
     list.textContent = '';
@@ -1219,8 +1222,9 @@ section.live .mark{border-radius:7px}
     }
     S.socIds = seen;
     $('siteE').hidden = items.length > 0;
-    $('siteCount').textContent = (m.komentaru || m.nalezu) ? (m.komentaru || 0) + ' komentářů · ' + (m.nalezu || 0) + ' nálezů' : '';
-    var badge = $('siteBadge'); badge.textContent = String(m.dnes || 0); badge.hidden = !(on || m.dnes);
+    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu) ? (m.komentaru || 0) + ' kom. · ' + (m.nalezu || 0) +
+      ' nál. · ' + (m.uctu || 0) + ' účtů' : '';
+    var badge = $('siteBadge'), n = (m.dnes || 0) + (m.sled || 0); badge.textContent = String(n); badge.hidden = !(on || n);
     sizeUp();
   }
   $('siteGo').addEventListener('click', function () {

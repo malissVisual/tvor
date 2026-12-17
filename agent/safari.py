@@ -18,6 +18,7 @@ import re
 import subprocess
 import time
 import unicodedata
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = HERE
@@ -130,6 +131,32 @@ S_NEW = '''on run argv
     return (id of w) as text
   end tell
 end run'''
+S_ADOPT = '''on run argv
+  set host to item 1 of argv
+  tell application "Safari"
+    set best to ""
+    repeat with w in windows
+      try
+        if (count of tabs of w) > 0 and not (miniaturized of w) then
+          repeat with t in tabs of w
+            set u to URL of t
+            if host is not "" and u is not missing value and u contains host then
+              set current tab of w to t
+              return ((id of w) as text) & ",tab"
+            end if
+          end repeat
+          if best is "" then set best to ((id of w) as text)
+        end if
+      end try
+    end repeat
+    if best is "" then return ""
+    tell window id (best as integer)
+      set t to make new tab at end of tabs
+      set current tab to t
+    end tell
+    return best & ",new"
+  end tell
+end run'''
 S_OPEN = '''on run argv
   tell application "Safari"
     set w to window id ((item 1 of argv) as integer)
@@ -196,26 +223,51 @@ class Safari:
         except ValueError:
             raise SafariError("Safari nevrátilo číslo okna (%r)" % str(out)[:60])
 
+    def _adopt(self, url):
+        """Nová okna Safari zbytečně nedělat: když už je otevřená karta se stejným webem (Facebook…), pracuje se
+        v ní; jinak v nové kartě okna, které už je otevřené.  Nové okno jen tehdy, když Safari žádné nemá.
+        → "tab" (karta se stejným webem) / "new" (nová karta v otevřeném okně) / None (Safari nemá žádné okno)."""
+        host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+        host = host[4:] if host.startswith("www.") else host
+        try:
+            out = str(self.run(S_ADOPT, host) or "").strip()
+        except NotAllowed:
+            raise
+        except Exception:
+            return None
+        wid, _, kind = out.partition(",")
+        try:
+            self.win = int(wid)
+        except ValueError:
+            return None
+        return kind or "new"
+
     def open(self, url, timeout=8.0, on_tick=None):
-        """Otevře adresu v tvorově okně (když okno není nebo ho majitel zavřel, udělá nové) a počká na načtení."""
+        """Otevře adresu v tvorově okně a počká na načtení.  Tvorovo okno ještě není (nebo ho majitel zavřel)
+        → použije už otevřené okno Safari (kartu se stejným webem, jinak novou kartu); nové okno až nakonec."""
         self._fresh = False
         if self.win is None:
-            self._new(url)
+            kind = self._adopt(url)
+            if not kind:
+                self._new(url)
+                return self.wait(timeout, on_tick)
+            mark = kind == "tab"                   # v nové prázdné kartě není co označovat
         else:
-            if self.js_ok is not False:        # starou stránku označit: čte se až NOVÁ (dřív se četly výsledky
-                try:                           # minulého hledání, protože stará stránka byla „complete“)
-                    self._fresh = self.js("window.__tvorStary=1;'1'") == "1"
-                except NotAllowed:
-                    raise
-                except Exception:
-                    self._fresh = False
-            try:
-                self.run(S_OPEN, self.win, url)
+            mark = True
+        if mark and self.js_ok is not False:   # starou stránku označit: čte se až NOVÁ (dřív se četly výsledky
+            try:                               # minulého hledání, protože stará stránka byla „complete“)
+                self._fresh = self.js("window.__tvorStary=1;'1'") == "1"
             except NotAllowed:
                 raise
-            except SafariError:               # okno je pryč → nové
-                self.win = None
-                self._new(url)
+            except Exception:
+                self._fresh = False
+        try:
+            self.run(S_OPEN, self.win, url)
+        except NotAllowed:
+            raise
+        except SafariError:                   # okno je pryč → nové
+            self.win = None
+            self._new(url)
         return self.wait(timeout, on_tick)
 
     def wait(self, timeout=8.0, on_tick=None):
