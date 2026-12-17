@@ -589,6 +589,10 @@ ok(x["sit"] == "tiktok" and x["prohlizec"] == "chrome", "položka fronty nese s�
 SO.z_okna({"action": "odeslat", "id": x["id"]}, sp)
 ok(SO.k_odeslani() is None and SO.k_odeslani("chrome")["id"] == x["id"], "Tvor v Safari ji neodešle, klon v Chromu ano")
 ok(SO.odesli(None, sp, prohlizec="safari")["answer"].startswith("Sociální sítě: nic"), "odesli bez prohlížeče klonu nic nedělá")
+ok(SO.k_odeslani("chrome", sit="instagram") is None and SO.k_odeslani("chrome", sit="tiktok")["id"] == x["id"],
+   "klon si vezme jen položky své sítě")
+ok(SO.odesli(None, sp, prohlizec="chrome", sit="instagram")["answer"].startswith("Sociální sítě: nic"),
+   "klon Instagramu neodešle položku z TikToku")
 z = SO.zadani(2, "tiktok", ["komentovat", "sledovat"])
 ok("tiktok.com/tag/" in z and "sit_komentar" in z, "zadání kola na TikToku vede na hashtagy")
 ok("Zveřejnit" in SO._zadani_odeslani(x) and "Přidat komentář" in SO._zadani_odeslani(x), "odeslání na TikToku zná pole")
