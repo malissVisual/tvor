@@ -522,6 +522,18 @@ section.live .mark{border-radius:7px}
 .site-tg[aria-pressed=true]{background:#fff;color:#000;box-shadow:none}
 .site-tg[aria-pressed=true]::before{content:'✓ '}
 .site-c+.site-go{margin-top:9px}
+.site-u{margin:2px 0 8px}
+.site-u>summary{cursor:pointer;list-style:none;font:500 10px/1.4 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:var(--mist)}
+.site-u>summary::-webkit-details-marker{display:none}
+.site-u>summary::before{content:'▸ '}
+.site-u[open]>summary::before{content:'▾ '}
+.site-u>summary span{text-transform:none;letter-spacing:0;color:var(--dim)}
+.site-ur{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:6px 0;border-top:1px solid rgba(255,255,255,.07)}
+.site-ur b{width:74px;font:600 10.5px/1.3 var(--mono);color:#fff}
+.site-ur .ok{flex:1;font:400 10.5px/1.3 var(--mono);color:var(--mist)}
+.site-ui{flex:1 1 120px;min-width:0;box-sizing:border-box;padding:5px 8px;border:0;border-radius:6px;background:rgba(255,255,255,.08);
+  color:#fff;font:400 11.5px/1.3 var(--mono);box-shadow:inset 0 0 0 1px rgba(255,255,255,.14)}
+.site-ui:focus{outline:none;box-shadow:inset 0 0 0 1px rgba(255,255,255,.6)}
 .site-i.v .site-k{color:#000;background:#fff;padding:0 4px;border-radius:3px}
 .site-w{margin:3px 0 0;font:400 10.5px/1.4 var(--mono);color:var(--dim)}
 .site-q{margin:4px 0 2px}
@@ -668,6 +680,7 @@ section.live .mark{border-radius:7px}
       <span class="site-cl">dělá</span>
       <button class="site-tg" type="button" data-co="komentovat" aria-pressed="false" title="Komentuje cizí příspěvky z oboru">Komentuje</button>
       <button class="site-tg" type="button" data-co="sledovat" aria-pressed="false" title="Hledá účty z oboru a pár jich denně začne sledovat">Sleduje účty</button>
+      <button class="site-tg" type="button" data-co="lajkovat" aria-pressed="false" title="Lajkuje dobré příspěvky z oboru, které našel (každý jednou)">Lajkuje</button>
       <button class="site-tg" type="button" data-co="odpovidat" aria-pressed="false" title="Odpovídá na komentáře pod tvými příspěvky; cenu a citlivé věci nechá tobě">Odpovídá</button>
       <button class="site-tg" type="button" data-co="prispevky" aria-pressed="false" title="Připraví návrh příspěvku z realizací; zveřejní ho až po tvém Schválit (Facebook)">Navrhuje příspěvky</button>
     </div>
@@ -678,6 +691,12 @@ section.live .mark{border-radius:7px}
       <button class="site-tg" type="button" data-co="tiktok" aria-pressed="false">TikTok</button>
       <button id="siteKlony" class="site-tg" type="button" aria-pressed="false" hidden title="Každá síť ve vlastním okně najednou">Klony (sítě najednou)</button>
     </div>
+    <details id="siteU" class="site-u">
+      <summary>Účty · přihlášení <span id="siteUs"></span></summary>
+      <p class="site-w">Tvor se na sítě přihlásí sám. Jméno a heslo se uloží jen do Klíčenky tohoto Macu (ne do souboru ani do prohlížeče). Hesla z prohlížečů Tvor nikdy nečte. Když síť chce kód z SMS nebo captchu, řekne ti.</p>
+      <div id="siteUL"></div>
+      <p id="siteUn" class="site-w" role="status"></p>
+    </details>
     <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
     <div id="siteQ" class="site-q" hidden>
       <div class="sec-h site-h"><span>K odeslání</span><span id="siteQn"></span></div>
@@ -1227,15 +1246,16 @@ section.live .mark{border-radius:7px}
 
   // ------------------------------------------------------------------ SÍTĚ: smyčka na sociálních sítích + štos úlovků
   function siteItem(it) {
-    var kom = /^(komentar|sledovani|odpoved|zprava|prispevek)$/.test(it.druh || ''), vyr = it.druh === 'k_vyrizeni',
+    var kom = /^(komentar|sledovani|lajk|odpoved|zprava|prispevek)$/.test(it.druh || ''), vyr = it.druh === 'k_vyrizeni',
         row = el('div', 'site-i ' + (vyr ? 'v' : kom ? 'k' : 'n')), head = el('p', 'site-m'), links, u, b,
-        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', odpoved: '↩ odpověď', zprava: '✉ zpráva',
+        KIND = { komentar: '✎ komentář', nalez: '◎ nalezeno', sledovani: '+ sleduje', lajk: '♥ lajk', odpoved: '↩ odpověď',
+                 zprava: '✉ zpráva',
                  k_vyrizeni: '! pro tebe', navrh: '▢ návrh příspěvku', prispevek: '▲ zveřejněno',
                  ucet: it.typ === 'skupina' ? '◇ skupina pro tebe' : '◇ účet' },
         STAV = { ceka: 'čeká na tvoje schválení', schvaleno: 'schválený, zveřejní ho', odesila: 'právě ho zveřejňuje',
                  odeslano: 'zveřejněný', zamitnuto: 'zahozený' };
     head.appendChild(el('span', 'site-k', KIND[it.druh] || '◎ nalezeno'));
-    head.appendChild(txt('  ' + oneLine(it.cas, 20) + (it.sit === 'instagram' ? ' · IG' : '') + ' · ' +
+    head.appendChild(txt('  ' + oneLine(it.cas, 20) + (it.sit === 'instagram' ? ' · IG' : it.sit === 'tiktok' ? ' · TikTok' : '') + ' · ' +
       oneLine(it.autor || 'příspěvek', 70)));
     row.appendChild(head);
     if (it.o_cem) row.appendChild(el('p', 'site-o sel', (it.druh === 'odpoved' || it.druh === 'zprava' ? 'na: „' : '') + oneLine(it.o_cem, 240) + (it.druh === 'odpoved' || it.druh === 'zprava' ? '“' : '')));
@@ -1267,6 +1287,7 @@ section.live .mark{border-radius:7px}
     $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + (site.length ? site.join(' + ') : 'žádná síť'), 60);
     if (c.komentovat) parts.push(pocet(m.dnes, 'komentář', 'komentáře', 'komentářů'));
     if (c.sledovat) parts.push((m.sled || 0) + ' sledování');
+    if (c.lajkovat && m.lajk) parts.push(pocet(m.lajk, 'lajk', 'lajky', 'lajků'));
     if (c.odpovidat) parts.push(pocet(m.odp, 'odpověď', 'odpovědi', 'odpovědí'));
     if (m.ceka) parts.push(pocet(m.ceka, 'návrh', 'návrhy', 'návrhů') + ' ke schválení');
     var cq = (Array.isArray(m.k_odeslani) ? m.k_odeslani : []).filter(function (x) { return x && (x.stav === 'ceka' || x.stav === 'rucne'); }).length;
@@ -1290,10 +1311,10 @@ section.live .mark{border-radius:7px}
     }
     S.socIds = seen;
     $('siteE').hidden = items.length > 0;
-    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi) ? [
-      pocet(m.komentaru, 'komentář', 'komentáře', 'komentářů'), m.odpovedi ? pocet(m.odpovedi, 'odpověď', 'odpovědi', 'odpovědí') : '',
+    $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi || m.lajku) ? [
+      pocet(m.komentaru, 'komentář', 'komentáře', 'komentářů'), m.odpovedi ? pocet(m.odpovedi, 'odpověď', 'odpovědi', 'odpovědí') : '', m.lajku ? pocet(m.lajku, 'lajk', 'lajky', 'lajků') : '',
       m.nalezu ? pocet(m.nalezu, 'nález', 'nálezy', 'nálezů') : '', pocet(m.uctu, 'účet', 'účty', 'účtů')].filter(Boolean).join(' · ') : '';
-    var badge = $('siteBadge'), n = cq || ((m.dnes || 0) + (m.sled || 0) + (m.odp || 0));
+    var badge = $('siteBadge'), n = cq || ((m.dnes || 0) + (m.sled || 0) + (m.lajk || 0) + (m.odp || 0));
     badge.textContent = String(n); badge.hidden = !(on || n); badge.classList.toggle('hot', !!cq);
     badge.title = cq ? 'Čeká na tvoje Odeslat' : 'Dnešní práce';
     sizeUp();
@@ -1301,6 +1322,45 @@ section.live .mark{border-radius:7px}
   function pocet(n, a, b, c) {           // 1 komentář · 2 komentáře · 5 komentářů
     n = Math.max(0, Math.floor(Number(n) || 0));
     return n + ' ' + (n === 1 ? a : n >= 2 && n <= 4 ? b : c);
+  }
+  var UCTY = [['facebook', 'Facebook', 'e-mail nebo telefon'], ['instagram', 'Instagram', 'uživatel nebo e-mail'],
+              ['tiktok', 'TikTok', 'e-mail nebo uživatel']];
+  function uctyCard(m) {
+    var p = (m && m.prehled) || {}, list = $('siteUL'), n = 0;
+    list.textContent = '';
+    UCTY.forEach(function (u) {
+      var row = el('div', 'site-ur'), sit = u[0], login, heslo, b;
+      row.appendChild(el('b', '', u[1]));
+      function btn(label, cls, fn) { var e = el('button', 'site-tg' + (cls ? ' ' + cls : ''), label); e.type = 'button'; e.addEventListener('click', fn); row.appendChild(e); return e; }
+      function form() {
+        row.textContent = ''; row.appendChild(el('b', '', u[1]));
+        login = el('input', 'site-ui'); login.type = 'text'; login.placeholder = u[2]; login.autocomplete = 'off';
+        login.setAttribute('autocapitalize', 'off'); login.setAttribute('spellcheck', 'false'); login.setAttribute('aria-label', u[1] + ': ' + u[2]);
+        heslo = el('input', 'site-ui'); heslo.type = 'password'; heslo.placeholder = 'heslo'; heslo.autocomplete = 'new-password';
+        heslo.setAttribute('aria-label', u[1] + ': heslo');
+        row.appendChild(login); row.appendChild(heslo);
+        b = btn('Uložit', '', function () {
+          if (!trim(login.value) || !heslo.value) { $('siteUn').textContent = 'Vyplň jméno i heslo.'; return; }
+          b.disabled = true;
+          post({ ucty: { action: 'ulozit', sit: sit, login: trim(login.value), heslo: heslo.value } });
+          heslo.value = '';
+        });
+        heslo.addEventListener('keydown', function (e) { if (e.key === 'Enter') { e.preventDefault(); b.click(); } });
+      }
+      if (p[sit]) {
+        n++;
+        row.appendChild(el('span', 'ok', '✓ ' + oneLine(p[sit], 40)));
+        btn('Změnit', '', form);
+        btn('Smazat', '', function () { this.disabled = true; post({ ucty: { action: 'smazat', sit: sit } }); });
+      } else {
+        form();
+      }
+      list.appendChild(row);
+    });
+    $('siteUs').textContent = n ? n + '/3 uloženo' : 'nic uloženo';
+    $('siteUn').textContent = oneLine(m && m.note, 200);
+    if (m && m.otevri) { openPart('site', true); $('siteU').open = true; }
+    sizeUp();
   }
   function siteQueue(xs) {
     var box = $('siteQ'), list = $('siteQL'), i, live = 0;
@@ -1509,7 +1569,7 @@ section.live .mark{border-radius:7px}
     p.addEventListener('click', flip);
     p.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
   });
-  setTimeout(function () { post({ action: 'settings' }); }, 300);
+  setTimeout(function () { post({ action: 'settings' }); post({ ucty: { action: 'nacti' } }); }, 300);
   Array.prototype.forEach.call(document.querySelectorAll('[data-link]'), function (b) {
     function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'locker') post({ locker: true }); else if (l === 'shop') $('shop').click(); else if (l === 'site') openPart('site', true); }
     b.addEventListener('click', go);
@@ -1591,6 +1651,7 @@ section.live .mark{border-radius:7px}
         case 'biz': biz(m); break;
         case 'queue': queueCard(m); break;
         case 'social': socialCard(m); break;
+        case 'ucty': uctyCard(m); break;
         case 'ask': if (S.openPart) S.openPart('chat', true); ask(m); break;
         case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
         case 'focus': focusInput(); break;

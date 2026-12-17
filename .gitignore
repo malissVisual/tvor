@@ -22,3 +22,4 @@ agent/nastaveni.json
 tests/live/navod_plan.json
 tests/live/navod_snimek.jpg
 agent/doupe/socialni/
+agent/doupe/chrome/

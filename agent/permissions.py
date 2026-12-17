@@ -233,6 +233,7 @@ DM_TITLE_RX = _rx(r"(messenger|zpravy|messages|inbox|chat|direct)")
 ENGAGE_RX = _rx(r"^(to se mi libi|libi se mi|like|liked|sledovat|follow|follow back|odebirat|pridat se ke skupine|"
                 r"pridat se|join|join group|pridat do pratel|add friend|potvrdit zadost|reagovat|react)$")
 FOLLOW_RX = _rx(r"^(sledovat|follow|odebirat)$")
+LIKE_RX = _rx(r"^(to se mi libi|libi se mi|like|liked)$")
 # tlačítko, které na Facebooku zveřejní nový příspěvek (komentář se tam posílá Enterem nebo tlačítkem Komentovat)
 POST_BTN_RX = _rx(r"^(zverejnit|zverejnit ted|publikovat|publikovat ted|post|publish|pridat prispevek)$")
 SHARE_RX = _rx(r"^(sdilet|sdilet ted|share|share now|sdilet do kanalu|sdilet jako prispevek|repost)$")
@@ -438,6 +439,7 @@ class Policy:
         self.publish_task = False         # běžící úkol majitele žádá o příspěvek (nastavuje agent u každého úkolu)
         self.social_round = False         # běží kolo Sociálních sítí (majitel ho zapnul): komentáře bez ptaní
         self.social_follow_until = 0.0    # do kdy smí kliknout na Sledovat (kód Sociálních sítí to právě schválil)
+        self.social_like_until = 0.0      # do kdy smí kliknout na To se mi líbí (kód Sociálních sítí to právě schválil)
         self.social_post_until = 0.0      # do kdy smí na Facebooku zveřejnit příspěvek (majitel ho schválil v Ke schválení)
         self.social_send_until = 0.0      # do kdy smí odeslat komentář / odpověď (majitel ji v SÍTÍCH sám odeslal klikem)
         self.task_text = ""               # zadání běžícího úkolu majitele (lajk/sledování/sdílení jen na výslovné přání)
@@ -779,6 +781,9 @@ class Policy:
             if (in_browser and self.social_round and FOLLOW_RX.search(label) and time.time() < self.social_follow_until
                     and SOCIAL_TITLE_RX.search(fold(a.get("window_title")))):
                 return None                        # Sociální sítě: tohle sledování právě schválil kód (limit, pauza)
+            if (in_browser and self.social_round and LIKE_RX.search(label) and time.time() < self.social_like_until
+                    and SOCIAL_TITLE_RX.search(fold(a.get("window_title")))):
+                return None                        # Sociální sítě: tenhle lajk právě schválil kód (zapsaný nález)
             if in_browser and ENGAGE_RX.search(label) and (self.social_round or not ENGAGE_ASK_RX.search(ukol)):
                 return CONFIRM, "Lajky, sledování a přidávání do skupin dělám, jen když o ně výslovně požádáš."
             if (in_browser and self.social_round and POST_BTN_RX.search(label) and time.time() >= self.social_post_until

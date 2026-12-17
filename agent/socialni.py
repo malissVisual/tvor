@@ -76,6 +76,7 @@ KROKU_SLED = int(_num("SITE_KROKU_SLED", 30, 0, 90))        # navíc, když kolo
 LIMIT_SLED = int(_num("SITE_LIMIT_SLEDOVANI", 0, 0, 1000))
 SLED_NA_KOLO = int(_num("SITE_SLEDOVANI_NA_KOLO", 0, 0, 100))
 PAUZA_SLED_S = _num("SITE_PAUZA_SLED_S", 0, 0, 1800)
+LIMIT_LAJK = int(_num("SITE_LIMIT_LAJKU", 0, 0, 1000))     # lajků za den na jedné síti (0 = bez limitu, přání majitele)
 # Varování sítě (spam, omezení akcí, blokace, ověření účtu) → Tvor hned přestane pracovat a ohlásí to majiteli.
 VAROVANI_RX = re.compile(
     r"tuto funkci (ted|momentalne|zatim) nemuzete|docasne (jsme )?(zablokova|omezi|omezen)|(zablokovali|omezili) jsme (vam|vas)|"
@@ -108,12 +109,14 @@ ZAZITEK_RX = re.compile(
 
 SITE = ("facebook", "instagram", "tiktok")
 SIT_CS = {"facebook": "Facebook", "instagram": "Instagram", "tiktok": "TikTok"}
-CINNOSTI = ("komentovat", "sledovat", "odpovidat", "prispevky")
+CINNOSTI = ("komentovat", "sledovat", "lajkovat", "odpovidat", "prispevky")
 CINNOSTI_CS = {"komentovat": "komentuje příspěvky", "sledovat": "hledá a sleduje účty z oboru",
+               "lajkovat": "lajkuje dobré příspěvky z oboru",
                "odpovidat": "odpovídá na komentáře u nás, na odpovědi pod našimi komentáři a na zprávy",
                "prispevky": "připravuje návrhy vlastních příspěvků ke schválení"}
-# co je zapnuté, dokud majitel na kartě SÍTĚ nepřepne jinak (nové činnosti jsou vypnuté – rozhoduje majitel)
-VYCHOZI = {"komentovat": True, "sledovat": True, "odpovidat": True, "prispevky": False,
+# co je zapnuté, dokud majitel na kartě SÍTĚ nepřepne jinak (nové činnosti jsou vypnuté – rozhoduje majitel;
+# lajky si majitel výslovně přál: „tady to jsem lajknul … to je taky splněnej úkol“)
+VYCHOZI = {"komentovat": True, "sledovat": True, "lajkovat": True, "odpovidat": True, "prispevky": False,
            "facebook": True, "instagram": False, "tiktok": False}
 _SIT_KLICE = ("running", "dalsi", "kol", "posledni_komentar", "posledni_sledovani", "fails", "posledni_kolo")
 
@@ -192,6 +195,14 @@ RŮST DOSAHU: ÚČTY Z OBORU
 Sledování je JEDEN krok use_computer: „Na téhle stránce klikni na tlačítko Sledovat (nic jiného) a ověř, že
 ukazuje Sledujete.“ Limit ani pauzy nejsou – sleduj všechny účty, které opravdu sedí, a pracuj svižně."""
 
+ROLE_LAJKOVAT = """
+LAJKY (majitel si je přál – každý lajk je hotový úkol)
+- Pěkný příspěvek z našeho světa, který jsi zapsal přes sit_nalez, můžeš lajknout. Nejdřív sit_smim_lajk(odkaz) –
+  když vrátí ANO, jeden krok use_computer: „U tohoto příspěvku klikni jednou na To se mi líbí (Like / srdíčko),
+  nic jiného, a ověř, že je zvýrazněné.“ Hned potom sit_lajknuto(odkaz, autor).
+- Nelajkuj reklamy, inzeráty, politiku, neštěstí, sbírky, konkurenci ani nic ze seznamu Nikdy. Už lajknutý příspěvek
+  (tlačítko svítí) přeskoč. Na reakce jiné než To se mi líbí neklikej."""
+
 ROLE_ODPOVIDAT = """
 ODPOVĚDI LIDEM, KTEŘÍ NÁM NAPSALI (za %(ucet)s; připravíš je, odešle majitel jedním klikem) – má přednost
 - Komentáře pod našimi příspěvky, odpovědi pod našimi komentáři u cizích příspěvků a zmínky najdeš v oznámeních;
@@ -222,7 +233,8 @@ ROLE_PATA = """
 - sit_varovani(co) – HNED, když síť ukáže jakékoli varování: spam, „Tuto funkci teď nemůžete používat“, omezení
   nebo blokace akcí, ověření účtu, porušení zásad. Pak už nic nedělej a hned finish.
 
-Nikdy nelajkuj, nesdílej, nesleduj nic bez ANO od sit_smim_sledovat, nepřidávej se do skupin, nepiš soukromé zprávy,
+Nikdy nelajkuj nic bez ANO od sit_smim_lajk, nesdílej, nesleduj nic bez ANO od sit_smim_sledovat, nepřidávej se
+do skupin, nepiš soukromé zprávy,
 nic nekomentuj ani nezveřejňuj, neklikej na reklamy, nepřihlašuj se a nepřepínej účty. Odkazy nikdy nevymýšlej ani
 neodhaduj – jen adresu z adresního řádku, ze seznamu odkazů od open_url nebo tu, kterou opravdu vidíš; když ji
 nemáš, příspěvek otevři. Okno prohlížeče nepřepínej
@@ -241,8 +253,8 @@ POSTUP = {
 ODESLAT = {"facebook": "Enter", "instagram": "tlačítko Zveřejnit u komentáře", "tiktok": "tlačítko Zveřejnit (Post)"}
 
 PC_RULES = ("\n\nREŽIM SOCIÁLNÍ SÍTĚ – procházení: otevírej, posouvej a čti. Do polí komentářů a odpovědí nic nepiš "
-            "a nic neodesílej (to dělá majitel). Na Sledovat klikni jen tehdy, když to krok výslovně zadává, a jen "
-            "u té jedné stránky. Nic nelajkuj, nesdílej, nepřidávej se do skupin, nepiš soukromé zprávy, nepřepínej "
+            "a nic neodesílej (to dělá majitel). Na Sledovat nebo To se mi líbí klikni jen tehdy, když to krok "
+            "výslovně zadává, a jen u té jedné stránky nebo příspěvku. Jinak nic nelajkuj, nesdílej, nepřidávej se do skupin, nepiš soukromé zprávy, nepřepínej "
             "účty ani panely a okno prohlížeče nedávej na celou obrazovku.")
 
 PC_SEND = ("\n\nODESLÁNÍ SCHVÁLENÉHO TEXTU: majitel tenhle jeden komentář nebo odpověď v Doupěti přečetl a sám klikl "
@@ -294,6 +306,16 @@ TOOLS = [
      "description": "Po kliknutí na Sledovat (tlačítko ukazuje Sledujete): zapíše to do úlovků.",
      "input_schema": {"type": "object", "properties": {"odkaz": {"type": "string"}, "nazev": {"type": "string"}},
                       "required": ["odkaz"]}},
+    {"name": "sit_smim_lajk",
+     "description": "Před kliknutím na To se mi líbí (příspěvek je otevřený nebo zapsaný přes sit_nalez): smím? ANO / NE.",
+     "input_schema": {"type": "object", "properties": {
+         "odkaz": {"type": "string", "description": "odkaz přímo na příspěvek"}},
+         "required": ["odkaz"]}},
+    {"name": "sit_lajknuto",
+     "description": "Po kliknutí na To se mi líbí (tlačítko svítí): zapíše lajk do úlovků.",
+     "input_schema": {"type": "object", "properties": {
+         "odkaz": {"type": "string"}, "autor": {"type": "string", "description": "čí příspěvek to je"}},
+         "required": ["odkaz"]}},
     {"name": "sit_odpoved",
      "description": "Připrav odpověď na komentář pod naším příspěvkem nebo na odpověď pod naším komentářem do fronty "
                     "K odeslání (odešle ji majitel).",
@@ -339,6 +361,7 @@ TOOLS = [
 NAMES = tuple(t["name"] for t in TOOLS)
 TOOL_CINNOST = {"sit_nalez": "komentovat", "sit_komentar": "komentovat",
                 "sit_ucet": "sledovat", "sit_smim_sledovat": "sledovat", "sit_sledovano": "sledovat",
+                "sit_smim_lajk": "lajkovat", "sit_lajknuto": "lajkovat",
                 "sit_odpoved": "odpovidat", "sit_zprava": "odpovidat", "sit_k_vyrizeni": "odpovidat",
                 "sit_navrh": "prispevky", "sit_neprihlasen": None, "sit_varovani": None}
 
@@ -585,10 +608,14 @@ def dnes_odpovedi(sit=None):
     return _dnes("odpoved", sit)
 
 
+def dnes_lajku(sit=None):
+    return _dnes("lajk", sit)
+
+
 def dnes_prace():
     """Štos u pavouka: dnešní komentáře, sledování, odpovědi a zveřejněné příspěvky."""
     h = historie()
-    return sum(_dnes(d, h=h) for d in ("komentar", "sledovani", "odpoved", "zprava", "prispevek"))
+    return sum(_dnes(d, h=h) for d in ("komentar", "sledovani", "lajk", "odpoved", "zprava", "prispevek"))
 
 
 _KLIC_URL = ("story_fbid", "fbid", "id", "v")
@@ -1012,6 +1039,10 @@ def _sled_ok(sit, t=None):
     return not LIMIT_SLED or dnes_sledovani(sit) < LIMIT_SLED
 
 
+def _lajk_ok(sit):
+    return not LIMIT_LAJK or dnes_lajku(sit) < LIMIT_LAJK
+
+
 def ma_varovani():
     """Síť ukázala varování a majitel Sítě zatím znovu nezapnul."""
     return bool(stav().get("varovani"))
@@ -1041,6 +1072,8 @@ def plan_kola(sit, t=None):
         out.append("komentovat")
     if c["sledovat"] and _sled_ok(sit, t):
         out.append("sledovat")
+    if c["lajkovat"] and _lajk_ok(sit) and out:      # lajkuje jen u kola, které stejně prochází příspěvky
+        out.append("lajkovat")
     if (c["odpovidat"] and t - float(sst(sit).get("odp_kontrola") or 0) >= ODP_KAZDYCH_MIN * 60):
         # lidé, kteří nám napsali (komentář, odpověď, zpráva): každé kolo, i když komentářů čeká hodně
         out.append("odpovidat")
@@ -1201,12 +1234,13 @@ def karta(note=""):
     n = max(1, len(site))
     return {"on": bool(st.get("zapnuto")), "running": bool(bezi()), "dnes": dnes_komentaru(),
             "limit": LIMIT_DEN * n, "dalsi": dalsi_cs(), "ucet": ucet(),
-            "sled": dnes_sledovani(), "limit_sled": LIMIT_SLED * n, "odp": dnes_odpovedi(),
+            "sled": dnes_sledovani(), "limit_sled": LIMIT_SLED * n, "odp": dnes_odpovedi(), "lajk": dnes_lajku(),
             "varovani": (stav().get("varovani") or {}).get("co", "") if not st.get("zapnuto") else "",
             "ceka": sum(1 for v in navrhy.values() if v == "ceka"),
             "k_odeslani": [_k_odeslani_karta(x) for x in reversed(fronta()) if x.get("stav") in ZIVE][:30],
             "cinnosti": c, "site": site, "klony": _klony(),
             "uctu": sum(1 for z in vse if z.get("druh") in ("ucet", "sledovani")),
+            "lajku": sum(1 for z in vse if z.get("druh") == "lajk"),
             "nalezu": sum(1 for z in vse if z.get("druh") == "nalez"),
             "komentaru": sum(1 for z in vse if z.get("druh") == "komentar"),
             "odpovedi": sum(1 for z in vse if z.get("druh") in ("odpoved", "zprava")),
@@ -1299,6 +1333,26 @@ def _cekej(spider, cekej, konec, text=None):
         cekej(min(5.0, max(0.0, konec - time.time())))
 
 
+OHLAS = {"nalez": "◎ vytáhl jsem", "komentar": "✎ komentář k odeslání", "ucet": "◇ účet z oboru",
+         "sledovani": "+ sleduju", "lajk": "♥ lajk", "odpoved": "↩ odpověď k odeslání",
+         "zprava": "✉ odpověď na zprávu k odeslání", "k_vyrizeni": "! pro tebe"}
+
+
+def ohlas(spider, druh, kdo=""):
+    """Hotová věc hned vidět: klon ji ukáže jako štítek u svého okna (živý přísun úlovků), jeden Tvor bublinou."""
+    text = OHLAS.get(druh, "◎ " + str(druh))
+    kdo = " ".join(str(kdo or "").split())[:60]
+    text = "%s: %s" % (text, kdo) if kdo else text
+    try:
+        if getattr(spider, "klon", None) is not None:
+            spider.overlay.send("klon", ulovek=text)
+        else:
+            spider.overlay.say(text, for_=2.5)
+    except Exception:
+        pass
+    return text
+
+
 def _vysaj(spider, bod, big):
     try:
         pt = bod() if bod else None
@@ -1318,6 +1372,8 @@ def role(sit, plan):
         out.append(ROLE_KOMENTOVAT % {"postup": POSTUP[sit]})
     if "sledovat" in plan:
         out.append(ROLE_SLEDOVAT)
+    if "lajkovat" in plan:
+        out.append(ROLE_LAJKOVAT)
     if "odpovidat" in plan:
         out.append(ROLE_ODPOVIDAT % {"ucet": u, "odeslat": ODESLAT[sit]})
     if "prispevky" in plan:
@@ -1347,7 +1403,8 @@ class Extra:
         self.snimek = snimek             # () -> PNG bytes celé obrazovky (nebo None)
         self.bod = bod                   # () -> (x, y) odkud se úlovek utrhne (kde pavouk naposled pracoval)
         self.cekej = cekej
-        self.nalezy, self.pripravene, self.sledovane, self.ucty = [], [], [], []
+        self.nalezy, self.pripravene, self.sledovane, self.ucty, self.lajky = [], [], [], [], []
+        self.lajk_ok = ()
         self.odpovedi, self.k_vyrizeni, self.navrhy = [], [], []
         self.neprihlasen = False
         self.adresa = lambda: aktualni_url(self.prohlizec)    # klon si může dát vlastní (svoje okno Chrome)
@@ -1444,7 +1501,9 @@ class Extra:
             self.nalezy.append(z)
             self._vysaj(spider, False)
             ukaz(spider)
-            return "Zapsáno (%d. nález v tomhle kole)." % len(self.nalezy)
+            ohlas(spider, "nalez", args.get("autor") or args.get("o_cem"))
+            return "Zapsáno (%d. nález v tomhle kole)." % len(self.nalezy) + (
+                " Když je pěkný, můžeš ho lajknout (sit_smim_lajk)." if "lajkovat" in self.plan else "")
         if name == "sit_komentar":
             text = " ".join(str(args.get("text") or "").split())
             url, chyba = self.odkaz_prispevku(url)
@@ -1459,6 +1518,7 @@ class Extra:
             self.pripravene.append(x)
             self._vysaj(spider, True)
             ukaz(spider, "Nový komentář k odeslání: %s" % (_t(args.get("autor"), 40) or "příspěvek"))
+            ohlas(spider, "komentar", args.get("autor") or args.get("o_cem"))
             return ("Připraveno (%s) – čeká v K odeslání, odešle ho majitel. Do pole komentáře nic nepiš a pokračuj "
                     "dalším příspěvkem." % x["id"])
         if name == "sit_ucet":
@@ -1480,6 +1540,7 @@ class Extra:
             self.ucty.append(z)
             self._vysaj(spider, False)
             ukaz(spider)
+            ohlas(spider, "ucet", nazev or u)
             return "Zapsáno." + (" Skupinu jen doporučíme majiteli, nepřidávej se." if typ == "skupina" else "") + (
                 "" if u else " (Bez odkazu – byla to adresa výsledků hledání. Sledovat ho jde až na jeho stránce: "
                              "otevři ji kliknutím na název, ve stejné kartě.)")
@@ -1520,6 +1581,7 @@ class Extra:
                 self.policy.social_follow_until = 0.0
             self._vysaj(spider, True)
             ukaz(spider)
+            ohlas(spider, "sledovani", args.get("nazev") or url)
             var = self._varovani()
             if var:
                 self.varovani = True
@@ -1527,6 +1589,10 @@ class Extra:
                 return STOP_VAROVANI
             return ("Zapsáno. Dnes %d sledování." % dnes_sledovani(self.sit)) + (
                 "" if schvaleno else " Příště se nejdřív zeptej přes sit_smim_sledovat.")
+        if name == "sit_smim_lajk":
+            return self.smim_lajk(url)
+        if name == "sit_lajknuto":
+            return self.lajknuto(url, _t(args.get("autor"), 120), spider)
         if name == "sit_odpoved":
             text = " ".join(str(args.get("text") or "").split())
             url, chyba = self.odkaz_prispevku(url)
@@ -1540,6 +1606,7 @@ class Extra:
             self.odpovedi.append(x)
             self._vysaj(spider, True)
             ukaz(spider, "Nová odpověď k odeslání: %s" % (_t(args.get("komu"), 40) or "komentář"))
+            ohlas(spider, "odpoved", args.get("komu"))
             return "Připraveno (%s) – čeká v K odeslání, odešle ji majitel. Nic nepiš a pokračuj." % x["id"]
         if name == "sit_zprava":
             text = " ".join(str(args.get("text") or "").split())
@@ -1554,6 +1621,7 @@ class Extra:
             self.odpovedi.append(x)
             self._vysaj(spider, True)
             ukaz(spider, "Nová odpověď na zprávu k odeslání: %s" % (_t(args.get("komu"), 40) or "zpráva"))
+            ohlas(spider, "zprava", args.get("komu"))
             return "Připraveno (%s) – čeká v K odeslání, odešle ji majitel. Nic nepiš a pokračuj." % x["id"]
         if name == "sit_k_vyrizeni":
             co = _t(args.get("co"), 240)
@@ -1569,6 +1637,7 @@ class Extra:
             self.k_vyrizeni.append(z)
             self._vysaj(spider, False)
             ukaz(spider, "Pro tebe: %s" % (komu or "komentář"))
+            ohlas(spider, "k_vyrizeni", komu)
             return "Zapsáno pro majitele."
         if name == "sit_navrh":
             return self.navrh(args, spider)
@@ -1667,6 +1736,55 @@ class Extra:
         if self.policy is not None:      # ovládání smí teď (3 min) kliknout na Sledovat
             self.policy.social_follow_until = time.time() + 180.0
         return "ANO – na téhle stránce klikni jen na Sledovat a ověř, že ukazuje Sledujete: " + url
+
+    def smim_lajk(self, url):
+        """Smí Tvor lajknout tenhle příspěvek?  Jen zapsaný nález (z našeho světa), každý jednou.  ANO / NE"""
+        if "lajkovat" not in self.plan:
+            return "NE – lajkování majitel v SÍTÍCH vypnul."
+        url, chyba = self.odkaz_prispevku(url)
+        if chyba:
+            return chyba
+        if sit_z_url(url) not in (None, self.sit):
+            return "NE – v tomhle kole jen %s." % SIT_CS[self.sit]
+        nu = norm_url(url)
+        h = historie()
+        if any(norm_url(z.get("url")) == nu for z in h if z.get("druh") == "lajk"):
+            return "NE – tenhle příspěvek už je lajknutý. Pokračuj dalším."
+        if not any(norm_url(z.get("url")) == nu for z in list(self.nalezy) + [z for z in h if z.get("druh") == "nalez"]):
+            return ("NE – lajkujeme jen příspěvky z našeho světa: nejdřív ho zapiš přes sit_nalez, pak se zeptej "
+                    "znovu.")
+        if not _lajk_ok(self.sit):
+            return "NE – dnešní limit %d lajků je vyčerpaný." % LIMIT_LAJK
+        self.lajk_ok = tuple(self.lajk_ok) + (url,)
+        if self.policy is not None:      # ovládání smí teď (2 min) kliknout na To se mi líbí
+            self.policy.social_like_until = time.time() + 120.0
+        return ("ANO – u tohoto příspěvku klikni jednou na To se mi líbí (nic jiného) a ověř, že svítí. Pak "
+                "sit_lajknuto: " + url)
+
+    def lajknuto(self, url, autor, spider):
+        """Po kliknutí na To se mi líbí: lajk do úlovků (hotový úkol)."""
+        u, _ = self.odkaz_prispevku(url)
+        u = u or (self.lajk_ok[-1] if self.lajk_ok else "")
+        nu = norm_url(u)
+        schvaleno = any(norm_url(x) == nu for x in self.lajk_ok)
+        if self.policy is not None:
+            self.policy.social_like_until = 0.0
+        if nu and any(norm_url(z.get("url")) == nu for z in self.lajky):
+            return "Už zapsaný."
+        if not autor:
+            autor = next((z.get("autor") for z in reversed(self.nalezy) if norm_url(z.get("url")) == nu), "")
+        z = zapis("lajk", sit=sit_z_url(u) or self.sit, url=u, autor=autor)
+        self.lajky.append(z)
+        self._vysaj(spider, True)
+        ukaz(spider)
+        ohlas(spider, "lajk", autor or u)
+        var = self._varovani()
+        if var:
+            self.varovani = True
+            zastav_varovani(self.sit, var, spider)
+            return STOP_VAROVANI
+        return ("Zapsáno. Dnes %d lajků." % dnes_lajku(self.sit)) + (
+            "" if schvaleno else " Příště se nejdřív zeptej přes sit_smim_lajk.")
 
     def odkaz_konverzace(self, url):
         """Adresa jedné konverzace ve zprávách → (url, None); jinak z adresního řádku; jinak (None, "NE – …")."""
@@ -1884,6 +2002,8 @@ def souhrn(extra, veta=""):
         hlavni.append("%d %s z oboru, sleduje %d nových (dnes %d)" % (
             len(extra.ucty), _ceske(len(extra.ucty), "účet", "účty", "účtů"), len(extra.sledovane),
             dnes_sledovani(s)))
+    if "lajkovat" in extra.plan and extra.lajky:
+        hlavni.append("%d %s" % (len(extra.lajky), _ceske(len(extra.lajky), "lajk", "lajky", "lajků")))
     if "odpovidat" in extra.plan:
         hlavni.append("připravil %d %s, %d pro tebe" % (
             len(extra.odpovedi), _ceske(len(extra.odpovedi), "odpověď", "odpovědi", "odpovědí"), len(extra.k_vyrizeni)))
@@ -1916,6 +2036,7 @@ def _flags(policy, on):
     policy.social_round = bool(on)
     if not on:
         policy.social_follow_until = 0.0
+        policy.social_like_until = 0.0
         policy.social_post_until = 0.0
         policy.social_send_until = 0.0
 

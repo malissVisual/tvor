@@ -21,6 +21,7 @@ import inspect
 import json
 import os
 import re
+import sys
 import threading
 import time
 import unicodedata
@@ -28,15 +29,31 @@ import unicodedata
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = os.path.join(HERE, "doupe", "socialni")      # testy přepisují
 
+
+def profil_chrome():
+    """Vlastní profil Chrome pro klony (Tvorův, ne majitelův): Chrome se v něm s laděním na nic neptá
+    (žádné „Povolit“) a přihlášení si pamatuje.  Hesla do něj nedává Chrome, píše je Tvor z Účtů (trezor)."""
+    env = os.getenv("TVOR_CHROME_PROFIL")
+    if env:
+        return os.path.expanduser(env)
+    if sys.platform == "darwin":
+        return os.path.expanduser("~/Library/Application Support/Tvor/Chrome")
+    return os.path.join(HERE, "doupe", "chrome")
+
 SITE = ("facebook", "instagram", "tiktok")
 JMENA = {"facebook": "FACEBOOK", "instagram": "INSTAGRAM", "tiktok": "TIKTOK"}
 DOMENY = {"facebook": "facebook.com", "instagram": "instagram.com", "tiktok": "tiktok.com"}
 MAX_KLONU = 3
 CEKAT_PRIHLASENI_S = 600          # klon u přihlášení počká na majitele nejvýš 10 minut
+SEZENI_S = float(os.getenv("KLONY_SEZENI_S") or 1200)    # tak dlouho jedou klony kola za sebou bez čekání na ostatní
+MIN_KOLO_S = 20.0                 # kratší kolo = něco nehraje (síť nic nenabídla, chyba) → klon další kolo nepustí
+CHROME_MIN_W = 500                # užší okno Chrome na Macu neudělá (dlaždice by se jinak překrývaly naslepo)
 POLE_POLITIKY = (("social_round", False), ("social_follow_until", 0.0), ("social_post_until", 0.0),
-                 ("social_send_until", 0.0))
+                 ("social_send_until", 0.0),
+                 ("social_like_until", 0.0))
 STAVY = {"start": "vylézá", "premysli": "přemýšlí", "ceka": "čeká na myš", "ruce": "má myš",
-         "hotovo": "hotovo", "chyba": "chyba", "konec": "zastaveno", "prihlasit": "přihlas se"}
+         "hotovo": "hotovo", "chyba": "chyba", "konec": "zastaveno", "prihlasit": "přihlas se",
+         "prihlasuje": "přihlašuje se"}
 STOP_NAMES = ("TaskStopped", "UserQuit", "BrowserClosed", "StopRequested")
 
 
@@ -76,6 +93,22 @@ def _uloz(**kw):
 
 def zapnute():
     return bool(nastaveni().get("zapnuto"))
+
+
+_OKNA_LOCK = threading.Lock()
+
+
+def okno_site(sit):
+    """Id karty Chromu, ve které klon té sítě pracoval minule (po restartu Tvora ji vezme znovu)."""
+    v = (nastaveni().get("okna") or {}).get(sit)
+    return str(v) if v else None
+
+
+def zapamatuj_okno(sit, tid):
+    with _OKNA_LOCK:
+        o = dict(nastaveni().get("okna") or {})
+        o[sit] = str(tid)
+        _uloz(okna=o)
 
 
 def zapni():
@@ -127,6 +160,103 @@ UVOD = {"facebook": "https://www.facebook.com/", "instagram": "https://www.insta
         "tiktok": "https://www.tiktok.com/"}
 LOGIN = {"facebook": "https://www.facebook.com/login/", "instagram": "https://www.instagram.com/accounts/login/",
          "tiktok": "https://www.tiktok.com/login"}
+
+
+LOGIN_HESLO = dict(LOGIN, tiktok="https://www.tiktok.com/login/phone-or-email/email")   # formulář jméno + heslo
+
+# Formulář přihlášení: viditelné pole hesla, pole jména před ním a tlačítko odeslání (souřadnice v okně klona).
+_FORMULAR_JS = r"""(function(){
+  function vid(e){ if(!e) return false; var r=e.getBoundingClientRect(), s=getComputedStyle(e);
+    return r.width>4 && r.height>4 && s.visibility!=='hidden' && s.display!=='none' && r.bottom>0 && r.top<innerHeight; }
+  function st(e){ if(!e) return null; var r=e.getBoundingClientRect(); return [r.left+r.width/2, r.top+r.height/2]; }
+  var p=[].slice.call(document.querySelectorAll('input[type=password]')).filter(vid)[0];
+  if(!p) return JSON.stringify({p:null});
+  var f=p.form||document;
+  var u=[].slice.call(f.querySelectorAll('input[type=text],input[type=email],input[type=tel],input:not([type])'))
+    .filter(vid).filter(function(e){ return e.compareDocumentPosition(p) & Node.DOCUMENT_POSITION_FOLLOWING; }).pop();
+  var b=[].slice.call(f.querySelectorAll('button[type=submit],input[type=submit],button[name=login],[data-e2e=login-button]'))
+    .filter(vid)[0];
+  return JSON.stringify({u:st(u), p:st(p), b:st(b), pn:(p.value||'').length});
+})()"""
+# Lišta souhlasu s cookies před formulářem: jen volitelné odmítnout (nic navíc nepovolovat).
+_COOKIES_JS = r"""(function(){
+  var rx=/^(odmítnout volitelné|odmítnout volitelné soubory cookie|odmítnout vše|decline optional cookies|decline optional|only allow essential cookies|povolit pouze nezbytné|reject all|reject optional cookies)/i;
+  var b=[].slice.call(document.querySelectorAll('button,[role=button]')).filter(function(e){
+    var r=e.getBoundingClientRect(); return r.width>4 && r.height>4 && rx.test((e.innerText||e.getAttribute('aria-label')||'').trim()); })[0];
+  if(!b) return '';
+  var r=b.getBoundingClientRect(); return JSON.stringify([r.left+r.width/2, r.top+r.height/2]);
+})()"""
+OVERENI_URL_RX = re.compile(r"checkpoint|two_step|two_factor|twofactor|challenge|captcha|/codesubmit|auth_platform|"
+                            r"/verify|login_approvals|recover", re.I)
+OVERENI_TEXT_RX = re.compile(r"ověřovací kód|zadejte kód|zadej kód|bezpečnostní kód|kód z|potvrďte, že jste|"
+                             r"ověřte, že jste|ověření ve dvou krocích|dvoufázové|security code|enter the code|"
+                             r"verification code|two-factor|captcha|confirm it'?s you|verify it'?s you|"
+                             r"drag the slider|přetáhněte", re.I)
+SPATNE_TEXT_RX = re.compile(r"nesprávné heslo|heslo.{0,30}(není správné|nesprávné|neplatné)|špatné heslo|"
+                            r"incorrect password|wrong password|password (you entered|was) incorrect|"
+                            r"nepodařilo se nám najít|neodpovídá žádnému účtu|doesn'?t match any account|"
+                            r"maximum number of attempts|příliš mnoho pokusů", re.I)
+
+
+def prihlas_sam(karta, sit, udaje, susenky, cekej=time.sleep, stop=None, limit_s=35.0):
+    """Klon se přihlásí sám: v okně klona otevře přihlášení sítě, napíše jméno a heslo z Účtů (trezor) a odešle.
+    Heslo jde rovnou do pole přes Input.insertText – nikam se neukládá, neloguje ani neukazuje.
+    udaje = (login, heslo); susenky = () -> sušenky Chromu (jen jména a domény).
+    → "ok" | "overeni" (kód, captcha – musí majitel) | "spatne" (síť heslo nevzala) | "formular" (pole nenašel)
+      | "nevyslo" (po limit_s pořád nepřihlášený)"""
+    login_, heslo = udaje
+    karta.open(LOGIN_HESLO.get(sit) or LOGIN[sit], timeout=15.0)
+
+    def najdi():
+        try:
+            return json.loads(karta.js(_FORMULAR_JS) or "{}") or {}
+        except ValueError:
+            return {}
+    f = najdi()
+    if not f.get("p"):
+        try:
+            c = json.loads(karta.js(_COOKIES_JS) or "null")
+        except ValueError:
+            c = None
+        if c:
+            karta.klik(c[0], c[1])
+            cekej(1.0)
+            f = najdi()
+    if not f.get("p"):
+        return "formular"
+    vse = "cmd+a" if sys.platform == "darwin" else "ctrl+a"     # vybrat, co v poli zbylo (staré jméno)
+    if f.get("u"):
+        karta.klik(*f["u"])
+        karta.klavesa(vse)
+        karta.klavesa("Backspace")
+        karta.pis(login_, stop=stop)
+    karta.klik(*f["p"])
+    karta.klavesa(vse)
+    karta.klavesa("Backspace")
+    karta.vloz_tajne(heslo)
+    cekej(0.4)
+    f = najdi() or f
+    if f.get("b"):
+        karta.klik(*f["b"])
+    else:
+        karta.klavesa("Return")
+    konec = time.monotonic() + limit_s
+    while time.monotonic() < konec:
+        if stop is not None and stop.is_set():
+            return "nevyslo"
+        cekej(1.5)
+        if prihlasen(susenky(), sit):
+            return "ok"
+        try:
+            url, _ = karta.info()
+            text = karta.js("(document.body && document.body.innerText || '').slice(0, 4000)") or ""
+        except Exception:
+            continue
+        if OVERENI_URL_RX.search(url or "") or OVERENI_TEXT_RX.search(text):
+            return "overeni"
+        if SPATNE_TEXT_RX.search(text):
+            return "spatne"
+    return "nevyslo"
 
 
 def prihlasen(susenky, sit):
@@ -294,6 +424,7 @@ def odesilac(socialni):
 # --------------------------------------------------------------------------------------------- okno klona
 APLIKACE = {"chrome": ("Google Chrome", "Chromium", "Google Chrome for Testing", "Google Chrome Canary"),
             "safari": ("Safari", "Safari Technology Preview")}
+MALE_OKNO = 0.6         # okno téhož prohlížeče menší než tolik plochy klona = jeho bublina / dialog, ne zakrytí
 ZAKRYTO = 0.15          # klon kreslí rámeček, jmenovku, kurzor i sebe jen u okna, které je vidět (zakryto < 15 %)
 
 
@@ -328,7 +459,7 @@ def okno_klona(okna, prohlizec, rect, num=None, vlastni_pid=None):
         for i, (o, r) in enumerate(norm):
             if o.get("owner") not in jmena:
                 continue
-            p = _prunik(r, rect) / max(1.0, min(r[2] * r[3], rect[2] * rect[3]))
+            p = _prunik(r, rect) / max(1.0, r[2] * r[3], rect[2] * rect[3])    # bublina uvnitř dlaždice nestačí
             if p > best:
                 best, idx = p, i
         if best < 0.5:
@@ -339,7 +470,9 @@ def okno_klona(okna, prohlizec, rect, num=None, vlastni_pid=None):
         return None, tuple(rect) if rect else None, False
     me, r = norm[idx]
     plocha = max(1.0, r[2] * r[3])
-    kryje = sum(_prunik(r, r2) for o2, r2 in norm[:idx] if vlastni_pid is None or o2.get("pid") != vlastni_pid)
+    # Bublina prohlížeče nad oknem (Správce hesel, oprávnění, stahování) je část okna klona, ne cizí okno.
+    kryje = sum(_prunik(r, r2) for o2, r2 in norm[:idx] if (vlastni_pid is None or o2.get("pid") != vlastni_pid)
+                and not (o2.get("owner") == me.get("owner") and r2[2] * r2[3] < MALE_OKNO * plocha))
     return me.get("num"), r, kryje / plocha < ZAKRYTO
 
 
@@ -448,6 +581,7 @@ class Klon:
         self.vysledek = None
         self.chyba = None
         self.na_stav = None               # (klon) → jmenovka v overlayi
+        self.kol = 0                      # kolik kol za sebou klon v tomhle sezení odjel
 
     def nastav(self, stav):
         if stav == self.stav:
@@ -491,6 +625,7 @@ class Hejno:
         self.ruce = Ruce(na_zmenu=self._ruce_zmena)
         self.klony = []
         self.okna = set()                 # id oken Safari, která už mají klony (sdílené: dva klony nikdy v jednom)
+        self.do = None                    # do kdy (monotonic) klony pouštějí další kola samy (jeste_kolo)
 
     # --- ruce ----------------------------------------------------------------------------------------
     def _ruce_zmena(self, drzi, fronta):
@@ -533,8 +668,10 @@ class Hejno:
         site = [s for s in SITE if s in set(site or ())][:MAX_KLONU]
         if not site:
             return []
-        rects = dlazdice(len(site), self.screen)
+        chrome = any((prohlizece or {}).get(s, "chrome") in ("chrome", "prihlasit") for s in site)
+        rects = dlazdice(len(site), self.screen, min_w=CHROME_MIN_W if chrome else 400)
         self.klony = [Klon(s, r, i) for i, (s, r) in enumerate(zip(site, rects))]
+        self.do = time.monotonic() + SEZENI_S
         for k in self.klony:
             k.prohlizec = (prohlizece or {}).get(k.sit, "chrome")
             if k.prohlizec == "prihlasit":         # okno s přihlášením v Chromu, klon počká, až se majitel přihlásí
@@ -676,6 +813,28 @@ def _vycisti(answer):
     return out
 
 
+def ohlas_klona(klon, text):
+    """Štítek u okna klona (jako úlovek): „✓ přihlášeno“ apod."""
+    try:
+        klon.spider.overlay.send("klon", ulovek=str(text)[:90])
+    except Exception:
+        pass
+
+
+def jeste_kolo(socialni, sit, do, trvalo, t=None, ted=None):
+    """Má klon hned pustit další kolo své sítě?  Bez umělého čekání: Sítě zapnuté, bez varování, síť je na řadě
+    (má co dělat, pracovní doba), sezení hejna ještě běží a kolo nebylo podezřele krátké."""
+    ted = time.monotonic() if ted is None else ted
+    if do is None or ted >= do or trvalo < MIN_KOLO_S:
+        return False
+    try:
+        if not socialni.zapnuto() or ma_varovani(socialni):
+            return False
+        return socialni.na_rade(t=t, sit=sit) == sit
+    except Exception:
+        return False
+
+
 def souhrn(hejno):
     klony = hejno.klony
     out = ["### Klony · kolo hotové (%d %s najednou)" % (len(klony), "sítě" if 2 <= len(klony) <= 4 else "sítí")]
@@ -688,7 +847,8 @@ def souhrn(hejno):
             out.append("**%s** – zastaveno." % k.jmeno)
             continue
         radky = _vycisti((k.vysledek or {}).get("answer") if isinstance(k.vysledek, dict) else k.vysledek)
-        out.append("**%s** – %s" % (k.jmeno, radky[0] if radky else "hotovo."))
+        out.append("**%s**%s – %s" % (k.jmeno, " (%d kol za sebou)" % k.kol if k.kol > 1 else "",
+                                      radky[0] if radky else "hotovo."))
         out.extend(radky[1:])
     r = hejno.ruce
     if r.predano:
