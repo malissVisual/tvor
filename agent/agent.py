@@ -267,6 +267,35 @@ def tools_for(policy=None):
     return out
 
 
+BEZ_MYSI_WEB = os.getenv("TVOR_BEZ_MYSI_WEB", "1").strip().lower() not in ("0", "off", "ne", "false", "")
+_APLIKACE_RX = re.compile(r"finder|pozn[aá]mk|kalend|mail\b|po[sš]t[ayu]\b|nastaven[ií] syst|syst[eé]mov|"
+                          r"terminal|soubor|slo[zž]k|plo[sš]e|plochu|dock|spotlight|aplikac", re.I)
+_WEB_RX = re.compile(r"web|str[aá]nk|google|seznam|hledej|vyhledej|najdi|http|www\.|\.cz|\.com|safari|chrome|"
+                     r"[cč]l[aá]n[ek]|zpr[aá]v|po[cč]as[ií]|kurz|mapy|odkaz", re.I)
+
+
+BEZ_MYSI_FILE = "/tmp/tvor-bez-mysi"
+
+
+def _bez_mysi(on):
+    """Tvor teď pracuje ve vlastním okně → overlay majitelovu myš nebere (soubor čte overlay._mys_tick)."""
+    try:
+        if on:
+            with open(BEZ_MYSI_FILE, "w") as f:
+                f.write(str(time.time()))
+        elif os.path.exists(BEZ_MYSI_FILE):
+            os.remove(BEZ_MYSI_FILE)
+    except OSError:
+        pass
+
+
+def bez_mysi_web(task):
+    """Úkol pro use_computer je práce na webu (ne v aplikacích Macu) → dělat ho ve vlastním okně Chromu,
+    bez majitelovy myši.  Aplikace Macu (Finder, Poznámky…) jdou dál přes plochu."""
+    t = str(task or "")
+    return BEZ_MYSI_WEB and bool(_WEB_RX.search(t)) and not _APLIKACE_RX.search(t)
+
+
 JEN_OBRAZOVKA = [False]                              # učení: úkol jen přes obrazovku (use_computer)
 
 
@@ -3863,6 +3892,29 @@ class Spider:
         return bool(ok)
 
     # ---------- nástroj: ovládání počítače (computer use) ----------
+    def _moje_okno(self):
+        """Tvorovo vlastní okno Chromu (profil jako klony): kliká a píše do něj přes DevTools – majitelova myš
+        a kurzor se nehnou, packa jen ukazuje, kam ťuká.  → cdp.Karta, nebo None (Chrome není / nejde spustit)."""
+        k = getattr(self, "_moje_karta", None)
+        try:
+            if k is not None:
+                k.info()
+                return k
+        except Exception:
+            k = None
+        try:
+            pr = cdp.Prohlizec(profil=KL.profil_chrome()).spust()
+            sw, sh = self.overlay.screen or (1440, 900)
+            rect = (int(sw * 0.18), 40, int(sw * 0.64), int(sh - 130))
+            k = pr.nove_okno("about:blank", rect=rect)
+            self._moje_karta = k
+            dlog("[vlastní okno] Chrome připraven", rect)
+            return k
+        except Exception as e:
+            dlog("[vlastní okno] nejde:", type(e).__name__, str(e)[:160])
+            self._moje_karta = None
+            return None
+
     def use_computer(self, client, task):
         """Předá úkol sub-agentovi computer_agent (vidí obrazovku, myš, klávesnice) – jen v mezích POLICY.
         Chapadlo vždy napřed: ťukne přesně tam, kam jde skutečný klik; text píše chapadly."""
@@ -3884,6 +3936,11 @@ class Spider:
         ov = self.overlay
         # klon v Chromu: vlastní myš a klávesnice ve svém okně, snímky jen z něj (klony.py, plocha_klona.py)
         karta = self.sf if getattr(self, "klon", None) is not None and getattr(self.sf, "vlastni_mys", False) else None
+        vlastni_okno = False
+        if (karta is None and getattr(self, "klon", None) is None and bez_mysi_web(task)
+                and (JEN_OBRAZOVKA[0] or getattr(self, "sf", None) is None)):   # rozdělaná stránka v Safari zůstává v Safari
+            karta = self._moje_okno()                # web bez majitelovy myši: Tvorovo vlastní okno Chromu
+            vlastni_okno = karta is not None
         if karta is None and D.IS_MAC and onboard_permissions(ov):
             self.mood("confused")
             return "⚠️ " + "\n\n".join(D.permission_problems(POLICY.can_see, bool(POLICY.computer_control)))
@@ -3896,7 +3953,8 @@ class Spider:
         if karta is not None:
             # klon v Chromu: vlastní myš a klávesnice jen v jeho kartě (klik mimo okno ani nejde), skutečný kurzor
             # a klávesnici má majitel – klon mu neuhýbá, pracují vedle sebe
-            ex = PK.ExecutorKlona(self.klon.politika, desktop=PK.PlochaKarty(karta),
+            ex = PK.ExecutorKlona(PK.politika_klona(POLICY) if vlastni_okno else self.klon.politika,
+                                  desktop=PK.PlochaKarty(karta),
                                   visual_cb=PK.visual_na_obrazovku(make_visual_cb(ov, state), karta),
                                   confirm_cb=self.confirm, own_pids=own, log_cb=self._computer_log,
                                   settle=COMPUTER_SETTLE, karta=karta)
@@ -3938,6 +3996,8 @@ class Spider:
             biz = getattr(self, "obchod", None)        # sezení obchodníka: nic nevratného bez potvrzení majitele
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
             soc = getattr(self, "socialni", None)      # kolo Sociálních sítí: komentář ano, lajky/zprávy ne
+            if vlastni_okno:                           # overlay si majitelovu myš nebere, packa jen ukazuje
+                _bez_mysi(True)
             with KL.ruce_pro(self):                    # klon bez vlastní myši počká, až ji pustí ostatní
                 return self._pc_run(client, ex, pc_task, skills, biz, soc, karta)
         except D.DesktopError as e:
@@ -3955,12 +4015,16 @@ class Spider:
                         console.print("[green]   📚 Naučil jsem se nový postup (dovednosti.json).[/]")
                 except Exception as e:
                     dlog("dovednost se neuložila:", e)
+            if vlastni_okno:
+                _bez_mysi(False)
             ov.send("computer", on=False)
             if CA.STOP.is_set():
                 ov.send("stop")                      # zrušit rozběhnuté animace chapadel
 
     def _pc_run(self, client, ex, pc_task, skills, biz, soc, karta):
-        if karta is not None:
+        if karta is not None and getattr(self, "klon", None) is None:
+            kde = PK.SYSTEM_VLASTNI_OKNO
+        elif karta is not None:
             kde = PK.SYSTEM_KLON
         elif self.sf is not None:
             kde = ("\n\nWeb má majitel otevřený v Safari (tvoje okno v Safari je to, které jsi otevřel "
@@ -6127,6 +6191,7 @@ class App:
         ov = self.overlay
         if hasattr(ov, "set_side_handler") and ov.side_handler is None:
             ov.set_side_handler(self.handle_side)   # tlačítka panelu fungují i během úkolu
+        _bez_mysi(False)                     # zbytek z minulého běhu nesmí overlayi zakázat myš
         socialni.po_startu(self.spider)      # karta SÍTĚ v Doupěti a štos dnešních úlovků u pavouka
         try:                                  # Esc + hlídání kláves a kliků majitele běží od startu (SÍTĚ mu uhýbají)
             self.spider.esc_ok = self._ensure_esc()
