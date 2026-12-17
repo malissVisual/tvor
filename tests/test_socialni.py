@@ -697,12 +697,13 @@ with open(os.path.join(SO.BASE, "stav.json"), "w") as f:       # majitel dřív 
     json.dump({"zapnuto": True, "cinnosti": {"komentovat": True, "sledovat": True, "odpovidat": False}}, f)
 ok(SO.cinnosti()["odpovidat"] and SO.stav().get("odp_zapnuto_2"), "dřívější vypnuté odpovídání se jednou zapne (majitel o to požádal)")
 z = SO.zadani(1, "facebook", ["odpovidat", "komentovat"])
-ok(z.index("ODPOVĚDI") < z.index("KOMENTÁŘE") and "facebook.com/notifications" in z and "facebook.com/messages" in z
+ok(z.index("ODPOVĚDI") < z.index("KOMENTÁŘE") and "facebook.com/notifications" in z and "latest/inbox" in z
    and "sit_zprava" in z, "zadání: nejdřív oznámení a zprávy, pak komentování")
 for u in ("https://www.facebook.com/messages/t/1000123/", "https://www.facebook.com/messages/e2ee/t/77",
           "https://business.facebook.com/latest/inbox/all?selected_item_id=1", "https://www.instagram.com/direct/t/3402/"):
     ok(SO.je_konverzace(u), "konverzace: " + u)
-for u in ("https://www.facebook.com/messages/", "https://www.facebook.com/statek/posts/pfbid0A", "https://www.facebook.com/statek"):
+for u in ("https://www.facebook.com/messages/", "https://www.facebook.com/statek/posts/pfbid0A", "https://www.facebook.com/statek",
+          "https://business.facebook.com/latest/inbox/all"):
     ok(not SO.je_konverzace(u), "není konverzace: " + u)
 radky = "\n".join(["https://www.facebook.com/messages/t/1000123/\tJana Nová · Dobrý den, kolik stojí hala? · 5 min",
                    "https://www.facebook.com/messages/t/1000123/\t",
@@ -714,6 +715,11 @@ ok(kv == [("https://www.facebook.com/messages/t/1000123", "Jana Nová · Dobrý 
 ok(pr == [("https://www.facebook.com/statek/posts/pfbid0Ab?comment_id=55&reply_comment_id=66", "Petr odpověděl na váš komentář")],
    "odkaz z oznámení vede přímo na komentář (comment_id zůstane, notif_id ne): %s" % pr)
 ok("KONVERZACE VE ZPRÁVÁCH" in SO.odkazy_text([], [], kv), "konverzace jdou hlavnímu agentovi")
+ok(SO.cista_konverzace("https://business.facebook.com/latest/inbox/all?asset_id=5&selected_item_id=77&mailbox_id=x&nav_ref=y")
+   == "https://business.facebook.com/latest/inbox/all?asset_id=5&selected_item_id=77",
+   "schránka stránky: zůstane, která konverzace je vybraná")
+ok(SO.bez_komentare("https://www.facebook.com/konetynec/posts/pfbid02MD?comment_id=121") ==
+   "https://www.facebook.com/konetynec/posts/pfbid02MD", "komentář jde pod příspěvek (bez comment_id)")
 exz = SO.Extra(cekej=lambda s: None, plan=["odpovidat"])
 exz.adresa = lambda: ""
 exz.text_stranky = lambda: ""
@@ -729,12 +735,21 @@ ok(r.startswith("Připraveno") and len(q) == 1 and q[0]["url"] == "https://www.f
 r = exz.handle("sit_zprava", {"odkaz": "https://www.facebook.com/messages/t/1000123", "komu": "Jana",
                               "jejich_zprava": "Kolik stojí hala?", "text": "Díky, ozveme se."}, spz)
 ok(r.startswith("NE") and "už odpověď" in r, "na stejnou zprávu jen jedna odpověď")
+exz.adresa = lambda: "https://business.facebook.com/latest/inbox/all?asset_id=5&selected_item_id=88&nav_ref=x"
+r = exz.handle("sit_zprava", {"odkaz": "https://business.facebook.com/latest/inbox/all", "komu": "Karel",
+                              "jejich_zprava": "Máte volný termín v lednu?", "text": "Leden si ověříme v kalendáři a hned napíšeme."}, spz)
+ok(r.startswith("Připraveno") and SO.fronta()[-1]["url"].endswith("selected_item_id=88"),
+   "schránka stránky: odpověď ví, do které konverzace patří (%s)" % SO.fronta()[-1].get("url"))
+exz.adresa = lambda: ""
 r = exz.handle("sit_odpoved", {"odkaz": "https://www.facebook.com/statek/posts/pfbid0Ab?comment_id=55&reply_comment_id=66",
                                "komu": "Petr", "jejich_komentar": "Taky máme plachtovou halu, super!",
                                "text": "To rádi slyšíme, ať slouží!"}, spz)
 ok(r.startswith("Připraveno"), "odpověď pod naším komentářem u cizího příspěvku (odkaz z oznámení)")
 kz = SO._k_odeslani_karta(q[0])
 ok(kz["druh"] == "zprava" and "proc" not in kz, "karta: zpráva s adresou konverzace bez upozornění")
+kk = SO.pripravit("komentar", "facebook", "https://www.facebook.com/konetynec/posts/pfbid02MD?comment_id=121", "Držíme palce!")
+ok("comment_id" not in SO._zadani_odeslani(kk), "starý komentář s comment_id se při odeslání otevře pod příspěvkem")
+SO._fronta_set(kk["id"], stav="zahozeno")
 zad = SO._zadani_odeslani(q[0])
 ok("messages/t/1000123" in zad and "Enter" in zad and "ODESLÁNO" in zad and "Kolik stojí hala" in zad,
    "odeslání zprávy: otevřít konverzaci, ověřit pisatele, Enter, ODESLÁNO")

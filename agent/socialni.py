@@ -172,7 +172,9 @@ KOMENTÁŘE POD CIZÍMI PŘÍSPĚVKY (ty je jen připravíš – odešle je maji
   „3 h“), otevře se ve stejné kartě a kód si adresu vezme z adresního řádku sám. Pak se vrať zpět (⌘[). Nové karty
   ani okna kvůli tomu neotvírej.
 - sit_komentar(odkaz, autor, o_cem, text) – připraví komentář do fronty „K odeslání“ v Doupěti. Kód hlídá limity
-  a opakování. Majitel ho přečte, případně upraví a jedním klikem odešle.
+  a opakování. Majitel ho přečte, případně upraví a jedním klikem odešle. Předtím si příspěvek přečti CELÝ (open_url
+  na jeho odkaz) a v komentáři zmiň konkrétní věc z něj (jméno koně, co se stalo, co je na fotce) – ne obecnou
+  frázi. Vyplň i autora (název stránky nebo jméno).
 Do polí komentářů NIC nepiš a nic neodesílej – odeslání je až na majiteli."""
 
 ROLE_SLEDOVAT = """
@@ -754,9 +756,30 @@ _KONVERZACE_RX = re.compile(r"(facebook\.com/(messages/(e2ee/)?t/[\w.-]+|latest/
 
 
 def je_konverzace(u):
-    """Odkaz na jednu konverzaci ve zprávách (Messenger, schránka stránky, Instagram Direct)."""
-    return bool(_KONVERZACE_RX.search(re.sub(r"^(https?://)?([\w-]+\.)*(?=(facebook|instagram)\.com)", "",
-                                             str(u or "").strip())))
+    """Odkaz na JEDNU konverzaci ve zprávách (Messenger, schránka stránky s vybranou konverzací, Instagram Direct)."""
+    u = str(u or "").strip()
+    if not _KONVERZACE_RX.search(re.sub(r"^(https?://)?([\w-]+\.)*(?=(facebook|instagram)\.com)", "", u)):
+        return False
+    return "latest/inbox" not in u or "selected_item_id=" in u      # schránka bez vybrané konverzace = seznam
+
+
+def cista_konverzace(u):
+    """Adresa konverzace bez balastu; ve schránce stránky (Business Suite) zůstane, KTERÁ konverzace je vybraná."""
+    u = str(u or "").strip()
+    zaklad, _, dotaz = u.partition("?")
+    zaklad = zaklad.rstrip("/")
+    if "latest/inbox" in zaklad:
+        q = urllib.parse.parse_qs(dotaz)
+        klic = "&".join("%s=%s" % (k, q[k][0]) for k in ("asset_id", "selected_item_id", "thread_type") if q.get(k))
+        return zaklad + ("?" + klic if klic else "")
+    return zaklad
+
+
+def bez_komentare(u):
+    """Odkaz na příspěvek bez comment_id / reply_comment_id (komentář patří pod příspěvek, ne do vlákna)."""
+    zaklad, _, dotaz = str(u or "").partition("?")
+    zbytek = [p for p in dotaz.split("&") if p and p.split("=")[0] not in _KLIC_KOMENTARE]
+    return zaklad + ("?" + "&".join(zbytek) if zbytek else "")
 
 
 def konverzace_ze_stranky(radky, sit=None, kolik=25):
@@ -764,7 +787,7 @@ def konverzace_ze_stranky(radky, sit=None, kolik=25):
     out, videno = [], {}
     for r in str(radky or "").splitlines():
         h, _, t = r.partition("\t")
-        h, t = h.strip().split("?")[0].rstrip("/"), " ".join(t.split())[:120]
+        h, t = cista_konverzace(h), " ".join(t.split())[:120]
         if not je_konverzace(h) or (sit and sit_z_url(h) != sit):
             continue
         if h in videno:
@@ -1413,6 +1436,7 @@ class Extra:
             url, chyba = self.odkaz_prispevku(url)
             if chyba:
                 return chyba
+            url = bez_komentare(url)
             r = self.smim(url, text)
             if not r.startswith("ANO"):
                 return r
@@ -1634,10 +1658,10 @@ class Extra:
         """Adresa jedné konverzace ve zprávách → (url, None); jinak z adresního řádku; jinak (None, "NE – …")."""
         url = str(url or "").strip()
         if je_konverzace(url):
-            return url.split("?")[0].rstrip("/"), None
+            return cista_konverzace(url), None
         ted = self._adresa()
         if je_konverzace(ted) and sit_z_url(ted) == self.sit:
-            return ted.split("?")[0].rstrip("/"), None
+            return cista_konverzace(ted), None
         return None, ("NE – potřebuju adresu té konverzace (facebook.com/messages/t/…, instagram.com/direct/t/…). "
                       "Otevři ji přes open_url z KONVERZACE VE ZPRÁVÁCH nebo klikem a zavolej nástroj znovu.")
 
@@ -1669,8 +1693,8 @@ class Extra:
         cekaji = [x for x in cekajici() if x.get("druh") in ("odpoved", "zprava")]
         if len(cekaji) >= CEKA_MAX:
             return "NE – majitel má k odeslání %d nevyřízených odpovědí. Další nepřipravuj." % len(cekaji)
-        nu = norm_url(url) if druh == "odpoved" else url.split("?")[0].rstrip("/").lower()
-        klic = (lambda u: norm_url(u)) if druh == "odpoved" else (lambda u: str(u or "").split("?")[0].rstrip("/").lower())
+        klic = (lambda u: norm_url(u)) if druh == "odpoved" else (lambda u: cista_konverzace(u).lower())
+        nu = klic(url)
         vse = [z for z in historie() if z.get("druh") == druh] + [x for x in fronta() if x.get("druh") == druh]
         for z in vse:
             if klic(z.get("url")) == nu and fold(z.get("autor")) == fold(komu) and podobne(z.get("o_cem"), jejich):
@@ -1762,8 +1786,10 @@ def zadani(k, sit="facebook", plan=None):
     kroky = []
     if "odpovidat" in plan:
         kde = {"facebook": ("oznámení https://www.facebook.com/notifications (odpovědi pod našimi komentáři, "
-                            "komentáře u našich příspěvků, zmínky)", "zprávy https://www.facebook.com/messages/ "
-                            "(u stránky případně https://business.facebook.com/latest/inbox/all)",
+                            "komentáře u našich příspěvků, zmínky)", "schránku stránky "
+                            "https://business.facebook.com/latest/inbox/all (načítá se pomalu: dokud jsou vidět jen "
+                            "šedé obdélníky, nech use_computer počkat a přečíst seznam konverzací – kdo, poslední "
+                            "zpráva, nepřečtená; konverzaci otevři klikem, adresu si vezmu z adresního řádku)",
                             "https://www.facebook.com/me/ (stránka účtu %s)" % u),
                "instagram": ("oznámení (https://www.instagram.com/ → Oznámení)",
                              "zprávy https://www.instagram.com/direct/inbox/", "svůj profil na Instagramu"),
@@ -1991,8 +2017,8 @@ def _zadani_odeslani(x):
             "a zkontroluj text znak po znaku (mezery, háčky, čárky, žádná autokorekce), oprav, co nesedí, pak odešli "
             "(%s) a ověř, že je vidět. Když je opravdu vidět, napiš na konec ODESLÁNO. Když to nejde nebo to udělat "
             "nechceš, nic nepiš a jednou větou řekni proč."
-            % (co, SIT_CS.get(sit, sit), okno, x.get("url") or "ten příspěvek", prisp, kde, x.get("text"),
-               ODESLAT.get(sit, "Enter")))
+            % (co, SIT_CS.get(sit, sit), okno, (x.get("url") if x.get("druh") == "odpoved" else bez_komentare(
+                x.get("url"))) or "ten příspěvek", prisp, kde, x.get("text"), ODESLAT.get(sit, "Enter")))
 
 
 def _rucne(x, spider, proc=""):
