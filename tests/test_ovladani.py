@@ -292,5 +292,10 @@ _src_o = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "ag
 ok('MYS_SAM_PO = float(os.getenv("TVOR_MYS_SAM_PO", "10")' in _src_o and ">= MYS_SAM_PO" in _src_o,
    "myš: když majitel 10 s nesahá, Tvor si ji vezme sám (učení nestojí)")
 
+import agent as _AG
+ok(_AG.bez_mysi_web("najdi na Googlu kurz eura") and not _AG.bez_mysi_web("Ve Finderu najdi soubory ve Stažených")
+   and not _AG.bez_mysi_web("Otevři Poznámky a vytvoř poznámku"), "web jde do vlastního okna Chromu, aplikace Macu ne")
+ok("def _moje_okno" in _src_ag and "PK.SYSTEM_VLASTNI_OKNO" in open(_AG.__file__).read(), "vlastní okno: klik přes DevTools, myš majitele se nehne")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

@@ -37,6 +37,12 @@ SYSTEM_KLON = ("\n\nJSI KLON TVORA: pracuješ souběžně s dalšími klony (ka�
                "nástrojem otevri_adresu.")
 
 
+SYSTEM_VLASTNI_OKNO = ("\n\nPRACUJEŠ VE SVÉM VLASTNÍM OKNĚ CHROME: klikáš a píšeš jen do něj, majitelova myš se nehne. "
+                       "Snímek ukazuje jen obsah tvého okna (bez adresního řádku a záložek). Na jinou stránku jdi "
+                       "nástrojem otevri_adresu (např. https://www.google.com/search?q=…), pak se proklikávej jako "
+                       "člověk. Jiné aplikace ani okna neotvírej.")
+
+
 def politika_klona(zaklad):
     """Kopie Policy pro jednoho klona: nastavení majitele sdílí (obnov), příznaky kola má vlastní."""
     p = copy.copy(zaklad)

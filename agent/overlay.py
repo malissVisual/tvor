@@ -3671,9 +3671,13 @@ class Overlay:
     def _mys_tick(self, now, user, busy):
         if not hasattr(self, "_mys_ok"):
             self._mys_ok, self._mys_za, self._mys_cislo, self._mys_pref_t, self._mys_pref = False, None, None, 0.0, True
-        if now - self._mys_pref_t > 2.0:
+        if now - self._mys_pref_t > 1.0:
             self._mys_pref_t = now
             self._mys_pref = nastaveni_bool("mys_po_kliku", True)
+            self._bez_mysi = os.path.exists("/tmp/tvor-bez-mysi")     # pracuje ve vlastním okně Chromu
+        if getattr(self, "_bez_mysi", False):     # vlastní okno: majitelova myš zůstává jemu, packa jen ukazuje
+            self._mys_ok, self._mys_za = False, None
+            return
         try:
             skryty = not self.win.isVisible()
         except Exception:
