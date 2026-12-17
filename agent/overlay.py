@@ -58,9 +58,9 @@ FPS = 60.0
 PANEL_W, PANEL_H = 400.0, 300.0
 PANEL_CMDS = ("need_key", "status", "answer", "busy", "panel",
               "confirm", "confirm_close", "computer", "permissions", "settings", "ask", "ask_close", "biz",
-              "note", "user", "queue")
+              "note", "user", "queue", "social")
 # the den (DenPanel): commands the HTML page renders itself ("status" reaches it through set_status)
-DEN_CMDS = ("answer", "busy", "need_key", "ask", "ask_close", "computer", "note", "user", "biz", "queue")
+DEN_CMDS = ("answer", "busy", "need_key", "ask", "ask_close", "computer", "note", "user", "biz", "queue", "social")
 DEN_W, DEN_H = 440.0, 620.0
 DEN_MIN_W, DEN_MIN_H = 340.0, 420.0
 DEN_BG = (0.027, 0.035, 0.043, 1.0)             # the page's own background (#07090b): no white flash
@@ -949,6 +949,9 @@ class Panel:
     # --- commands from the agent ----------------------------------------
     def handle(self, m):
         c = m.get("cmd")
+        if c == "social":                     # karta SÍTĚ: stav smyčky a historie (Doupě ji kreslí, lišta má fajfku)
+            self.social = m
+            return
         if c == "status":
             self.set_status(m.get("text", ""))
         elif c == "answer":
@@ -1809,6 +1812,8 @@ class DenPanel(Panel):
         self.den_send({"cmd": "busy", "on": bool(self.busy)})
         if self.computer:
             self.den_send({"cmd": "computer", "on": True})
+        if getattr(self, "social", None):
+            self.den_send(self.social)
 
     # --- page -> agent ------------------------------------------------------------------------------
     def den_trusted(self):
@@ -1892,6 +1897,15 @@ class DenPanel(Panel):
                 if q.get("text") is not None:
                     out["text"] = str(q.get("text"))[:3000]
                 self.owner.emit({"queue": out})
+        elif "social" in m:                   # the "SÍTĚ" card: start / stop the loop, open a screenshot, refresh
+            q = m.get("social")
+            if isinstance(q, dict) and q.get("action") in ("start", "stop", "refresh", "snimek"):
+                out = {"action": q["action"]}
+                if q.get("id") is not None:
+                    out["id"] = " ".join(str(q.get("id") or "").split())[:24]
+                self.owner.emit({"social": out})
+                if q["action"] == "stop" and self.busy and (getattr(self, "social", None) or {}).get("running"):
+                    self.panel_stop()         # the loop is in the middle of a round: stop it right now
         elif "biz" in m:                      # the "Obchod" card: what the creature may work with
             b = m.get("biz")
             if isinstance(b, dict):
@@ -2292,6 +2306,17 @@ class MenuBarController(NSObject):
     def uklid_(self, sender):
         self.owner.uklid_plochy()
 
+    def toggleSocial_(self, sender):
+        """Sociální sítě zapnout (hned jedno kolo) / vypnout – stejně jako na kartě SÍTĚ v Doupěti."""
+        try:
+            p = self.owner.panel
+            on = bool((getattr(p, "social", None) or {}).get("on")) if p is not None else False
+            self.owner.emit({"social": {"action": "stop" if on else "start"}})
+            if on and p is not None and p.busy and (getattr(p, "social", None) or {}).get("running"):
+                p.panel_stop()
+        except Exception:
+            report("menubar.social")
+
     def toggleTorcka_(self, sender):
         try:
             import uklid
@@ -2523,6 +2548,8 @@ class Overlay:
         self._mb_stop = add("Zastavit", "stop:")
         self._mb_spider = add("Schovat pavouka", "toggleSpider:")
         menu.addItem_(NSMenuItem.separatorItem())
+        self._mb_social = add("Sociální sítě", "toggleSocial:")
+        menu.addItem_(NSMenuItem.separatorItem())
         add("Uklidit plochu", "uklid:")
         self._mb_uklid = add("Uklízet po spuštění", "toggleUklid:")
         self._mb_torcka = add("Pavouk drží kurzor", "toggleTorcka:")
@@ -2633,6 +2660,13 @@ class Overlay:
         if self._mb_learn is not None:
             self._mb_learn.setEnabled_(not busy)
         self._mb_spider.setTitle_("Schovat pavouka" if self.win.isVisible() else "Ukázat pavouka")
+        try:
+            soc = (getattr(p, "social", None) or {}) if p is not None else {}
+            self._mb_social.setState_(1 if soc.get("on") else 0)
+            self._mb_social.setTitle_("Sociální sítě" + (" · dnes %s/%s" % (soc.get("dnes", 0), soc.get("limit", 10))
+                                                         if soc.get("on") or soc.get("dnes") else ""))
+        except Exception:
+            pass
         try:
             import uklid
             self._mb_uklid.setState_(1 if uklid.zapnuto() else 0)
@@ -3030,7 +3064,8 @@ class Overlay:
             self._idle_mp, self._idle_since = mpt, now
         calm = (sim.task is None and not sim.queue and sim.goal is None and sim.gest is None and self.inq.empty()
                 and not (self.panel is not None and self.panel.busy) and now - getattr(self, "_idle_since", now) > 2.0
-                and not sim.ripples and not sim.tosses and sim.sel is None and not sim.thinking)
+                and not sim.ripples and not sim.tosses and not sim.souls and sim.gulp <= 0.0
+                and sim.sel is None and not sim.thinking)
         if calm:
             self._calm_n = getattr(self, "_calm_n", 0) + 1
             if self._calm_n % 3:
@@ -3067,6 +3102,8 @@ class Overlay:
                     except Exception:
                         report("panel.%s" % m.get("cmd"))
                 continue
+            if isinstance(m, dict) and m.get("cmd") == "absorb" and (m.get("x") is None or m.get("y") is None):
+                m = dict(m, x=self.sw * 0.5, y=self.sh * 0.42)      # no source given: from the middle of the screen
             if isinstance(m, dict) and m.get("cmd") == "toss" and (m.get("x") is None or m.get("y") is None):
                 # a finding flies home: without a target it lands in the panel (no panel = nowhere to fly)
                 try:

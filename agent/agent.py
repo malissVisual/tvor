@@ -46,6 +46,7 @@ import dovednosti  # noqa: E402
 import nocni  # noqa: E402
 import obchod  # noqa: E402
 import prodej  # noqa: E402
+import socialni  # noqa: E402
 import video as VID  # noqa: E402
 import tvorweb as TW  # noqa: E402
 import navod  # noqa: E402
@@ -1029,7 +1030,8 @@ class Overlay:
     potvrzení ze stdout."""
     T_WALK, T_CLICK, T_SCROLL_EXTRA, T_READY = 6.0, 5.0, 3.0, 15.0
     T_TYPE_START, T_TYPE_FIRST, T_TYPE_STALL, T_TYPE_DONE, T_CONFIRM = 6.0, 2.5, 2.0, 2.0, 60.0
-    INBOX_KEYS = ("task", "key", "settings_saved", "request_permissions", "permissions_request", "permissions_check", "biz")
+    INBOX_KEYS = ("task", "key", "settings_saved", "request_permissions", "permissions_request", "permissions_check", "biz",
+                  "social")
 
     def __init__(self, cmd=None, timeout_scale=None):
         self.proc = None
@@ -1044,6 +1046,7 @@ class Overlay:
         self.inbox = queue.Queue()          # zprávy z panelu: {"task"}, {"key"}, {"quit"}, {"gone"}, nastavení…
         self.log = []                       # (čas, příchozí zpráva) – pro ladění/testy
         self.type_fallbacks = 0             # kolikrát se psaní dokončilo napřímo (chybějící/zaseklé 'keys')
+        self.last_pt = None                 # (x, y, čas) kde pavouk naposled klikal / psal (odtud „vysaje“ úlovek)
         self._cond = threading.Condition()
         self._acks = {}
         self._keys = {}                     # id povelu 'type' -> [potvrzení 'keys' v pořadí příchodu]
@@ -1277,6 +1280,7 @@ class Overlay:
         text = str(text or "")
         n = len(text)
         stopping = stop or _stopping
+        self.last_pt = (float(x), float(y), time.monotonic())
         typed = 0
         if not n:
             return 0
@@ -1432,6 +1436,7 @@ class Overlay:
 
     def click(self, x, y, on_tap=None, cmd="click"):
         """Pavouk ťukne nohou do (x, y). on_tap() se zavolá v okamžiku dotyku (nebo po timeoutu) – vždy."""
+        self.last_pt = (float(x), float(y), time.monotonic())
         i = self.send(cmd, ack=True, x=round(x, 1), y=round(y, 1))
         t0 = time.monotonic()
         limit = self.T_CLICK * self.scale
@@ -2063,6 +2068,7 @@ def host_of(u):
 class Spider:
     def __init__(self, host=None, overlay=None, apps=None):
         self.obchod = None                 # běžící sezení obchodníka (obchod.Extra) – pravidla pro ovládání počítače
+        self.socialni = None               # běžící kolo Sociálních sítí (socialni.Extra)
         self.sf = None                     # tvorovo okno v majitelově Safari (safari.Safari), když v něm pracuje
         self._sf_off = False               # Safari se nepoužívá (volba majitele / nejde ovládat) → vlastní okno
         self.host = host
@@ -3687,6 +3693,7 @@ class Spider:
         try:
             biz = getattr(self, "obchod", None)        # sezení obchodníka: nic nevratného bez potvrzení majitele
             pc_task = obchod.mark_task(task, biz.approved) if biz is not None else task
+            soc = getattr(self, "socialni", None)      # kolo Sociálních sítí: komentář ano, lajky/zprávy ne
             return CA.run_computer_task(ThinkingClient(client, on_think=self.thinking), COMPUTER_MODEL, pc_task, ex,
                                         say_cb=self.say,
                                         max_steps=COMPUTER_MAX_STEPS, max_tokens=MAX_TOKENS,
@@ -3696,6 +3703,7 @@ class Spider:
                                                     and CA.api_mode_for(FAST_MODEL) == CA.api_mode_for(COMPUTER_MODEL)
                                                     else None),
                                         system_extra=VISIBLE_WORK_CS + skills + (obchod.PC_RULES if biz is not None else "") + (
+                                            socialni.PC_RULES if soc is not None else "") + (
                                             "\n\nWeb má majitel otevřený v Safari (tvoje okno v Safari je to, které jsi otevřel "
                                             "naposled). Pracuj v Safari – žádný jiný prohlížeč neotvírej." if self.sf is not None else ""))
         except D.DesktopError as e:
@@ -4235,7 +4243,8 @@ def _run_task(client, spider, task, history=None, extra=None):
     („a co ten druhý?“) tak ví, o čem byla řeč.
     extra = role navíc s vlastními nástroji (.system, .tools, .names, .max_steps, .handle(name, args, spider))."""
     reload_policy()
-    POLICY.publish_task = extra is None and publish_task(task, history)   # obchodník: vše jen s potvrzením
+    POLICY.publish_task = ((extra is None and publish_task(task, history))   # obchodník: vše jen s potvrzením
+                           or bool(getattr(extra, "publish", False)))        # Sociální sítě: majitel režim zapnul
     POLICY.task_text = "" if extra is not None else " ".join(
         [str(task)] + [str(m.get("content")) for m in (history or []) if m.get("role") == "user"
                        and isinstance(m.get("content"), str)][-3:])[:3000]
@@ -4757,6 +4766,21 @@ class App:
                     self.overlay.inbox.put({"task": "obchod 1"})
             except Exception as e:
                 dlog("[sam]", repr(e)[:200])
+        # Sociální sítě: další kolo smyčky, když je zapnutá, je čas a majitel zrovna nesahá na Mac
+        if (self.client is not None and not self.running and now - getattr(self, "_soc_tick", -1e9) >= 20.0):
+            self._soc_tick = now
+            try:
+                den = time.strftime("%Y-%m-%d")
+                if getattr(self, "_soc_den", den) != den:     # nový den: štos u pavouka začíná od nuly
+                    socialni.ukaz(self.spider)
+                self._soc_den = den
+                if socialni.na_rade():
+                    klid = socialni.klid_s()
+                    if klid is None or klid >= socialni.KLID_S:
+                        self._soc_tick = now + 100.0       # než se kolo rozjede, nic dalšího nezařazovat
+                        self.overlay.inbox.put({"task": "sítě kolo"})
+            except Exception as e:
+                dlog("[socialni]", repr(e)[:200])
 
     def handle_side(self, m):
         """Zprávy z panelu mimo úkoly (Nastavení, oprávnění). True = vyřízeno."""
@@ -4782,6 +4806,13 @@ class App:
                 prodej.z_okna(m.get("queue"), self.spider)
             except Exception as e:
                 ov.status(f"Návrh se nepovedlo zpracovat: {str(e)[:120]}")
+            return True
+        if "social" in m:                          # karta SÍTĚ: spustit / zastavit smyčku, snímek, obnovit
+            try:
+                if socialni.z_okna(m.get("social"), self.spider) == "start" and self.client is not None:
+                    ov.inbox.put({"task": "sociální sítě"})
+            except Exception as e:
+                ov.status(f"Sociální sítě: {str(e)[:120]}")
             return True
         if "biz" in m:                             # karta Obchod: web, popis, propojení aplikace, „pustit se do práce“
             try:
@@ -4818,6 +4849,16 @@ class App:
         self.client = c
         return None
 
+    def _soc_bod(self):
+        """Odkud se úlovek Sociálních sítí utrhne: kde pavouk naposled klikal nebo psal (do 2 min), jinak střed
+        obrazovky trochu nad polovinou."""
+        ov = self.overlay
+        lp = getattr(ov, "last_pt", None)
+        if lp and time.monotonic() - lp[2] < 120.0:
+            return lp[0], lp[1]
+        scr = getattr(ov, "screen", None) or (1440.0, 900.0)
+        return scr[0] * 0.45, scr[1] * 0.42
+
     def do_task(self, task):
         CA.clear_stop()                            # Stop/Esc z minulého úkolu neplatí
         reload_policy()
@@ -4833,7 +4874,8 @@ class App:
         self._task_t0 = time.monotonic()
         try:
             try:
-                night = nocni.prikaz(task)         # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
+                soc = socialni.prikaz(task)        # „sociální sítě“, „sítě stop“, „sítě kolo“, „sítě zpráva“
+                night = None if soc else nocni.prikaz(task)   # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
                 uc = None if night else uceni.prikaz(task)      # „uč se“, „uč se 5“, „co ses naučil“, „uč se stop“
                 if uc:
                     night = uc
@@ -4845,7 +4887,11 @@ class App:
                 if sale:
                     biz = sale
                 where = None if (night or biz) else SF.prikaz(task)   # „pracuj v safari“ / „pracuj ve svém okně“
-                if uc:
+                if soc:                            # Sociální sítě: kolo na Facebooku (smyčka, historie, štos úlovků)
+                    self.answer = socialni.proved(soc, self.client, self.spider, run_task, POLICY,
+                                                  snimek=lambda: snimek_obrazovky(1600), bod=self._soc_bod)
+                    night = soc
+                elif uc:
                     self.answer = {"answer": self.uceni(uc), "sources": []}
                 elif nav:                          # podle videa: rozbor → plán → schválení → kroky
                     self.answer = navod.proved(nav, self.client, self.spider, run_task, MODEL)
@@ -5013,6 +5059,7 @@ class App:
     def serve_panel(self, initial_task=None, max_tasks=None):
         """Úkoly/klíč z nativního panelu. Vrací 'quit' | 'gone' (overlay spadl) | 'done'."""
         ov = self.overlay
+        socialni.po_startu(self.spider)      # karta SÍTĚ v Doupěti a štos dnešních úlovků u pavouka
         pending = initial_task
         echo = bool(initial_task)             # úkol z příkazové řádky okno tvora nezná → ukázat ho v rozhovoru
         key_error = None

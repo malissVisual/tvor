@@ -16,11 +16,14 @@ host -> page   window.den.handle(msg)
     {cmd:"busy",on}  {cmd:"computer",on}   working / controlling the Mac (send button becomes Stop)
     {cmd:"need_key"[,error]}               API-key card
     {cmd:"queue",items,summary[,note]}     drafts waiting for the owner (approve / edit / drop)
+    {cmd:"social",on,running,dnes,limit,dalsi,ucet,nalezu,komentaru,note,items}
+                                           the SÍTĚ card: the social-network loop and what it found and wrote
     {cmd:"focus"}                          put the caret into the input
     {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
 
 page -> host   window.webkit.messageHandlers.den.postMessage(obj)   (no host: pushed to window.__denOut)
     {ready:true}  {pong:true}  {task}  {key}  {reply:id,text}  {stop:true}  {settings:true}  {locker:true}  {open:url}
+    {social:{action:"start"|"stop"|"refresh"|"snimek"[,id]}}
     {log:text}
 
 The host only trusts the den after both directions worked once: the page says {ready:true}, the host
@@ -475,6 +478,42 @@ section.live .mark{border-radius:7px}
 
 .den:not(.admin) .act[data-act=learn]{display:none !important}
 .den:not(.admin) .actions{grid-template-columns:repeat(3,1fr)}
+
+/* ---- SÍTĚ: smyčka na sociálních sítích a štos toho, co našel a napsal ---- */
+.actions{grid-template-columns:repeat(5,1fr) !important}
+.den:not(.admin) .actions{grid-template-columns:repeat(4,1fr) !important}
+.act{position:relative}
+.act[aria-expanded=true]{background:rgba(255,255,255,.12) !important}
+.abadge{position:absolute;top:3px;right:5px;min-width:15px;height:15px;padding:0 4px;border-radius:4px;background:#fff;color:#000;
+  font:700 9.5px/15px var(--mono);letter-spacing:0;text-transform:none}
+.den:not(.open-site) .site{display:none !important}
+.site{margin:0 10px 10px;padding:10px 10px 8px;border-radius:8px;background:rgba(255,255,255,.035)}
+.site-top{display:flex;align-items:center;gap:7px;font:600 10.5px/1.3 var(--mono);letter-spacing:.08em;text-transform:uppercase;color:#fff}
+.site-dot{width:7px;height:7px;border-radius:50%;box-shadow:inset 0 0 0 1.5px var(--dim)}
+.site-dot.on{background:#fff;box-shadow:none}
+.site-dot.run{background:#fff;box-shadow:0 0 0 3px rgba(255,255,255,.18);animation:sitepulse 1.1s ease-in-out infinite}
+@keyframes sitepulse{50%{box-shadow:0 0 0 6px rgba(255,255,255,0)}}
+.site-acc{margin-left:auto;color:var(--dim);font-weight:500;text-transform:none;letter-spacing:.02em}
+.site-n{margin:6px 0 8px;font:400 11.5px/1.45 var(--mono);color:var(--mist)}
+.site-go{display:block;width:100%;height:32px;border-radius:6px;background:#fff;color:#000;font:700 11px/32px var(--mono);
+  letter-spacing:.08em;text-transform:uppercase}
+.site-go.on{background:transparent;color:#fff;box-shadow:inset 0 0 0 1px rgba(255,255,255,.35)}
+.site-go:disabled{opacity:.45}
+.site-h{display:flex;justify-content:space-between;margin:12px 0 4px !important}
+.site-h span+span{text-transform:none;letter-spacing:0;color:var(--dim)}
+.site-l{max-height:300px;overflow-y:auto;margin:0 -4px;padding:0 4px}
+.site-i{padding:7px 0 8px;border-top:1px solid rgba(255,255,255,.07)}
+.site-i:first-child{border-top:0}
+.site-i.new{animation:sitein .9s var(--ease)}
+@keyframes sitein{0%{opacity:0;transform:translateY(-8px);background:rgba(255,255,255,.16)}100%{opacity:1;transform:none;background:transparent}}
+.site-m{margin:0;font:400 10.5px/1.4 var(--mono);color:var(--dim);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.site-k{color:#fff;font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.site-i.n .site-k{color:var(--mist)}
+.site-o{margin:2px 0 0;font-size:12px;line-height:1.4;color:var(--mist)}
+.site-t{margin:3px 0 0;font-size:12.5px;line-height:1.45;color:#fff}
+.site-a{margin:3px 0 0;font:400 10.5px/1.4 var(--mono)}
+.site-a .lnk{margin-right:12px;color:var(--bone);cursor:pointer;text-decoration:underline;text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px}
+.site-e{margin:4px 0 2px;font:400 11px/1.45 var(--mono);color:var(--dim)}
 </style>
 </head>
 <body>
@@ -527,6 +566,7 @@ section.live .mark{border-radius:7px}
     <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit</button>
     <button class="act" type="button" data-act="learn"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6 8 3l6.5 3L8 9z"/><path d="M4.5 7.5v3.2c1.9 1.6 5.1 1.6 7 0V7.5"/></svg></span>Uč se</button>
     <button class="act stop" type="button" data-act="stop"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span>Zastavit</button>
+    <button class="act" type="button" data-act="site" aria-expanded="false" title="Sociální sítě – Tvor sám komentuje na Facebooku"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"><circle cx="8" cy="3.6" r="1.9"/><circle cx="3.4" cy="12" r="1.9"/><circle cx="12.6" cy="12" r="1.9"/><path d="M7 5.3 4.4 10.3M9 5.3l2.6 5M5.3 12h5.4"/></svg></span>Sítě<span id="siteBadge" class="abadge" hidden>0</span></button>
     <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat</span></button>
   </nav>
 
@@ -548,6 +588,7 @@ section.live .mark{border-radius:7px}
       <button class="chip" type="button" data-fill="Najdi na webu ">Najdi na webu…</button>
       <button class="chip" type="button" data-fill="Podle videa: ">Podle videa…</button>
       <button class="chip" type="button" data-link="shop">Obchod</button>
+      <button class="chip" type="button" data-link="site">Sociální sítě</button>
     </div>
   </section>
 
@@ -593,6 +634,15 @@ section.live .mark{border-radius:7px}
     </div>
     <p id="hint" class="hint" hidden></p>
   </footer>
+
+  <section class="site" aria-label="Sociální sítě">
+    <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
+    <p id="siteN" class="site-n">Tvor sám projde Facebook, najde příspěvky, které k tvému účtu sedí, a pod pár z nich napíše krátký komentář. Nejvýš 10 denně, s pauzami. Zastavíš ho tady nebo Esc.</p>
+    <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
+    <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
+    <div id="siteL" class="site-l" role="log" aria-live="polite"></div>
+    <p id="siteE" class="site-e">Zatím nic. Co najde a napíše, se bude skládat sem.</p>
+  </section>
 </div>
 
 <script nonce="doupe">
@@ -1131,6 +1181,55 @@ section.live .mark{border-radius:7px}
     render(); settle(true);
   }
 
+  // ------------------------------------------------------------------ SÍTĚ: smyčka na sociálních sítích + štos úlovků
+  function siteItem(it) {
+    var kom = it.druh === 'komentar', row = el('div', 'site-i ' + (kom ? 'k' : 'n')), head = el('p', 'site-m'), links, u, b;
+    head.appendChild(el('span', 'site-k', kom ? '✎ komentář' : '◎ nalezeno'));
+    head.appendChild(txt('  ' + oneLine(it.cas, 20) + ' · ' + oneLine(it.autor || 'příspěvek', 70)));
+    row.appendChild(head);
+    if (it.o_cem) row.appendChild(el('p', 'site-o sel', oneLine(it.o_cem, 240)));
+    if (it.text) row.appendChild(el('p', 'site-t sel', '„' + oneLine(it.text, 400) + '“'));
+    links = el('p', 'site-a');
+    u = safeUrl(it.url);
+    if (u) links.appendChild(linkish(el('span', 'lnk', 'otevřít ›'), u));
+    if (it.snimek) {
+      b = el('span', 'lnk', 'snímek ›'); b.setAttribute('role', 'link'); b.setAttribute('tabindex', '0');
+      b.addEventListener('click', function () { post({ social: { action: 'snimek', id: oneLine(it.id, 24) } }); });
+      links.appendChild(b);
+    }
+    if (links.firstChild) row.appendChild(links);
+    return row;
+  }
+  function socialCard(m) {
+    var on = !!m.on, run = !!m.running, items = Array.isArray(m.items) ? m.items : [], list = $('siteL'), seen = {}, i, row, go = $('siteGo');
+    S.soc = m;
+    $('siteDot').className = 'site-dot' + (run ? ' run' : on ? ' on' : '');
+    $('siteSt').textContent = run ? 'Právě loví' : on ? 'Běží' : 'Vypnuto';
+    $('siteAcc').textContent = oneLine((m.ucet ? m.ucet + ' · ' : '') + 'facebook', 60);
+    $('siteN').textContent = oneLine('dnes ' + (m.dnes || 0) + '/' + (m.limit || 10) + ' komentářů · ' + oneLine(m.dalsi, 80) +
+      (m.note ? ' · ' + m.note : ''), 300);
+    go.textContent = on ? '■ Zastavit' : '▶ Spustit'; go.classList.toggle('on', on); go.disabled = false;
+    list.textContent = '';
+    for (i = 0; i < items.length && i < 60; i++) {
+      if (!items[i] || !items[i].id) continue;
+      row = siteItem(items[i]);
+      if (S.socIds && !S.socIds[items[i].id]) row.classList.add('new');
+      seen[items[i].id] = 1;
+      list.appendChild(row);
+    }
+    S.socIds = seen;
+    $('siteE').hidden = items.length > 0;
+    $('siteCount').textContent = (m.komentaru || m.nalezu) ? (m.komentaru || 0) + ' komentářů · ' + (m.nalezu || 0) + ' nálezů' : '';
+    var badge = $('siteBadge'); badge.textContent = String(m.dnes || 0); badge.hidden = !(on || m.dnes);
+    sizeUp();
+  }
+  $('siteGo').addEventListener('click', function () {
+    var on = !!(S.soc && S.soc.on);
+    this.disabled = true;
+    if (!on) { $('siteSt').textContent = 'Startuju…'; $('siteDot').className = 'site-dot run'; }
+    post({ social: { action: on ? 'stop' : 'start' } });
+  });
+
   function taskSign() {                    // anything that only happens during a task: the key check is over
     if (S.keyCheck) { S.keyCheck = false; keyDone(true); render(); }
   }
@@ -1208,6 +1307,7 @@ section.live .mark{border-radius:7px}
   }
   function act(name) {
     if (name === 'stop') { stop(); return; }
+    if (name === 'site') { openPart('site'); return; }
     if (name === 'learn') {
       if (S.busy || S.computer || S.keyMode) return;
       fresh(); S.busy = true; post({ task: 'uč se' }); render(); return;
@@ -1271,15 +1371,18 @@ section.live .mark{border-radius:7px}
   });
   setTimeout(function () { post({ action: 'settings' }); }, 300);
   Array.prototype.forEach.call(document.querySelectorAll('[data-link]'), function (b) {
-    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'locker') post({ locker: true }); else if (l === 'shop') $('shop').click(); }
+    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'locker') post({ locker: true }); else if (l === 'shop') $('shop').click(); else if (l === 'site') openPart('site', true); }
     b.addEventListener('click', go);
     b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
   function openPart(name, on) {
     var cls = 'open-' + name, tab = document.querySelector('.tab[data-open=' + name + ']');
     if (on == null) on = !den.classList.contains(cls);
-    if (on) { den.classList.remove('open-presets'); den.classList.remove('open-prefs'); if (name !== 'chat') den.classList.remove('open-chat'); }
+    if (on) { den.classList.remove('open-presets'); den.classList.remove('open-prefs'); den.classList.remove('open-site'); if (name !== 'chat') den.classList.remove('open-chat'); }
     den.classList.toggle(cls, on);
+    var sa = document.querySelector('.act[data-act=site]');
+    if (sa) sa.setAttribute('aria-expanded', den.classList.contains('open-site') ? 'true' : 'false');
+    if (on && name === 'site') post({ social: { action: 'refresh' } });
     Array.prototype.forEach.call(document.querySelectorAll('.tab[data-open]'), function (b) {
       b.setAttribute('aria-expanded', den.classList.contains('open-' + b.getAttribute('data-open')) ? 'true' : 'false');
     });
@@ -1347,6 +1450,7 @@ section.live .mark{border-radius:7px}
         case 'need_key': needKey(m); break;
         case 'biz': biz(m); break;
         case 'queue': queueCard(m); break;
+        case 'social': socialCard(m); break;
         case 'ask': if (S.openPart) S.openPart('chat', true); ask(m); break;
         case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
         case 'focus': focusInput(); break;

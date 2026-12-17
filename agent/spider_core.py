@@ -20,6 +20,10 @@ Protocol (one JSON object per line, see SPEC.md):
   {"cmd":"highlight","x":..,"y":..,"w":..,"h":..[,"for":s][,"rgb":[r,g,b]]}   (no ack; without w/h = clear)
   {"cmd":"mood","mood":"happy|confused|focused|neutral"}
   {"cmd":"wave","on":true,"dur":30}          waves one front leg at the owner (on:false stops)
+  {"cmd":"absorb","x":..,"y":..[,"big":true][,"n":N]}   a piece of its work (a post it found, a comment it
+                                             wrote) is torn off the screen at (x, y) and sucked into the core;
+                                             n = how many trophies the stack shows once it has landed (no ack)
+  {"cmd":"trophies","n":N}                   the stack of today's work next to the creature (0 = hidden)
   {"cmd":"stop"}  {"cmd":"quit"}
 Legacy v1 messages ({"x","y"}, {"say":..}, {"mode":..}, {"quit":true}) work too.
 The renderer also calls sim.set_cursor(x, y) every frame (mouse pointer, screen coords).
@@ -104,6 +108,15 @@ TOSS_GAP = 0.13                         # s between droplets thrown in one go
 TOSS_LIMIT = 8                          # at most this many in the air / waiting
 TOSS_R = 4.6                            # px droplet radius at size 1
 TOSS_TRAIL = (0.025, 0.05, 0.08, 0.115, 0.155, 0.20)   # how far behind (fraction of the flight) the tail reaches
+# "absorb": the creature sucks a piece of its work (a post it found, a comment it wrote) off the screen
+SOUL_BIG, SOUL_SMALL = 2.3, 1.3         # s from tearing off to landing in the core
+SOUL_TEAR = 0.28                        # fraction of the flight it only shivers / lifts off at the source
+SOUL_GAP = 0.45                         # s between souls sucked in one go
+SOUL_LIMIT = 6                          # at most this many in the air / waiting
+SOUL_PARTS_BIG, SOUL_PARTS_SMALL = 9, 5 # wisps swirling around each soul
+SOUL_RGB = (1.0, 1.0, 1.0)              # black & white like the den: white wisps, no colour
+GULP_DECAY = 1.5                        # 1/s - the core swells after a soul lands and settles again
+TROPHY_SHOWN = 10                       # cards drawn in the stack (more = only the number grows)
 # "highlight": a glowing frame around a screen area the creature is looking at, no ack
 HIGHLIGHT_DUR = 1.6                     # s a frame stays by default
 HIGHLIGHT_MIN, HIGHLIGHT_MAX = 0.3, 30.0
@@ -386,6 +399,11 @@ class SpiderSim:
         self.tosses = []                    # [x0, y0, x1, y1, t_start, dur, arc] findings flying home (x0 None = waiting)
         self._toss_next = 0.0
         self.highlights = []                # [x, y, w, h, age, dur, rgb|None] frames around screen areas
+        self.souls = []                     # [x0, y0, t_start, dur, big, n_after|None, seed] work sucked into the core
+        self._soul_next = 0.0
+        self.trophies = 0                   # cards in the stack next to the creature (today's work, 0 = hidden)
+        self._trophy_t = -1e9               # when the last card landed (it flashes)
+        self.gulp = 0.0                     # 1 -> 0 after a soul lands: the core swells and settles
         # ---- alive layer
         self.cursor = None                  # mouse pointer (screen coords) fed by the renderer
         self._cursor_moved = -1e9           # sim time of the last pointer movement
@@ -572,6 +590,13 @@ class SpiderSim:
             x, y = m.get("x"), m.get("y")
             if x is not None and y is not None:    # no target = nowhere to fly (overlay.py fills in its panel)
                 self._toss(_num(x), _num(y))
+        elif c == "absorb":
+            x, y = m.get("x"), m.get("y")
+            if x is not None and y is not None:    # no source = nothing to suck in (overlay.py fills it in)
+                n = m.get("n")
+                self._absorb(_num(x), _num(y), bool(m.get("big")), None if n is None else int(_num(n)))
+        elif c == "trophies":
+            self.trophies = int(clamp(_num(m.get("n", 0)), 0, 999))
         elif c == "think":
             on = m.get("on", True)
             self.thinking = bool(on) and str(on).lower() not in ("0", "false", "off", "no")
@@ -666,6 +691,46 @@ class SpiderSim:
         t0 = max(self.t, self._toss_next)
         self._toss_next = t0 + TOSS_GAP
         self.tosses.append([None, None, clamp(x, 0.0, self.w), clamp(y, 0.0, self.h), t0, 0.0, 0.0])
+
+    def _absorb(self, x, y, big, n_after=None):
+        """A piece of the creature's work (a post it found, a comment it wrote) is torn off the screen at (x, y)
+        and sucked into the core along a swirl: a ghost card with wisps, the core swells as it swallows it and
+        (big + n_after) the stack of today's work grows by a card.  Purely visual: no ack, no task."""
+        if len(self.souls) >= SOUL_LIMIT:
+            if n_after is not None:
+                self.trophies = int(clamp(n_after, 0, 999))
+            return
+        t0 = max(self.t, self._soul_next)
+        dur = SOUL_BIG if big else SOUL_SMALL
+        self._soul_next = t0 + SOUL_GAP
+        seed = random.random() * TAU
+        n_after = None if n_after is None else int(clamp(n_after, 0, 999))
+        self.souls.append([clamp(x, 0.0, self.w), clamp(y, 0.0, self.h), t0, dur, bool(big), n_after, seed])
+        self.excite = max(self.excite, 0.5)       # wide eyes: it noticed something tasty
+
+    def _update_souls(self, h):
+        keep = []
+        for so in self.souls:
+            if self.t - so[2] < so[3]:
+                keep.append(so)
+                continue
+            self.gulp = 1.0 if so[4] else max(self.gulp, 0.55)     # swallowed
+            self.excite = max(self.excite, 0.8 if so[4] else 0.5)
+            self.ripples.append([self.x, self.y, 0.0, 1.1 if so[4] else 0.6])
+            if so[5] is not None:
+                if so[5] > self.trophies:
+                    self._trophy_t = self.t
+                self.trophies = so[5]
+        self.souls = keep
+
+    @staticmethod
+    def _soul_path(x0, y0, x1, y1, e, bend):
+        """Point on the way from the source to the core at eased progress e: a curve that bulges sideways."""
+        dx, dy = x1 - x0, y1 - y0
+        d = math.hypot(dx, dy) or 1.0
+        px, py = -dy / d, dx / d
+        k = bend * math.sin(math.pi * e)
+        return x0 + dx * e + px * k, y0 + dy * e + py * k
 
     def _highlight(self, m):
         """A frame around a screen area (what the creature is looking at / about to touch).  Purely visual:
@@ -839,6 +904,10 @@ class SpiderSim:
         self._update_drips(h)
         if self.tosses:
             self._update_tosses()
+        if self.souls:
+            self._update_souls(h)
+        if self.gulp > 0.0:
+            self.gulp = max(0.0, self.gulp - h * GULP_DECAY)
         busy = self.task is not None
         kw = min(1.0, h * 11.0)
         for l in self.legs:
@@ -2594,8 +2663,10 @@ class SpiderSim:
         curl_shrink = 1.0 - 0.06 * self.curl - 0.04 * self.sleep
         hip_ang = [math.atan2(l.hip[1], l.hip[0]) for l in self.legs]
         blob = []
-        rx0 = CORE_RX * s * breathe * curl_shrink * el_u
-        ry0 = CORE_RY * s * breathe * curl_shrink * el_v
+        gq = self.gulp                                           # just swallowed a soul: a quick swell
+        gulp_k = 1.0 + 0.16 * gq * gq * (1.0 + 0.25 * math.sin(t * 38.0) * gq)
+        rx0 = CORE_RX * s * breathe * curl_shrink * el_u * gulp_k
+        ry0 = CORE_RY * s * breathe * curl_shrink * el_v * gulp_k
         for k in range(N_BLOB):
             th = TAU * k / N_BLOB
             c, sn = math.cos(th), math.sin(th)
@@ -2722,6 +2793,48 @@ class SpiderSim:
             a = clamp(min(age, dur - age) / HIGHLIGHT_FADE, 0.0, 1.0)
             if a > 0.0:
                 highlights.append((hx, hy, hw, hh, a, rgb))
+        souls = []                                    # work being sucked into the core (see soul_ops)
+        for (x0, y0, t0, dur, big, _n, seed) in self.souls:
+            if t < t0:
+                continue
+            p = clamp((t - t0) / dur, 0.0, 1.0)
+            d = math.hypot(cx - x0, cy - y0)
+            bend = clamp(0.28 * d, 30.0 * s, 170.0 * s) * (1.0 if math.sin(seed) >= 0.0 else -1.0)
+            if p < SOUL_TEAR:                         # shivers on the page, then tears off
+                lift, e = p / SOUL_TEAR, 0.0
+            else:
+                lift, e = 1.0, ((p - SOUL_TEAR) / (1.0 - SOUL_TEAR)) ** 2.1     # faster and faster: sucked in
+            hx, hy = self._soul_path(x0, y0, cx, cy, e, bend)
+            hx += (1.0 - lift) * 1.8 * s * math.sin(t * 70.0 + seed)
+            card = None
+            if big:                                   # a ghost of the post / comment: shrinks and spins
+                k = (1.0 - e) ** 0.8
+                ca_ = clamp(lift * 1.5, 0.0, 1.0) * (1.0 - clamp((e - 0.8) / 0.2, 0.0, 1.0))
+                card = (hx, hy, (14.0 + 74.0 * k) * s, (10.0 + 46.0 * k) * s,
+                        seed * 0.15 + e * e * 5.0 * (1.0 if bend > 0 else -1.0), ca_)
+            parts = []
+            n_parts = SOUL_PARTS_BIG if big else SOUL_PARTS_SMALL
+            for k in range(n_parts):
+                ek = clamp(e - 0.035 * (k + 1), 0.0, 1.0)
+                px, py = self._soul_path(x0, y0, cx, cy, ek, bend)
+                rr = (1.0 - ek) * (40.0 if big else 20.0) * s * (0.6 + 0.4 * math.sin(seed * 3.0 + k))
+                an = seed + k * 2.39996 + t * (3.0 + 6.0 * e) + ek * 9.0
+                px, py = px + rr * math.cos(an), py + rr * math.sin(an) * 0.8
+                pa = lift * max(0.0, 0.85 - 0.06 * k) * (1.0 - clamp((ek - 0.9) / 0.1, 0.0, 1.0))
+                parts.append((px, py, (3.0 if big else 2.2) * s * (0.6 + 0.4 * (1.0 - ek)), pa))
+            tail = [self._soul_path(x0, y0, cx, cy, e - b, bend) for b in (0.04, 0.09, 0.15, 0.22) if e - b > 0.0]
+            fl = p / (SOUL_TEAR * 1.6)
+            souls.append({"head": (hx, hy), "e": e, "lift": lift, "big": big, "card": card, "parts": parts,
+                          "tail": tail, "flash": (x0, y0, fl) if fl < 1.0 else None,
+                          "core": (cx, cy, rx0 * 0.8)})
+        trophy = None
+        if self.trophies > 0:                         # today's work stacked next to the creature
+            tx, ty = cx + 46.0 * s, cy - 36.0 * s + 1.5 * s * math.sin(t * 1.3)
+            if ty - 80.0 * s < 4.0:
+                ty = cy + 84.0 * s
+            if tx + 70.0 * s > self.w:
+                tx = cx - 116.0 * s
+            trophy = (tx, ty, self.trophies, clamp(1.0 - (t - self._trophy_t) / 1.4, 0.0, 1.0))
 
         kbd = None
         if self.kbd is not None and self.kbd_a > 0.0:
@@ -2763,6 +2876,7 @@ class SpiderSim:
             "web": (self.web_at[0], self.web_at[1], WEB_R * s, self.web_k) if (self.web_k > 0 and self.web_at) else None,
             "size": s, "t": t,
             "veins": veins, "ao": ao, "strands": strands, "drops": drops, "tosses": tosses,
+            "souls": souls, "trophy": trophy, "gulp": self.gulp,
             "pulse": 0.75 + 0.25 * math.sin(t * 1.7),
             "body": {"x": self.x, "y": self.y, "angle": ang, "cx": cx, "cy": cy, "z": body_z},
             "core": blob,
@@ -2817,6 +2931,26 @@ class SpiderSim:
             for (px, py) in (st["a"], st["b"]):
                 xs += [px - 6 * s, px + 6 * s]
                 ys += [py - 6 * s, py + 6 * s]
+        for so in souls:                              # souls: head, ghost card, wisps, streak, flash at the source
+            hx, hy = so["head"]
+            rr = 22.0 * s
+            if so["card"]:
+                rr = max(rr, 0.75 * math.hypot(so["card"][2], so["card"][3]) + 4.0 * s)
+            xs += [hx - rr, hx + rr]
+            ys += [hy - rr, hy + rr]
+            for (px, py, pr, _pa) in so["parts"]:
+                xs += [px - pr * 3.4 - s, px + pr * 3.4 + s]
+                ys += [py - pr * 3.4 - s, py + pr * 3.4 + s]
+            for (qx, qy) in so["tail"]:
+                xs += [qx - 6 * s, qx + 6 * s]
+                ys += [qy - 6 * s, qy + 6 * s]
+            if so["flash"]:
+                fx, fy, _f = so["flash"]
+                xs += [fx - 46 * s, fx + 46 * s]
+                ys += [fy - 46 * s, fy + 46 * s]
+        if trophy:
+            xs += [trophy[0] - 8 * s, trophy[0] + 70 * s]
+            ys += [trophy[1] - (TROPHY_SHOWN * 6.0 + 20) * s, trophy[1] + 8 * s]
         for (tx, ty, tr, _a, trail) in tosses:
             rr = tr * 3.4 + 2 * s                     # the glow around the droplet
             xs += [tx - rr, tx + rr]
@@ -3364,6 +3498,114 @@ def paint_ops(geo):
                     ((0.0, rc + (ga,)), (0.45, rc + (round(ga * 0.36, 2),)), (1.0, rc + (0.0,)))))
         ops.append(("circle", x, y, r, eye[:3] + (round(a, 2),)))
         ops.append(("circle", x - r * 0.3, y - r * 0.35, r * 0.32, (1.0, 1.0, 1.0, round(0.85 * a, 2))))
+    ops.extend(soul_ops(geo))
+    return ops
+
+
+_SEG = {"a": ((0, 0), (1, 0)), "b": ((1, 0), (1, 0.5)), "c": ((1, 0.5), (1, 1)), "d": ((0, 1), (1, 1)),
+        "e": ((0, 0.5), (0, 1)), "f": ((0, 0), (0, 0.5)), "g": ((0, 0.5), (1, 0.5))}
+_DIGITS = {"0": "abcdef", "1": "bc", "2": "abged", "3": "abgcd", "4": "fgbc", "5": "afgcd", "6": "afgedc",
+           "7": "abc", "8": "abcdefg", "9": "abcdfg", "+": ""}
+
+
+def _seg_text(ops, text, x, y, h, col, lw):
+    """Digits as thin 7-segment strokes (no fonts needed, the same in every renderer); x, y = top left."""
+    w = h * 0.52
+    for ch in str(text):
+        segs = _DIGITS.get(ch)
+        if segs is None:
+            continue
+        if ch == "+":
+            ops.append(("line", [(x, y + h * 0.5), (x + w, y + h * 0.5)], lw, col))
+            ops.append(("line", [(x + w * 0.5, y + h * 0.25), (x + w * 0.5, y + h * 0.75)], lw, col))
+        for sg in segs:
+            (u0, v0), (u1, v1) = _SEG[sg]
+            ops.append(("line", [(x + u0 * w, y + v0 * h), (x + u1 * w, y + v1 * h)], lw, col))
+        x += w + h * 0.34
+
+
+def soul_ops(geo):
+    """Souls being sucked into the creature and the stack of its work - drawn on top of any skin, black & white.
+    Every white stroke has a dark halo under it, so it reads on a white web page as well as on a dark desktop."""
+    s = geo["size"]
+    W, K = SOUL_RGB, (0.0, 0.0, 0.0)
+    ops = []
+    for so in geo.get("souls", ()):
+        lift = so["lift"]
+        hx, hy = so["head"]
+        big = 1.4 if so["big"] else 1.0
+        if so["flash"]:                                     # the spot on the page it was torn off
+            fx, fy, f = so["flash"]
+            f = clamp(f, 0.0, 1.0)
+            r = (10.0 + 46.0 * f) * s * big
+            ops.append(("ring", fx, fy, r, max(0.6, 3.4 - 2.6 * f) * s, K + (round(0.35 * (1.0 - f), 2),)))
+            ops.append(("ring", fx, fy, r, max(0.4, 2.2 - 1.6 * f) * s, W + (round(0.9 * (1.0 - f), 2),)))
+        cx, cy, cr = so["core"]
+        d = math.hypot(hx - cx, hy - cy)
+        if lift > 0.3 and d > cr:                           # the suction: a faint cone from the core to the soul
+            ux, uy = (hx - cx) / d, (hy - cy) / d
+            hw = (so["card"][3] * 0.5 if so["card"] else 6.0 * s) + 4.0 * s
+            a = round(0.12 * lift * clamp((d - cr) / (60.0 * s), 0.0, 1.0), 2)
+            cone = [(cx - uy * cr, cy + ux * cr), (hx - uy * hw, hy + ux * hw),
+                    (hx + uy * hw, hy - ux * hw), (cx + uy * cr, cy - ux * cr)]
+            ops.append(("poly", cone, K + (a,)))
+            for sg in (1.0, -1.0):
+                ops.append(("line", [(cx - sg * uy * cr, cy + sg * ux * cr), (hx - sg * uy * hw, hy + sg * ux * hw)],
+                            0.9 * s, W + (round(a * 2.2, 2),)))
+        px, py = hx, hy
+        for i, (qx, qy) in enumerate(so["tail"]):          # streak behind it
+            w = (3.4 - 0.6 * i) * s * big
+            ops.append(("line", [(px, py), (qx, qy)], w + 2.0 * s, K + (round(0.18 * lift * (1.0 - i / 4.0), 2),)))
+            ops.append(("line", [(px, py), (qx, qy)], w, W + (round(0.5 * lift * (1.0 - i / 4.0), 2),)))
+            px, py = qx, qy
+        for (x, y, r, a) in so["parts"]:                    # wisps swirling around it
+            if a <= 0.02:
+                continue
+            ops.append(("radial_ellipse", x, y, r * 3.6, r * 3.6, 0.0,
+                        ((0.0, K + (round(0.3 * a, 2),)), (0.45, W + (round(0.3 * a, 2),)), (1.0, W + (0.0,)))))
+            ops.append(("circle", x, y, r + 0.8 * s, K + (round(0.45 * a, 2),)))
+            ops.append(("circle", x, y, r, W + (round(a, 2),)))
+        c = so["card"]
+        if c and c[5] > 0.02:                               # ghost of the post: dark card, white outline and lines
+            x, y, w, h, rot, a = c
+            cr_, sr = math.cos(rot), math.sin(rot)
+
+            def P(u, v):
+                return (x + u * cr_ - v * sr, y + u * sr + v * cr_)
+            box = [P(-w / 2, -h / 2), P(w / 2, -h / 2), P(w / 2, h / 2), P(-w / 2, h / 2)]
+            ops.append(("radial_ellipse", x, y, w * 0.95, h * 0.95, rot,
+                        ((0.0, W + (round(0.28 * a, 2),)), (1.0, W + (0.0,)))))
+            ops.append(("poly", box, (0.03, 0.03, 0.035, round(0.82 * a, 2))))
+            ops.append(("line", box + [box[0]], 1.6 * s, W + (round(0.95 * a, 2),)))
+            ax, ay = P(-w / 2 + h * 0.24, -h / 2 + h * 0.24)
+            ops.append(("circle", ax, ay, h * 0.11, W + (round(0.85 * a, 2),)))
+            lw = max(0.6, 1.4 * s * (h / (56.0 * s)))
+            for v, k in ((-0.24, 0.42), (0.06, 0.8), (0.3, 0.62)):
+                u0 = -w / 2 + w * 0.1 + (h * 0.42 if v < 0 else 0.0)
+                ops.append(("line", [P(u0, v * h), P(u0 + (w * 0.8 - (h * 0.42 if v < 0 else 0.0)) * k, v * h)],
+                            lw, W + (round(0.7 * a, 2),)))
+        r = (6.0 if so["big"] else 4.2) * s                 # the glowing head
+        ops.append(("radial_ellipse", hx, hy, r * 3.6, r * 3.6, 0.0,
+                    ((0.0, W + (round(0.6 * lift, 2),)), (0.5, W + (round(0.2 * lift, 2),)), (1.0, W + (0.0,)))))
+        ops.append(("circle", hx, hy, r * 0.85 + s, K + (round(0.4 * lift, 2),)))
+        ops.append(("circle", hx, hy, r * 0.85, W + (round(0.97 * lift, 2),)))
+    tr = geo.get("trophy")
+    if tr:                                                  # stack of today's work + its number
+        x, y, n, fl = tr
+        shown = min(int(n), TROPHY_SHOWN)
+        for i in range(shown):
+            yy = y - i * 6.0 * s
+            xx = x + (1.2 * s if i % 2 else -0.8 * s)
+            top = i == shown - 1
+            a = 0.97 if top else 0.45 + 0.4 * (i + 1.0) / shown
+            if top and fl > 0.0:
+                ops.append(("radial_ellipse", xx + 11.0 * s, yy, 26 * s, 12 * s, 0.0,
+                            ((0.0, W + (round(0.6 * fl, 2),)), (1.0, W + (0.0,)))))
+            ops.append(("line", [(xx, yy), (xx + 22.0 * s, yy)], 5.2 * s, K + (0.55,)))
+            ops.append(("line", [(xx, yy), (xx + 22.0 * s, yy)], 3.4 * s, W + (round(a, 2),)))
+        tx, ty = x + 30.0 * s, y - 12.0 * s
+        _seg_text(ops, str(int(n)), tx, ty, 12.0 * s, K + (0.6,), 3.6 * s)
+        _seg_text(ops, str(int(n)), tx, ty, 12.0 * s, W + (0.97,), 1.8 * s)
     return ops
 
 

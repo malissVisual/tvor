@@ -432,6 +432,7 @@ class Policy:
 
     def __init__(self, data=None, path=None):
         self.publish_task = False         # běžící úkol majitele žádá o příspěvek (nastavuje agent u každého úkolu)
+        self.social_round = False         # běží kolo Sociálních sítí (majitel ho zapnul): komentáře bez ptaní
         self.task_text = ""               # zadání běžícího úkolu majitele (lajk/sledování/sdílení jen na výslovné přání)
         self.path = path                  # None = jen v paměti (testy); load() dává DEFAULT_PATH
         self._lock = threading.RLock()
@@ -776,8 +777,8 @@ class Policy:
             m = SEND_RX.search(texts)
             if m:
                 title = fold(a.get("window_title"))
-                if (in_browser and self.data.get("publish_own") and self.publish_task and SOCIAL_TITLE_RX.search(title)
-                        and not DM_TITLE_RX.search(title)):
+                if (in_browser and ((self.data.get("publish_own") and self.publish_task) or self.social_round)
+                        and SOCIAL_TITLE_RX.search(title) and not DM_TITLE_RX.search(title)):
                     return None                    # komentář na síti, o který majitel v úkolu žádá (ne soukromá zpráva)
                 return CONFIRM, f"„{m.group(0)}“ vypadá na odeslání – bez tvého souhlasu nic neodešlu."
             m = DELETE_RX.search(texts)

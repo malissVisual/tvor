@@ -233,6 +233,8 @@ class Trigon:
             ops.append(("circle", x, y, r, core_c + (_q(a),)))
             keep(x, y, r * 3.4 + 2 * s)
 
+        ops.extend(sc.soul_ops(geo))                # work sucked into the creature + its stack (bbox: geometry())
+
         # everything drawn must be inside the bbox: the overlay repaints only the dirty rect
         bb = geo.get("bbox")
         if bb:
