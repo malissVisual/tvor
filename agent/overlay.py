@@ -82,7 +82,7 @@ KEY_DOWN_MASK = getattr(AK, "NSEventMaskKeyDown", 1 << 10)
 ESC_KEYCODE = 53
 SETTINGS_W, SETTINGS_H = 500.0, 392.0
 BUBBLE_W, BUBBLE_H = 340.0, 150.0             # talk bubble next to the creature
-HIT_R = 30.0                                  # half size (pt, before scale) of the clickable spot on the creature
+HIT_R = 24.0                                  # half size (pt, before scale) of the clickable spot on the creature
 CONFIRM_W, CONFIRM_H = 440.0, 178.0
 PERM_W, PERM_H = 480.0, 330.0
 SETTINGS_PATH = os.getenv("SPIDER_SETTINGS") or None      # agent.py passes its settings.json path
@@ -1844,6 +1844,18 @@ class DenPanel(Panel):
             task = str(m.get("task") or "").strip()[:4000]
             if task:
                 self.submit_task(task)
+        elif isinstance(m.get("setting"), dict):
+            k = str(m["setting"].get("key") or "")
+            if k in NASTAVENI_KLICE:
+                nastaveni_uloz(k, bool(m["setting"].get("value")))
+                try:
+                    self.owner._torcka_chk = self.owner._vyber_chk = 0.0
+                    self.owner.menubar_refresh()
+                except Exception:
+                    pass
+            self.den_send({"cmd": "settings", "values": nastaveni_vse()})
+        elif m.get("action") == "settings":
+            self.den_send({"cmd": "settings", "values": nastaveni_vse()})
         elif m.get("action") == "uklid":
             self.owner.uklid_plochy()
         elif m.get("action") == "spider":
@@ -1904,6 +1916,32 @@ def _post_mouse_move(x, y):
         return True
     except Exception:
         return False
+
+
+def nastaveni_bool(klic, vychozi=True):
+    try:
+        import uklid
+        return bool(uklid.nacti().get(klic, vychozi))
+    except Exception:
+        return vychozi
+
+
+def nastaveni_uloz(klic, hodnota):
+    try:
+        import uklid
+        d = uklid.nacti()
+        d[klic] = hodnota
+        with open(uklid.NASTAVENI, "w", encoding="utf-8") as f:
+            json.dump(d, f, ensure_ascii=False, indent=1)
+    except Exception:
+        report("nastaveni")
+
+
+NASTAVENI_KLICE = {"uklid_po_startu": True, "drzi_kurzor": True, "chyta_vyber": True, "pruhledny": True}
+
+
+def nastaveni_vse():
+    return {k: nastaveni_bool(k, v) for k, v in NASTAVENI_KLICE.items()}
 
 
 def drzi_kurzor():
@@ -2238,7 +2276,7 @@ class Overlay:
         """Doupě přesně pod ikonu v liště."""
         w = self.panel.win
         f = self.status_item.button().window().frame()
-        W, H = 340.0, min(470.0, self.sh - 80.0)
+        W, H = 372.0, min(600.0, self.sh - 80.0)
         x = f.origin.x + f.size.width / 2.0 - W / 2.0
         scr = NSScreen.mainScreen().visibleFrame()
         x = max(scr.origin.x + 8.0, min(x, scr.origin.x + scr.size.width - W - 8.0))
@@ -2694,7 +2732,11 @@ class Overlay:
         elif not pressed:
             self._press_at = None
         pa = getattr(self, "_press_at", None)
-        if (self._torcka_on and pa and user and not busy and sim.task is None
+        if now - getattr(self, "_vyber_chk", 0.0) > 2.0:
+            self._vyber_chk = now
+            self._vyber_on = nastaveni_bool("chyta_vyber", True)
+            self._pruh_on = nastaveni_bool("pruhledny", True)
+        if (self._torcka_on and getattr(self, "_vyber_on", True) and pa and user and not busy and sim.task is None
                 and math.hypot(mx - pa[0], my - pa[1]) > 14.0):
             sim.set_selection(pa[0], pa[1], mx, my)
         else:
@@ -2705,7 +2747,7 @@ class Overlay:
         near = getattr(self, "_near", False)
         near = user and (d < 300.0 * self.s if near else d < 220.0 * self.s)     # hystereze: žádné přeblikávání
         self._near = near
-        goal = 0.5 if near else 1.0
+        goal = 0.5 if (near and getattr(self, "_pruh_on", True)) else 1.0
         cur = getattr(self, "_alpha", 1.0)
         nxt = cur + (goal - cur) * 0.12                                          # plynulé zprůhlednění
         if abs(nxt - goal) < 0.02:
@@ -2768,6 +2810,8 @@ class Overlay:
         # při práci tvor kliká tam, kde stojí – klikací místo na jeho těle by mu klik „ukradlo“ (cookie tlačítko
         # pod pavoukem by nešlo zmáčknout), takže během úkolu je propustné
         busy = bool(getattr(self.panel, "busy", False) or getattr(self.panel, "computer", False))
+        # majitel táhne myší (přesouvá složku, označuje text): klikací místo na pavoukovi nesmí chytit puštění
+        busy = busy or getattr(self, "_press_at", None) is not None or self.sim.sel is not None
         if busy != getattr(self, "_hit_busy", None):
             self.hit.setIgnoresMouseEvents_(busy)
             self._hit_busy = busy

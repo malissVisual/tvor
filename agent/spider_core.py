@@ -61,14 +61,14 @@ LEG_NAMES = ["L1", "L2", "L3", "L4", "R1", "R2", "R3", "R4"]
 GROUP_A = ("L1", "R2", "L3", "R4")
 GROUP_B = ("R1", "L2", "R3", "L4")
 
-CORE_RX, CORE_RY = 38.0, 31.0          # core blob half-axes (along heading / across)
+CORE_RX, CORE_RY = 29.0, 24.0          # core blob half-axes (along heading / across)
 HIP_ANG = (36.0, 72.0, 108.0, 144.0)   # deg from forward
 HIP_R = 0.70                            # hip sits inside the blob
 REST_ANG = (26.0, 64.0, 114.0, 152.0)
 REST_D = 0.60                           # rest distance as fraction of leg reach
 CURL_WRAP = 48.0                        # deg the curled tip wraps around the core
 LEN_K = (1.0, 0.90, 0.86, 0.95)
-FEMUR, TIBIA = 46.0, 58.0               # -> reach ~104 px (~2.7x těla): krátké nožičky, kráčí
+FEMUR, TIBIA = 42.0, 53.0               # -> reach ~95 px (~3,3x menšího těla): krátké nožičky, kráčí
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
 WALK_SPEED, WANDER_SPEED, REST_SPEED = 650.0, 220.0, 420.0
