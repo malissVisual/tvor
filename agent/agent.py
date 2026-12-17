@@ -3899,6 +3899,10 @@ class Spider:
     # ---------- dotaz majiteli ----------
     def confirm(self, question):
         """„Smí tvor …?“ – panel (Ano/Ne, nekrade fokus), bez panelu systémový dialog (jen macOS)."""
+        if JEN_OBRAZOVKA[0]:                   # trénink běží bez člověka: nic nepotvrzovat, hned Ne (ne 60 s čekání)
+            dlog("[trénink] potvrzení hned zamítnuto:", str(question)[:120])
+            self.mood("confused")
+            return False
         ok = self.overlay.confirm(question) if self.overlay.on else None
         if ok is None:
             ok = D.ask_dialog(question)
@@ -3907,16 +3911,35 @@ class Spider:
         return bool(ok)
 
     # ---------- nástroj: ovládání počítače (computer use) ----------
-    def _vrat_popredi(self, pred):
-        """Po práci ve vlastním okně Chromu vrátit dopředu aplikaci, kterou měl majitel vepředu."""
+    def _moje_chrome_pidy(self):
+        """PID Chromu s Tvorovým profilem (jiný proces než majitelův Chrome)."""
         try:
-            bid = (pred or {}).get("bundle_id")
-            if not bid or bid == "com.google.Chrome":
-                return False
+            out = subprocess.run(["/usr/bin/pgrep", "-f", "user-data-dir=" + KL.profil_chrome()],
+                                 capture_output=True, text=True, timeout=3).stdout
+            return {int(x) for x in out.split() if x.strip().isdigit()}
+        except Exception:
+            return set()
+
+    def _vrat_popredi(self, pred):
+        """Po práci ve vlastním okně Chromu vrátit dopředu aplikaci majitele.  Vepředu zůstalo Tvorovo okno
+        (Chrome s jeho profilem) → dopředu aplikace, kterou měl majitel naposled (jinak Finder)."""
+        try:
             fa = D.get_desktop().frontmost_app() or {}
-            if fa.get("bundle_id") == "com.google.Chrome":
-                subprocess.run(["/usr/bin/open", "-b", bid], timeout=5, check=False)
-                return True
+            if fa.get("bundle_id") != "com.google.Chrome":
+                return False
+            moje = self._moje_chrome_pidy()
+            if moje and fa.get("pid") not in moje:
+                return False                       # vepředu je majitelův vlastní Chrome – nechat
+            cil = None
+            for a in (pred, getattr(self, "_majitel_app", None)):
+                bid = (a or {}).get("bundle_id")
+                if bid and bid != "com.google.Chrome":
+                    cil = bid
+                    break
+            if not moje and not cil:
+                return False                       # nejde poznat, čí Chrome to je
+            subprocess.run(["/usr/bin/open", "-b", cil or "com.apple.finder"], timeout=5, check=False)
+            return True
         except Exception:
             pass
         return False
@@ -3936,6 +3959,8 @@ class Spider:
             front = D.get_desktop().frontmost_app() if D.IS_MAC else None
         except Exception:
             front = None
+        if (front or {}).get("bundle_id") not in (None, "com.google.Chrome"):
+            self._majitel_app = front                  # kam vrátit fokus po práci ve vlastním okně
         try:
             pr = cdp.Prohlizec(profil=KL.profil_chrome()).spust()
             try:                                     # „Zobrazovat oznámení?“ ani jiné žádosti webů v Tvorově okně
@@ -4589,6 +4614,9 @@ def finish_problem(args, did_work, evidence):
     for f in _FILE_RX.findall(proof):
         if not os.path.exists(os.path.expanduser(f.rstrip(".,;)"))):
             return "soubor %s neexistuje – ověř, kam se výsledek opravdu uložil." % f[:160]
+    cisla = [c for c in re.findall(r"\d+(?:[.,:]\d+)?", proof) if len(c) >= 2]
+    if cisla and any(c in seen for c in cisla):
+        return None                            # údaj z odpovědi tvor během práce opravdu viděl (výsledek kroku)
     if not _URL_RX.search(proof) and not _FILE_RX.search(proof) and not _SEEN_RX.search(proof):
         return ("důkaz musí být odkaz, soubor, nebo popis toho, co je po posledním kroku vidět na obrazovce "
                 "(ověř to přes use_computer).")

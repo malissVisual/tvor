@@ -311,5 +311,13 @@ ok(_UC.je_o_poloze("Když nevidíš pavouka, zjisti jeho pozici a přesuň ho k 
    and "NENÍ" in _PK.SYSTEM_VLASTNI_OKNO and "našel se na obrazovce" not in _UC.TRENER_SYS,
    "trénink: žádné hledání pavouka ve vlastním okně, lekce o jeho poloze se zahodí")
 
+ok(_AG.finish_problem({"answer": "2:02 h", "status": "hotovo", "proof": "Trasa Praha–Brno autem 2:02 h, 209,4 km"},
+                      True, ["Mapa ukazuje trasu: 2:02 h, 209,4 km"]) is None
+   and _AG.finish_problem({"answer": "x", "status": "hotovo", "proof": "Trasa trvá 3:15 h"}, True, ["…"]) is not None,
+   "finish: údaj, který tvor opravdu viděl, stačí jako důkaz; vymyšlený ne")
+_src_ag2 = open(_AG.__file__, encoding="utf-8").read()
+ok("potvrzení hned zamítnuto" in _src_ag2 and "def _moje_chrome_pidy" in _src_ag2,
+   "trénink: potvrzení hned Ne, fokus zpátky majiteli i když vepředu zůstal Tvorův Chrome")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
