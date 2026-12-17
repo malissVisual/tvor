@@ -50,6 +50,13 @@ class SafariError(Exception):
     """Safari neudělalo, co mělo (zavřené okno, chyba skriptu, vypršel čas)."""
 
 
+def js_vypnuty(err):
+    """Chyba Safari říká, že je vypnuté „Povolit JavaScript z Apple Events“."""
+    t = str(err or "").lower()
+    return "javascript" in t and ("apple event" in t or "událost" in t or "udalost" in t or "develop" in t
+                                  or "vývoj" in t)
+
+
 class NotAllowed(SafariError):
     """macOS nedovolil ovládat Safari (Soukromí a zabezpečení → Automatizace)."""
 
@@ -401,8 +408,11 @@ class Safari:
             return str(out)
         except NotAllowed:
             raise
-        except SafariError:
-            if self.js_ok is None:
+        except SafariError as e:
+            # Za vypnutý se JavaScript bere jen při chybě, která to opravdu říká („Allow JavaScript from Apple
+            # Events“ / „…z událostí Apple“).  Načítání stránky, vypršený čas nebo zavřené okno → jen tentokrát None,
+            # příště se zkusí znovu (dřív jedna náhodná chyba vypnula čtení stránek do konce kola).
+            if js_vypnuty(str(e)):
                 self.js_ok = False
             return None
 
