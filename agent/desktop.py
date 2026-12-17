@@ -1120,6 +1120,26 @@ class MacDesktop:
                 return w
         return None
 
+    def ax_pid_at(self, x, y):
+        """PID aplikace, která by v bodě opravdu dostala klik (hit-test přístupnosti, ne seznam oken) | None.
+        Seznam oken (window_at) vidí i průhledná celoobrazovková okna Docku / Oznamovacího centra, kterými
+        klik ve skutečnosti propadne do okna pod nimi."""
+        sw = self.m.ax.AXUIElementCreateSystemWide()
+        if not sw:
+            return None
+        out = ctypes.c_void_p()
+        try:
+            self.m.ax.AXUIElementSetMessagingTimeout(sw, ctypes.c_float(0.5))
+            if self.m.ax.AXUIElementCopyElementAtPosition(sw, ctypes.c_float(x), ctypes.c_float(y),
+                                                          ctypes.byref(out)) != 0 or not out.value:
+                return None
+            try:
+                return self._ax_pid(out.value)
+            finally:
+                self.m.release(out.value)
+        finally:
+            self.m.release(sw)
+
     def app_at(self, x, y):
         """Aplikace, které patří okno v bodě → {"name", "bundle_id", "pid", "window_title", "own"} | None."""
         w = self.window_at(x, y)

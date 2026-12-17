@@ -396,7 +396,13 @@ class Executor:
         if kind in P.POINTER:
             for pt in [p for p in (p0, end) if p is not None]:
                 app = self._safe(self.desktop.app_at, *pt)
-                if not (app and (app.get("pid") == front.get("pid") or self._is_target(app))):
+                ok = bool(app and (app.get("pid") == front.get("pid") or self._is_target(app)))
+                if not ok:
+                    # Seznam oken hlásí i průhledná okna Docku/Oznamovacího centra přes celou obrazovku →
+                    # rozhodne skutečný hit-test (kam by klik opravdu šel).
+                    hit = self._safe(getattr(self.desktop, "ax_pid_at", None), *pt)
+                    ok = bool(hit and front and hit == front.get("pid"))
+                if not ok:
                     where = (app or {}).get("name") or "mimo okna"
                     self._note({"action": "outside_target", "point": pt, "app": where})
                     return _err("Neprovedeno: bod [%d, %d] není v okně %s (je tam %s). Klikej jen do okna %s – "

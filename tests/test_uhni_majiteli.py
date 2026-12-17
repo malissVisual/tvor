@@ -158,6 +158,35 @@ def test_escwatcher_zapise_vstup_majitele_ne_tvoruv():
     D.OWNER_INPUT[0] = 0.0
 
 
+class DeskDockOverlay(Desk):
+    """Jako na Macu Pavla: seznam oken vidí přes Safari průhledné okno Docku; hit-test ale ví, že klik jde do Safari."""
+    def app_at(self, x, y):
+        return DOCK
+
+    def ax_pid_at(self, x, y):
+        if 100 <= x < 1500 and 50 <= y < 1000:
+            return SAFARI["pid"]
+        return DOCK["pid"]
+
+
+def test_pruhledne_okno_docku_neblokuje_klik_do_safari():
+    D.OWNER_INPUT[0] = 0.0
+    desk = DeskDockOverlay()
+    ex = _ex(desk)
+    out = ex.execute({"action": "left_click", "coordinate": _xy(ex, 242, 303)}, screenshot_after=False)
+    assert not out.is_error, out.content
+    assert desk.clicks
+
+
+def test_skutecny_dock_pod_pruhlednym_oknem_porad_blokuje():
+    D.OWNER_INPUT[0] = 0.0
+    desk = DeskDockOverlay()
+    ex = _ex(desk)
+    out = ex.execute({"action": "left_click", "coordinate": _xy(ex, 600, 1050)}, screenshot_after=False)
+    assert out.is_error and "Dock" in str(out.content)
+    assert not desk.clicks
+
+
 if __name__ == "__main__":
     fails = 0
     for name, fn in sorted(globals().items()):
