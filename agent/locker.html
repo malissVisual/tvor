@@ -7,10 +7,9 @@
 <title>Šatna</title>
 <style>
 :root{
-  --ink:#07090b; --bone:#e8f1ec; --mist:#97a9a2; --dim:#5f6f69;
-  --accent:#5dff9e; --accent-rgb:93,255,158;
+  --ink:#0b0b0c; --bone:#f2f2f2; --mist:#a3a3a3; --dim:#6e6e6e; --line:rgba(255,255,255,.09);
   --sans:-apple-system,BlinkMacSystemFont,"SF Pro Text",system-ui,"Inter","Segoe UI",Roboto,sans-serif;
-  --round:ui-rounded,"SF Pro Rounded",-apple-system,BlinkMacSystemFont,system-ui,"Inter",sans-serif;
+  --mono:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;
   --ease:cubic-bezier(.2,.8,.2,1);
   color-scheme:dark;
 }
@@ -18,67 +17,58 @@
 html,body{height:100%;margin:0;overflow:hidden;background:var(--ink)}
 body{color:var(--bone);font:13px/1.4 var(--sans);-webkit-font-smoothing:antialiased;
   -webkit-user-select:none;user-select:none;cursor:default}
+::selection{background:rgba(255,255,255,.25)}
 button{font:inherit;color:inherit;background:none;border:0;padding:0;margin:0;cursor:pointer;-webkit-appearance:none;appearance:none}
 button:focus{outline:none}
-button:focus-visible{outline:2px solid rgba(var(--accent-rgb),.7);outline-offset:3px}
+button:focus-visible{outline:1px solid #fff;outline-offset:3px}
 
 .app{display:flex;flex-direction:column;height:100%}
 
 /* ------------------------------------------------------------ stage */
-.stage{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;
-  background:
-    radial-gradient(60% 70% at 50% 46%, rgba(var(--accent-rgb),.13), rgba(var(--accent-rgb),0) 70%),
-    radial-gradient(120% 90% at 50% 120%, rgba(var(--accent-rgb),.06), rgba(0,0,0,0) 60%),
-    linear-gradient(180deg,#0a0e11 0%,#07090b 100%);
-  transition:background .5s var(--ease)}
+.stage{position:relative;flex:1 1 auto;min-height:0;overflow:hidden;background:var(--ink)}
 .stage canvas{position:absolute;inset:0;width:100%;height:100%;display:block}
 #ghost{opacity:0;transition:opacity .28s var(--ease)}
 #ghost.on{opacity:1;transition:none}
 .stage::after{content:"";position:absolute;inset:0;pointer-events:none;
-  background:radial-gradient(85% 85% at 50% 50%, rgba(7,9,11,0) 55%, rgba(7,9,11,.85) 100%)}
+  background:radial-gradient(90% 90% at 50% 50%, rgba(11,11,12,0) 60%, rgba(11,11,12,.9) 100%)}
 
-.label{position:absolute;left:22px;bottom:18px;z-index:2;pointer-events:none}
-.kicker{font-size:10.5px;letter-spacing:.16em;text-transform:uppercase;color:var(--mist);opacity:.8}
-.name{font:600 30px/1.1 var(--round);letter-spacing:-.01em;margin-top:4px}
-.tag{color:var(--mist);margin-top:3px}
+.label{position:absolute;left:20px;bottom:18px;z-index:2;pointer-events:none}
+.kicker{font:500 10.5px/1 var(--mono);letter-spacing:.14em;text-transform:uppercase;color:var(--dim)}
+.name{font:600 26px/1.1 var(--mono);letter-spacing:.02em;text-transform:uppercase;margin-top:8px}
+.tag{font:12px/1.3 var(--mono);color:var(--mist);margin-top:5px}
 .label .swap{display:block;transition:transform .32s var(--ease),opacity .32s var(--ease)}
-.label.out .swap{transform:translateY(8px);opacity:0;transition:none}
+.label.out .swap{transform:translateY(6px);opacity:0;transition:none}
 
-.equip{position:absolute;right:20px;bottom:20px;z-index:2;height:38px;padding:0 20px;border-radius:19px;
-  font-weight:600;letter-spacing:.01em;color:#06140c;background:var(--accent);
-  box-shadow:0 0 0 1px rgba(var(--accent-rgb),.5),0 6px 28px rgba(var(--accent-rgb),.28);
-  transition:background .4s var(--ease),box-shadow .4s var(--ease),color .2s,transform .15s var(--ease)}
-.equip:hover{transform:translateY(-1px)}
+.equip{position:absolute;right:20px;bottom:20px;z-index:2;height:34px;padding:0 16px;border-radius:6px;
+  font:600 11.5px/1 var(--mono);letter-spacing:.12em;text-transform:uppercase;color:#0b0b0c;background:#f2f2f2;
+  transition:background .2s,color .2s,box-shadow .2s,transform .15s var(--ease)}
+.equip:hover{background:#fff;transform:translateY(-1px)}
 .equip:active{transform:translateY(0) scale(.98)}
-.equip.on{background:rgba(255,255,255,.04);color:var(--mist);cursor:default;
-  box-shadow:0 0 0 1px rgba(255,255,255,.10)}
-.equip.on:hover{transform:none}
-.equip .ck{display:none;margin-right:6px;color:var(--accent)}
+.equip.on{background:transparent;color:var(--mist);cursor:default;box-shadow:inset 0 0 0 1px var(--line)}
+.equip.on:hover{transform:none;background:transparent}
+.equip .ck{display:none;margin-right:7px}
 .equip.on .ck{display:inline}
 
 .top{position:absolute;left:0;right:0;top:0;z-index:2;display:flex;align-items:center;justify-content:space-between;
-  padding:14px 18px 0 22px;pointer-events:none}
-.title{font-size:10.5px;letter-spacing:.2em;text-transform:uppercase;color:var(--mist)}
-.count{font-size:11px;color:var(--dim);font-variant-numeric:tabular-nums}
+  padding:14px 18px 0 20px;pointer-events:none}
+.title{font:500 10.5px/1 var(--mono);letter-spacing:.2em;text-transform:uppercase;color:var(--mist)}
+.count{font:11px/1 var(--mono);color:var(--dim);font-variant-numeric:tabular-nums}
 
 /* ------------------------------------------------------------ the rack */
-.rack{flex:0 0 auto;display:flex;gap:10px;padding:14px 18px 18px;overflow-x:auto;scrollbar-width:none;
-  border-top:1px solid rgba(255,255,255,.05);background:#080b0d}
+.rack{flex:0 0 auto;display:flex;gap:8px;padding:12px 16px 16px;overflow-x:auto;scrollbar-width:none;
+  border-top:1px solid var(--line);background:var(--ink)}
 .rack::-webkit-scrollbar{display:none}
-.card{position:relative;flex:0 0 auto;width:92px;border-radius:14px;padding:6px 6px 8px;text-align:center;
-  background:rgba(255,255,255,.025);box-shadow:inset 0 0 0 1px rgba(255,255,255,.06);
-  transition:background .25s var(--ease),box-shadow .25s var(--ease),transform .25s var(--ease)}
-.card:hover{background:rgba(255,255,255,.05);transform:translateY(-2px)}
-.card canvas{display:block;width:80px;height:58px;border-radius:9px;
-  background:radial-gradient(70% 80% at 50% 50%, rgba(var(--c),.16), rgba(var(--c),0) 72%)}
-.card .n{display:block;margin-top:5px;font-size:11.5px;color:var(--mist);transition:color .25s}
-.card.sel{background:rgba(var(--c),.07);box-shadow:inset 0 0 0 1.5px rgba(var(--c),.75),0 0 22px rgba(var(--c),.12)}
+.card{position:relative;flex:0 0 auto;width:92px;border-radius:8px;padding:6px 6px 8px;text-align:center;
+  background:rgba(255,255,255,.03);box-shadow:inset 0 0 0 1px var(--line);
+  transition:background .2s,box-shadow .2s,transform .2s var(--ease)}
+.card:hover{background:rgba(255,255,255,.06);transform:translateY(-1px)}
+.card canvas{display:block;width:80px;height:58px;border-radius:6px;background:rgba(255,255,255,.02)}
+.card .n{display:block;margin-top:6px;font:500 10px/1 var(--mono);letter-spacing:.1em;text-transform:uppercase;color:var(--dim);transition:color .2s}
+.card.sel{background:rgba(255,255,255,.07);box-shadow:inset 0 0 0 1px rgba(255,255,255,.85)}
 .card.sel .n{color:var(--bone)}
-.card .dot{position:absolute;top:8px;right:8px;width:7px;height:7px;border-radius:50%;background:rgb(var(--c));
-  box-shadow:0 0 8px rgb(var(--c));opacity:0;transform:scale(.4);transition:opacity .3s,transform .3s var(--ease)}
+.card .dot{position:absolute;top:8px;right:8px;width:6px;height:6px;border-radius:50%;background:#fff;
+  opacity:0;transform:scale(.4);transition:opacity .3s,transform .3s var(--ease)}
 .card.eq .dot{opacity:1;transform:none}
-
-.hint{position:absolute;right:20px;top:14px;z-index:2;font-size:11px;color:var(--dim)}
 @media (prefers-reduced-motion:reduce){*{transition:none !important}}
 </style>
 </head>
@@ -89,11 +79,11 @@ button:focus-visible{outline:2px solid rgba(var(--accent-rgb),.7);outline-offset
     <canvas id="ghost"></canvas>
     <div class="top"><span class="title">Šatna</span><span class="count" id="count"></span></div>
     <div class="label" id="label">
-      <span class="swap kicker" id="kicker">Skin</span>
+      <span class="swap kicker" id="kicker">// skin</span>
       <span class="swap name" id="name">—</span>
       <span class="swap tag" id="tag"></span>
     </div>
-    <button class="equip" id="equip"><span class="ck">✓</span><span id="equipText">Nasadit</span></button>
+    <button class="equip" id="equip"><span class="ck">●</span><span id="equipText">Nasadit</span></button>
   </div>
   <div class="rack" id="rack" role="listbox" aria-label="Skiny"></div>
 </div>
@@ -190,7 +180,7 @@ button:focus-visible{outline:2px solid rgba(var(--accent-rgb),.7);outline-offset
     // the floor: a dot grid that slides with the camera (shows the creature walks while it stays centred)
     var sp = 34, ox = -((S.cam[0] % sp) + sp) % sp, oy = -((S.cam[1] % sp) + sp) % sp;
     var x0 = -(cw / k), x1 = S.W + cw / k, y0 = -(ch / k), y1 = S.H + ch / k;
-    c.fillStyle = 'rgba(' + S.rgb + ',0.13)';
+    c.fillStyle = 'rgba(255,255,255,0.07)';
     c.beginPath();
     for (var x = x0 - ((x0 - ox) % sp); x < x1; x += sp)
       for (var y = y0 - ((y0 - oy) % sp); y < y1; y += sp) { c.moveTo(x + 1, y); c.arc(x, y, 1, 0, 6.2832); }
@@ -237,7 +227,7 @@ button:focus-visible{outline:2px solid rgba(var(--accent-rgb),.7);outline-offset
     $('equip').classList.toggle('on', on);
     $('equipText').textContent = on ? 'Nasazeno' : 'Nasadit';
     $('equip').disabled = on;
-    $('kicker').textContent = on ? 'Nosí právě' : 'Náhled';
+    $('kicker').textContent = on ? '// nasazeno' : '// náhled';
   }
   function select(id, quiet) {
     var s = info(id);
@@ -252,8 +242,6 @@ button:focus-visible{outline:2px solid rgba(var(--accent-rgb),.7);outline-offset
       S.zoomTo = s.zoom || 1;
       if (quiet) S.zoom = S.zoomTo;
       S.rgb = hexRgb(s.accent);
-      document.documentElement.style.setProperty('--accent', s.accent);
-      document.documentElement.style.setProperty('--accent-rgb', S.rgb);
       var lab = $('label');
       lab.classList.add('out');
       $('name').textContent = s.name; $('tag').textContent = s.tag;
