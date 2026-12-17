@@ -524,6 +524,22 @@ section.live .mark{border-radius:7px}
 .site-c+.site-go{margin-top:9px}
 .site-i.v .site-k{color:#000;background:#fff;padding:0 4px;border-radius:3px}
 .site-w{margin:3px 0 0;font:400 10.5px/1.4 var(--mono);color:var(--dim)}
+.site-q{margin:4px 0 2px}
+.site-q .site-w{margin:0 0 6px}
+.site-qi{padding:8px 0 9px;border-top:1px solid rgba(255,255,255,.07)}
+.site-qt{display:block;box-sizing:border-box;width:100%;min-height:54px;max-height:180px;margin:5px 0 6px;padding:7px 9px;border:0;
+  outline:0;border-radius:7px;resize:vertical;background:rgba(255,255,255,.06);color:#fff;font:400 12.5px/1.45 var(--sans, inherit)}
+.site-qt:focus{box-shadow:inset 0 0 0 1.5px rgba(255,255,255,.5)}
+.site-qt[readonly]{opacity:.8}
+.site-qr{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
+.site-qb{height:26px;padding:0 11px;border-radius:5px;background:#fff;color:#000;font:700 10.5px/26px var(--mono);
+  letter-spacing:.06em;text-transform:uppercase;cursor:pointer}
+.site-qb.o{background:transparent;color:var(--mist);box-shadow:inset 0 0 0 1px rgba(255,255,255,.3)}
+.site-qb:disabled{opacity:.45}
+.site-qs{font:400 10.5px/1.4 var(--mono);color:var(--dim)}
+.site-qr .lnk{margin-left:auto;font:400 10.5px/1.4 var(--mono);color:var(--bone);cursor:pointer;text-decoration:underline;
+  text-decoration-color:rgba(255,255,255,.3);text-underline-offset:2px}
+.abadge.hot{background:#000;color:#fff;box-shadow:inset 0 0 0 1.5px #fff}
 </style>
 </head>
 <body>
@@ -647,7 +663,7 @@ section.live .mark{border-radius:7px}
 
   <section class="site" aria-label="Sociální sítě">
     <div class="site-top"><i id="siteDot" class="site-dot"></i><span id="siteSt">Vypnuto</span><span id="siteAcc" class="site-acc">facebook</span></div>
-    <p id="siteN" class="site-n">Tvor sám pracuje na sítích za tvůj účet. Co přesně dělá a kde, rozhoduješ ty přepínači níž. Každá síť má denní limity a pauzy. Vlastní příspěvky jen navrhne, ven jdou až po tvém Schválit. Zastavíš ho tady nebo Esc.</p>
+    <p id="siteN" class="site-n">Tvor sám prochází sítě za tvůj účet. Co přesně dělá a kde, rozhoduješ ty přepínači níž. Komentáře a odpovědi jen připraví, ven jdou až po tvém Odeslat. Vlastní příspěvky jen navrhne do Ke schválení. Každá síť má denní limity a pauzy. Zastavíš ho tady nebo Esc.</p>
     <div id="siteC" class="site-c" role="group" aria-label="Co Tvor na sítích dělá">
       <span class="site-cl">dělá</span>
       <button class="site-tg" type="button" data-co="komentovat" aria-pressed="false" title="Komentuje cizí příspěvky z oboru">Komentuje</button>
@@ -659,8 +675,15 @@ section.live .mark{border-radius:7px}
       <span class="site-cl">kde</span>
       <button class="site-tg" type="button" data-co="facebook" aria-pressed="false">Facebook</button>
       <button class="site-tg" type="button" data-co="instagram" aria-pressed="false">Instagram</button>
+      <button class="site-tg" type="button" data-co="tiktok" aria-pressed="false">TikTok</button>
+      <button id="siteKlony" class="site-tg" type="button" aria-pressed="false" hidden title="Každá síť ve vlastním okně najednou">Klony (sítě najednou)</button>
     </div>
     <button id="siteGo" class="site-go" type="button">▶ Spustit</button>
+    <div id="siteQ" class="site-q" hidden>
+      <div class="sec-h site-h"><span>K odeslání</span><span id="siteQn"></span></div>
+      <p class="site-w">Tvor komentáře a odpovědi jen připraví. Přečti, případně uprav a pošli.</p>
+      <div id="siteQL"></div>
+    </div>
     <div class="sec-h site-h"><span>Úlovky</span><span id="siteCount"></span></div>
     <div id="siteL" class="site-l" role="log" aria-live="polite"></div>
     <p id="siteE" class="site-e">Zatím nic. Co najde a napíše, se bude skládat sem.</p>
@@ -1247,11 +1270,16 @@ section.live .mark{border-radius:7px}
     if (c.sledovat && m.limit_sled) parts.push((m.sled || 0) + '/' + m.limit_sled + ' sled.');
     if (c.odpovidat) parts.push((m.odp || 0) + ' odp.');
     if (m.ceka) parts.push(m.ceka + ' ke schválení');
+    var cq = (Array.isArray(m.k_odeslani) ? m.k_odeslani : []).filter(function (x) { return x && (x.stav === 'ceka' || x.stav === 'rucne'); }).length;
+    if (cq) parts.push(cq + ' k odeslání');
     $('siteN').textContent = oneLine((parts.length > 1 ? parts[0] + ' ' + parts.slice(1).join(' · ') + ' · ' : '') +
       oneLine(m.dalsi, 80) + (m.note ? ' · ' + m.note : ''), 300);
-    Array.prototype.forEach.call(document.querySelectorAll('.site-tg'), function (t) {
+    Array.prototype.forEach.call(document.querySelectorAll('.site-tg[data-co]'), function (t) {
       t.setAttribute('aria-pressed', c[t.getAttribute('data-co')] ? 'true' : 'false'); t.disabled = false;
     });
+    var kl = $('siteKlony');
+    kl.hidden = typeof m.klony !== 'boolean'; kl.setAttribute('aria-pressed', m.klony ? 'true' : 'false'); kl.disabled = false;
+    siteQueue(Array.isArray(m.k_odeslani) ? m.k_odeslani : []);
     go.textContent = on ? '■ Zastavit' : '▶ Spustit'; go.classList.toggle('on', on); go.disabled = false;
     list.textContent = '';
     for (i = 0; i < items.length && i < 60; i++) {
@@ -1265,10 +1293,64 @@ section.live .mark{border-radius:7px}
     $('siteE').hidden = items.length > 0;
     $('siteCount').textContent = (m.komentaru || m.nalezu || m.uctu || m.odpovedi) ? (m.komentaru || 0) + ' kom. · ' +
       (m.odpovedi ? m.odpovedi + ' odp. · ' : '') + (m.nalezu || 0) + ' nál. · ' + (m.uctu || 0) + ' účtů' : '';
-    var badge = $('siteBadge'), n = (m.dnes || 0) + (m.sled || 0) + (m.odp || 0); badge.textContent = String(n); badge.hidden = !(on || n);
+    var badge = $('siteBadge'), n = cq || ((m.dnes || 0) + (m.sled || 0) + (m.odp || 0));
+    badge.textContent = String(n); badge.hidden = !(on || n); badge.classList.toggle('hot', !!cq);
+    badge.title = cq ? 'Čeká na tvoje Odeslat' : 'Dnešní práce';
     sizeUp();
   }
-  Array.prototype.forEach.call(document.querySelectorAll('.site-tg'), function (t) {
+  function siteQueue(xs) {
+    var box = $('siteQ'), list = $('siteQL'), i, live = 0;
+    list.textContent = '';
+    for (i = 0; i < xs.length && i < 30; i++) {
+      if (!xs[i] || !xs[i].id) continue;
+      if (xs[i].stav === 'ceka' || xs[i].stav === 'rucne') live++;
+      list.appendChild(siteQItem(xs[i]));
+    }
+    box.hidden = !list.firstChild;
+    $('siteQn').textContent = live ? String(live) : '';
+  }
+  function siteQItem(x) {
+    var row = el('div', 'site-qi'), head = el('p', 'site-m'), id = oneLine(x.id, 24), orig = oneLine(x.text, 1500), t, r, b, u,
+        KIND = { komentar: '✎ komentář', odpoved: '↩ odpověď', prispevek: '▲ příspěvek' };
+    head.appendChild(el('span', 'site-k', KIND[x.druh] || '✎ komentář'));
+    head.appendChild(txt('  ' + (x.sit === 'instagram' ? 'IG · ' : x.sit === 'tiktok' ? 'TikTok · ' : '') + oneLine(x.autor || 'příspěvek', 70)));
+    row.appendChild(head);
+    if (x.o_cem) row.appendChild(el('p', 'site-o sel', (x.druh === 'odpoved' ? 'na: „' : '') + oneLine(x.o_cem, 240) + (x.druh === 'odpoved' ? '“' : '')));
+    t = el('textarea', 'site-qt'); t.value = orig; t.setAttribute('aria-label', 'Text ' + id); t.setAttribute('spellcheck', 'true');
+    t.readOnly = x.stav !== 'ceka';
+    row.appendChild(t);
+    r = el('div', 'site-qr');
+    function btn(label, cls, msg) {
+      var e = el('button', 'site-qb' + (cls ? ' ' + cls : ''), label); e.type = 'button';
+      e.addEventListener('click', function () {
+        Array.prototype.forEach.call(r.querySelectorAll('button'), function (q) { q.disabled = true; });
+        var m = msg(); m.id = id; post({ social: m });
+      });
+      r.appendChild(e); return e;
+    }
+    if (x.stav === 'ceka') {
+      btn('Odeslat', '', function () { var m = { action: 'odeslat' }; if (trim(t.value) !== trim(orig)) m.text = oneLine(t.value, 600); return m; });
+      btn('Zahodit', 'o', function () { return { action: 'zahodit' }; });
+    } else if (x.stav === 'rucne') {
+      if (x.proc) row.insertBefore(el('p', 'site-w sel', oneLine(x.proc, 200)), t);
+      r.appendChild(el('span', 'site-qs', 'Text máš ve schránce: klikni do pole, ⌘V a odešli.'));
+      btn('Hotovo', '', function () { return { action: 'hotovo' }; });
+      btn('Znovu do schránky', 'o', function () { return { action: 'kopirovat' }; });
+      btn('Zahodit', 'o', function () { return { action: 'zahodit' }; });
+    } else {
+      r.appendChild(el('span', 'site-qs', x.stav === 'odesila' ? 'právě odesílá…' : 'odešle se po pauze…'));
+    }
+    u = safeUrl(x.url);
+    if (u) { b = linkish(el('span', 'lnk', 'otevřít ›'), u); r.appendChild(b); }
+    row.appendChild(r);
+    return row;
+  }
+  $('siteKlony').addEventListener('click', function () {
+    var on = this.getAttribute('aria-pressed') !== 'true';
+    this.setAttribute('aria-pressed', on ? 'true' : 'false'); this.disabled = true;
+    post({ social: { action: 'klony', on: on } });
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('.site-tg[data-co]'), function (t) {
     t.addEventListener('click', function () {
       var on = t.getAttribute('aria-pressed') !== 'true';
       t.setAttribute('aria-pressed', on ? 'true' : 'false'); t.disabled = true;

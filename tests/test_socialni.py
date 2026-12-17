@@ -30,15 +30,25 @@ class FakeOverlay:
 
 
 class FakeSpider:
-    def __init__(self, stop_after=None):
+    def __init__(self, stop_after=None, uc=None):
         self.overlay = FakeOverlay()
         self.socialni = None
         self.checks = 0
         self.stop_after = stop_after
+        self.uc = uc                       # (task, spider) -> text pomocníka pro ovládání počítače
+        self.ucalls = []
+    def use_computer(self, client, task):
+        self.ucalls.append(task)
+        return self.uc(task, self) if self.uc else "Hotovo, je to vidět. ODESLÁNO"
     def check_quit(self):
         self.checks += 1
         if self.stop_after is not None and self.checks >= self.stop_after:
             raise TaskStopped()
+
+
+SCHRANKA, OTEVRENO = [], []
+SO._schranka = lambda t: SCHRANKA.append(t)
+SO._otevri = lambda u, prohlizec="safari": OTEVRENO.append((u, prohlizec))
 
 
 def fresh():
@@ -55,10 +65,17 @@ ok(SO.prikaz("Sociální sítě") == ("start", None), "„Sociální sítě“ s
 ok(SO.prikaz("sítě stop") == ("stop", None), "„sítě stop“ ji vypne")
 ok(SO.prikaz("sítě kolo") == ("kolo", None), "„sítě kolo“ = další kolo smyčky")
 ok(SO.prikaz("sítě zpráva") == ("zprava", None), "„sítě zpráva“ = přehled")
+ok(SO.prikaz("sítě odešli") == ("odesli", None), "„sítě odešli“ = odeslat, co majitel schválil")
 ok(SO.prikaz("najdi na sociálních sítích recepty") is None, "běžný úkol o sítích se nezachytí")
 ok(SO.prikaz("napiš příspěvek na sítě") is None, "ani „napiš příspěvek na sítě“")
 
-# ------------------------------------------------------------------------------- pojistky v sit_smim
+
+def klik(p, title, okno="Facebook – HalyTexas"):
+    return p.check({"kind": "click", "app": {"name": "Safari"}, "window_title": okno,
+                    "target": {"role": "AXButton", "title": title}})[0]
+
+
+# ------------------------------------------------------------------------------- komentář: Tvor připraví, majitel odešle
 fresh()
 sp = FakeSpider()
 ex = SO.Extra(snimek=lambda: b"\x89PNG fake", bod=lambda: (640.0, 380.0), cekej=lambda s: None)
@@ -68,61 +85,139 @@ ok(ex.smim("https://www.facebook.com/a/posts/1", "", sp).startswith("NE"), "prá
 ok(ex.smim("https://www.facebook.com/a/posts/9", "Mrkněte na halytexas.cz", sp).startswith("NE"), "adresa webu ne")
 ok(ex.smim("https://www.facebook.com/a/posts/9", "Více na https://x.cz", sp).startswith("NE"), "odkaz ne")
 ok(ex.smim("https://www.facebook.com/a/posts/9", "x" * 500, sp).startswith("NE"), "román ne")
+ok("sit_komentar" in ex.names and "sit_smim" not in ex.names and "sit_odeslano" not in ex.names,
+   "kolo nemá nástroj na odeslání – jen na přípravu")
+ok(ex.publish is False and "NIC nepiš" in ex.system and "nic neodesíláš" in ex.system.lower(),
+   "kolo nic neodesílá a model to ví")
 
-out = ex.handle("sit_odeslano", {"odkaz": "https://www.facebook.com/a/posts/1?comment_id=5", "autor": "Stáj A",
-                                 "o_cem": "dva vraníci", "text": "Krásní koně, je vidět, že se o ně staráte."}, sp)
-ok(out.startswith("Zapsáno") and "1/" in out, "odeslaný komentář se zapíše a počítá (%s)" % out)
-ok(SO.dnes_komentaru() == 1, "dnes 1 komentář")
-h = SO.historie()
-ok(h[-1]["druh"] == "komentar" and h[-1].get("snimek", "").endswith(".png"), "v historii je i snímek obrazovky")
-ok(os.path.exists(os.path.join(SO.BASE, "snimky", h[-1]["snimek"])), "snímek leží ve složce snimky/")
+r = ex.handle("sit_komentar", {"odkaz": "https://www.facebook.com/a/posts/1?comment_id=5", "autor": "Stáj A",
+                               "o_cem": "dva vraníci", "text": "Krásní koně, je vidět, že se o ně staráte."}, sp)
+q = SO.fronta()
+ok(r.startswith("Připraveno") and len(q) == 1 and q[0]["stav"] == "ceka" and q[0]["prohlizec"] == "safari",
+   "komentář čeká ve frontě K odeslání (%s)" % r[:30])
+ok(SO.dnes_komentaru() == 0, "připravený komentář ještě není odeslaný")
 ab = [m for m in sp.overlay.sent if m["cmd"] == "absorb"]
-ok(ab and ab[-1].get("big") and ab[-1].get("n") == 1 and ab[-1].get("x") == 640.0, "pavouk komentář vysaje (velký, n=1, odkud psal)")
-tr = [m for m in sp.overlay.sent if m["cmd"] == "trophies"]
-ok(tr and tr[-1]["n"] == 1, "štos vedle pavouka ukazuje 1")
+ok(ab and ab[-1].get("big") and ab[-1].get("x") == 640.0, "pavouk připravený komentář vysaje (velký, odkud pracoval)")
 soc = [m for m in sp.overlay.sent if m["cmd"] == "social"]
-ok(soc and soc[-1]["items"][0]["text"].startswith("Krásní koně") and soc[-1]["items"][0].get("snimek") is True,
-   "karta SÍTĚ v Doupěti dostane nový komentář (nejnovější nahoře, se snímkem)")
-
+ok(soc and soc[-1]["k_odeslani"][0]["text"].startswith("Krásní koně"), "karta SÍTĚ ho ukáže v K odeslání")
 ok(ex.smim("https://www.facebook.com/a/posts/1", "Úplně jiný text o něčem jiném, pěkná fotka.", sp).startswith("NE"),
-   "pod stejný příspěvek podruhé ne (i s jiným parametrem v odkazu)")
+   "pod stejný příspěvek podruhé ne, ani když teprve čeká")
 ok(ex.smim("https://www.facebook.com/b/posts/2", "Krásní koně, je vidět, že se o ně staráte!", sp).startswith("NE"),
    "skoro stejný text podruhé ne")
 ok(ex.smim("https://www.facebook.com/b/posts/2", "Ten traktor po renovaci vypadá jako nový, pěkná práce.", sp).startswith("ANO"),
    "jiný text pod jiný příspěvek ano")
-
 ok(ex.smim("https://www.facebook.com/a", "Úplně jiný text o něčem jiném, krásná fotka koní.", sp).startswith("NE"),
    "stejnému autorovi (jen jeho stránka) do týdne podruhé ne")
 ok(SO.koren("https://www.facebook.com/groups/123/posts/456") is None and SO.koren("https://www.facebook.com/a/posts/1") ==
    "facebook.com/a", "autor se pozná z odkazu, skupina ne")
-# limit na kolo
-ex.odeslane = [{}] * SO.NA_KOLO
+
+# majitel klikne na Odeslat → Tvor ho odešle jedním krokem
+pol = P.Policy({"publish_own": False, "computer_control": True, "typing": True, "see_screen": True, "confirm": "never"})
+pol.publish_task, pol.task_text = False, ""
+kid = q[0]["id"]
+ok(SO.z_okna({"action": "odeslat", "id": kid}, sp) == "odesli" and SO.polozka(kid)["stav"] == "schvaleno",
+   "Odeslat na kartě → schváleno a Tvor ho odešle")
+ok(SO.k_odeslani() is not None, "schválený je na řadě k odeslání")
+seen = {}
+
+def uc_ok(task, spider):
+    seen["task"], seen["pc"] = task, getattr(spider.socialni, "pc_rules", "")
+    seen["klik"] = klik(pol, "Odeslat")
+    return "Komentář je pod příspěvkem vidět. ODESLÁNO"
+
+sp = FakeSpider(uc=uc_ok)
+r = SO.proved(SO.prikaz("sítě odešli"), None, sp, None, policy=pol, snimek=lambda: b"png", bod=lambda: (10.0, 20.0))
+ok("Krásní koně" in seen["task"] and "sám klikl na Odeslat" in seen["task"] and "ODESLÁNO" in seen["task"],
+   "ovládání dostane přesný text a ví, že ho majitel sám odeslal")
+ok("přečetl a sám klikl" in seen["pc"] and "nechceš" in seen["pc"], "pravidla odeslání nechávají ovládání možnost odmítnout")
+ok(seen["klik"] == P.ALLOW, "během odeslání schváleného textu tlačítko Odeslat projde")
+ok(klik(pol, "Odeslat") == P.CONFIRM and pol.social_send_until == 0 and pol.social_round is False,
+   "po odeslání se okno pro odesílání zase zavře")
+h = SO.historie()
+ok(SO.dnes_komentaru() == 1 and h[-1]["druh"] == "komentar" and h[-1].get("snimek", "").endswith(".png"),
+   "odeslaný komentář se zapíše do historie se snímkem")
+ok(SO.polozka(kid)["stav"] == "odeslano" and "odesláno" in r["answer"].lower(), "ve frontě je odeslaný")
+ab = [m for m in sp.overlay.sent if m["cmd"] == "absorb"]
+tr = [m for m in sp.overlay.sent if m["cmd"] == "trophies"]
+ok(ab and ab[-1].get("big") and ab[-1].get("n") == 1 and tr and tr[-1]["n"] == 1, "pavouk ho vysaje a štos ukazuje 1")
+
+# ovládání odmítne → nic se nepřemlouvá: text do schránky, příspěvek otevřít, odešle majitel
+ex2 = SO.Extra(cekej=lambda s: None)
+ex2.handle("sit_komentar", {"odkaz": "https://www.facebook.com/c/posts/3", "autor": "Farma C", "o_cem": "telátka",
+                            "text": "Ta telátka jsou nádherná, ať se daří celé farmě."}, sp)
+k2 = SO.cekajici()[0]["id"]
+ok(SO.z_okna({"action": "odeslat", "id": k2, "text": "Ta telátka jsou nádherná, ať se jim daří!"}, sp) == "odesli",
+   "majitel text před odesláním upraví")
+ok(SO.polozka(k2)["text"] == "Ta telátka jsou nádherná, ať se jim daří!", "odejde upravený text")
+sp = FakeSpider(uc=lambda task, s: "Tohle za tebe udělat nemůžu.")
+del SCHRANKA[:], OTEVRENO[:]
+r = SO.odesli(None, sp, policy=pol)
+ok(SO.polozka(k2)["stav"] == "rucne" and SCHRANKA == ["Ta telátka jsou nádherná, ať se jim daří!"]
+   and OTEVRENO and OTEVRENO[0][0].endswith("/c/posts/3"), "odmítnutí → text ve schránce, příspěvek otevřený")
+ok(len(sp.ucalls) == 1 and "Hotovo" in r["answer"], "jen jeden pokus, žádné přeformulování; majitel dá Hotovo")
+ok(SO.stav().get("odmita") == time.strftime("%Y-%m-%d"), "Tvor si pamatuje, že dnes ovládání odesílání odmítá")
+ok(SO.z_okna({"action": "hotovo", "id": k2}, sp) is None and SO.polozka(k2)["stav"] == "odeslano" and SO.dnes_komentaru() == 2,
+   "Hotovo → zapsáno jako odeslané (počítá se do limitu)")
+ex2.pripravene = []
+ex2.handle("sit_komentar", {"odkaz": "https://www.facebook.com/d/posts/4", "autor": "Ranč D",
+                            "text": "Krásně upravený výběh, koně musí být spokojení."}, sp)
+k3 = SO.cekajici()[0]["id"]
+SO.z_okna({"action": "odeslat", "id": k3}, sp)
+sp = FakeSpider()
+SO.odesli(None, sp, policy=pol)
+ok(sp.ucalls == [] and SO.polozka(k3)["stav"] == "rucne", "týž den už ovládání nezkouší, rovnou to dostane majitel")
+ok(SO.z_okna({"action": "zahodit", "id": k3}, sp) is None and SO.polozka(k3)["stav"] == "zahozeno", "Zahodit")
+SO._set(odmita="")
+ex2.pripravene = []
+ex2.handle("sit_komentar", {"odkaz": "https://www.facebook.com/e/posts/5", "autor": "Statek E",
+                            "text": "To seno v balících vypadá parádně, letos se povedlo."}, sp)
+k4 = SO.cekajici()[0]["id"]
+ok(SO.z_okna({"action": "odeslat", "id": k4, "text": "Mrkněte na www.neco.cz"}, sp) is None and SO.polozka(k4)["stav"] == "ceka",
+   "upravený text s odkazem neodejde")
+
+# Esc během odesílání: zpátky k majiteli
+SO.z_okna({"action": "odeslat", "id": k4}, sp)
+
+def uc_stop(task, spider):
+    raise TaskStopped("Esc")
+
+try:
+    SO.odesli(None, FakeSpider(uc=uc_stop), policy=pol)
+    ok(False, "Esc projde ven")
+except TaskStopped:
+    ok(SO.polozka(k4)["stav"] == "ceka" and pol.social_send_until == 0, "Esc → nic neodešlo, text čeká na majitele")
+
+# pauza mezi odesláními: čeká se tempem člověka, Stop ji přeruší
+SO.z_okna({"action": "odeslat", "id": k4}, sp)
+SO.PAUZA_S = 60
+SO._sset("facebook", posledni_komentar=time.time())
+ok(SO.k_odeslani() is None, "hned po komentáři další na řadě není")
+sp2 = FakeSpider(stop_after=3)
+try:
+    SO.odesli(None, sp2, policy=pol, cekej=lambda s: None)
+    ok(False, "pauza se dá přerušit Stopem")
+except TaskStopped:
+    ok(True, "pauza před dalším odesláním běží a Stop ji přeruší")
+ok(any("odešlu za" in str(m.get("text", "")) for m in sp2.overlay.sent), "během pauzy je v Doupěti vidět odpočet")
+SO.PAUZA_S = 0
+
+# limit na kolo a denní limit (počítají se i připravené)
+fresh()
+ex = SO.Extra(cekej=lambda s: None)
+ex.pripravene = [{}] * SO.NA_KOLO
 ok(ex.smim("https://www.facebook.com/c/posts/3", "Pěkně upravený výběh, koně musí být spokojení.", sp).startswith("NE"),
    "víc než NA_KOLO komentářů v kole ne")
-ex.odeslane = []
-
-# denní limit
+ex.pripravene = []
 for i in range(SO.LIMIT_DEN):
-    SO.zapis("komentar", url="https://www.facebook.com/z/%d" % i, text="text číslo %d úplně jiný obsah %s" % (i, "x" * i))
+    SO.zapis("komentar", url="https://www.facebook.com/z%d/posts/1" % i, text="text číslo %d úplně jiný obsah %s" % (i, "x" * i))
 ok(ex.smim("https://www.facebook.com/d/posts/4", "Hezká farma a krásně upravený dvůr.", sp).startswith("NE"),
    "po denním limitu už nic")
 ok(SO.na_rade() is None, "po denním limitu smyčka nečeká na další kolo")
 ok("dnes hotovo" in SO.dalsi_cs() or "vypnuto" in SO.dalsi_cs(), "karta říká, že je dnes hotovo")
-
-# pauza mezi komentáři: čeká se v nástroji, Stop ji přeruší
 fresh()
-SO.PAUZA_S = 60
-SO._sset("facebook", posledni_komentar=time.time())
-naps = []
-ex2 = SO.Extra(cekej=lambda s: naps.append(s) or time.sleep(0))
-sp2 = FakeSpider(stop_after=3)
-try:
-    ex2.smim("https://www.facebook.com/e/posts/5", "Krásný kůň, gratuluju k hříběti.", sp2)
-    ok(False, "pauza se dá přerušit Stopem")
-except TaskStopped:
-    ok(True, "pauza před dalším komentářem běží v nástroji a Stop ji přeruší")
-ok(any("pauza" in str(m.get("text", "")) for m in sp2.overlay.sent), "během pauzy je v Doupěti vidět odpočet")
-SO.PAUZA_S = 0
+for i in range(SO.CEKA_MAX):
+    SO.pripravit("komentar", "facebook", "https://www.facebook.com/w%d/posts/1" % i, "čekající text %d %s" % (i, "q" * i))
+ok("komentovat" not in SO.plan_kola("facebook"), "když majitel nestíhá odesílat, další komentáře se nepřipravují")
 
 # ------------------------------------------------------------------------------- nález
 fresh()
@@ -143,21 +238,23 @@ seen = {}
 def fake_run(client, spider, task, extra=None):
     seen["task"], seen["round"], seen["extra"] = task, pol.social_round, extra
     seen["spider_soc"] = spider.socialni is extra
+    seen["klik"] = klik(pol, "Odeslat")
     extra.handle("sit_nalez", {"odkaz": "https://www.facebook.com/g/1", "autor": "Farma G", "o_cem": "krávy na pastvě"}, spider)
-    extra.handle("sit_smim", {"odkaz": "https://www.facebook.com/g/1", "text": "Krávy na pastvě v zimě, to je krásný pohled."}, spider)
-    extra.handle("sit_odeslano", {"odkaz": "https://www.facebook.com/g/1", "autor": "Farma G", "o_cem": "krávy",
+    extra.handle("sit_komentar", {"odkaz": "https://www.facebook.com/g/1", "autor": "Farma G", "o_cem": "krávy",
                                   "text": "Krávy na pastvě v zimě, to je krásný pohled."}, spider)
-    return {"answer": "Našel jsem 1 příspěvek a napsal 1 komentář."}
+    return {"answer": "Našel jsem 1 příspěvek a připravil 1 komentář."}
 
 sp = FakeSpider()
 res = SO.proved(SO.prikaz("sociální sítě"), None, sp, fake_run, policy=pol)
 ok(SO.zapnuto(), "Spustit zapne smyčku")
-ok(seen["round"] is True and seen["spider_soc"], "během kola smí komentovat (policy.social_round) a ovládání ví o režimu")
+ok(seen["round"] is True and seen["spider_soc"], "během kola běží režim SÍTĚ a ovládání o něm ví")
+ok(seen["klik"] == P.CONFIRM, "v kole samotném tlačítko Odeslat neprojde (nic se neodesílá)")
 ok(pol.social_round is False and sp.socialni is None, "po kole se režim zase zavře")
-ok("facebook" in seen["task"].lower() and "sit_smim" in seen["task"], "zadání kola mluví o Facebooku a pojistkách")
-ok("HalyTexas" in seen["extra"].system and "nelajkuj" in seen["extra"].system, "role zná účet a zákazy")
-ok(getattr(seen["extra"], "publish", False) is True, "kolo se počítá jako zveřejnění, o které majitel požádal")
-ok("Krávy na pastvě" in res["answer"] and "1/" in res["answer"], "shrnutí kola ukáže, co napsal")
+ok("facebook" in seen["task"].lower() and "sit_komentar" in seen["task"] and "nic nepiš" in seen["task"],
+   "zadání kola mluví o Facebooku a o přípravě komentářů")
+ok("HalyTexas" in seen["extra"].system and "nelajkuj" in seen["extra"].system and "nepřeformulovávej" in seen["extra"].system,
+   "role zná účet, zákazy a že odmítnutí ovládání se neobchází")
+ok("Krávy na pastvě" in res["answer"] and "K odeslání" in res["answer"], "shrnutí kola ukáže, co připravil a kde to odeslat")
 st = SO.sst("facebook")
 ok(st.get("running") is False and st.get("dalsi", 0) > time.time() + 60 * (SO.KOLO_MIN - 1), "další kolo až po pauze")
 ok(SO.na_rade() is None, "hned po kole další kolo není na řadě")
@@ -174,7 +271,7 @@ try:
 except TaskStopped:
     ok(True, "Stop/Esc během kola projde ven (úkol skončí)")
 ok(not SO.zapnuto() and "zastavil" in SO.stav().get("vypnuto", ""), "Stop/Esc během kola smyčku vypne")
-ok(pol.social_round is False, "a režim komentování se zavře i po Stopu")
+ok(pol.social_round is False, "a režim SÍTĚ se zavře i po Stopu")
 r = SO.proved(("kolo", None), None, sp, fake_run, policy=pol)
 ok("vypnut" in r["answer"], "vypnutá smyčka další kolo nepustí")
 
@@ -184,17 +281,17 @@ ok(SO.z_okna({"action": "stop"}, sp) is None and not SO.zapnuto(), "Zastavit z k
 ok(SO.snimek_cesta("../../etc/passwd") is None and SO.snimek_cesta("x.sh") is None, "snímek jen ze složky snimky/")
 
 # ------------------------------------------------------------------------------- pravidla ovládání
-def klik(p, title, okno="Facebook – HalyTexas"):
-    return p.check({"kind": "click", "app": {"name": "Safari"}, "window_title": okno,
-                    "target": {"role": "AXButton", "title": title}})[0]
 pol.publish_task, pol.task_text = True, ""
-ok(klik(pol, "Odeslat") == P.CONFIRM, "bez kola Sociálních sítí (a bez „Zveřejňovat bez ptaní“) se Odeslat ptá")
+ok(klik(pol, "Odeslat") == P.CONFIRM, "bez SÍTÍ (a bez „Zveřejňovat bez ptaní“) se Odeslat ptá")
 pol.social_round = True
-ok(klik(pol, "Odeslat") == P.ALLOW, "v kole Sociálních sítí komentář na Facebooku projde")
-ok(klik(pol, "Odeslat", okno="Messenger | Facebook") == P.CONFIRM, "soukromá zpráva ani v kole ne")
-ok(klik(pol, "To se mi líbí") == P.CONFIRM, "lajk ani v kole ne")
-ok(klik(pol, "Sdílet") == P.CONFIRM, "sdílení ani v kole ne")
-pol.social_round = False
+ok(klik(pol, "Odeslat") == P.CONFIRM, "v kole SÍTÍ bez kliknutí majitele taky ne")
+pol.social_send_until = time.time() + 60
+ok(klik(pol, "Odeslat") == P.ALLOW, "po majitelově Odeslat komentář na Facebooku projde")
+ok(klik(pol, "Odeslat", okno="Messenger | Facebook") == P.CONFIRM, "soukromá zpráva ani tak ne")
+ok(klik(pol, "To se mi líbí") == P.CONFIRM, "lajk ani tak ne")
+ok(klik(pol, "Sdílet") == P.CONFIRM, "sdílení ani tak ne")
+ok(klik(pol, "Zveřejnit", okno="HalyTexas | Facebook") == P.CONFIRM, "vlastní příspěvek na Facebooku ani tak ne")
+pol.social_round, pol.social_send_until = False, 0.0
 
 # ------------------------------------------------------------------------------- pavouk vysává úlovky
 sim = sc.SpiderSim(1440, 900, size=1.0, seed=2)
@@ -283,9 +380,9 @@ ok(SO.nastav_cinnost("lajkovat", True) is None and "lajkovat" not in SO.cinnosti
 SO.nastav_cinnost("komentovat", False)
 ok(SO.plan_kola("facebook") == ["sledovat", "odpovidat"], "plán kola = jen zapnuté činnosti (%s)" % SO.plan_kola("facebook"))
 ex = SO.Extra(cekej=lambda s: None, sit="facebook", plan=SO.plan_kola("facebook"))
-ok("sit_smim" not in ex.names and "sit_smim_odpoved" in ex.names and "sit_ucet" in ex.names,
+ok("sit_komentar" not in ex.names and "sit_odpoved" in ex.names and "sit_ucet" in ex.names,
    "model dostane jen nástroje zapnutých činností")
-ok(ex.handle("sit_smim", {"odkaz": "https://www.facebook.com/x/1", "text": "Pěkný kůň."}, sp).startswith("NE"),
+ok(ex.handle("sit_komentar", {"odkaz": "https://www.facebook.com/x/1", "text": "Pěkný kůň."}, sp).startswith("NE"),
    "vypnuté komentování neprojde ani když se model zeptá")
 ok("odpovídá na komentáře" in ex.system and "komentuje příspěvky" not in ex.system, "role mluví jen o zapnutém")
 SO.nastav_cinnost("komentovat", True)
@@ -304,15 +401,20 @@ ok(ig.smim("https://www.instagram.com/p/AbC1/", "Nádherná kobyla, ta hříva v
    "plný Facebook nebrání komentáři na Instagramu")
 ok(ig.smim("https://www.facebook.com/r/posts/1", "Jiný text pod jiný příspěvek, hezké.", sp).startswith("NE"),
    "v kole Instagramu nic na Facebooku")
-r = ig.handle("sit_odeslano", {"odkaz": "https://www.instagram.com/p/AbC1/", "autor": "stajmorava",
+r = ig.handle("sit_komentar", {"odkaz": "https://www.instagram.com/p/AbC1/", "autor": "stajmorava",
                                 "text": "Nádherná kobyla, ta hříva v zimním slunci!"}, sp)
-ok(SO.historie()[-1]["sit"] == "instagram" and SO.dnes_komentaru("instagram") == 1, "komentář z Instagramu se zapíše k Instagramu")
+ok(SO.fronta()[-1]["sit"] == "instagram" and SO._kom_dnes("instagram") == 1 and SO._kom_dnes("facebook") == SO.LIMIT_DEN,
+   "komentář z Instagramu se počítá k Instagramu")
 ok(ig.smim_sledovat("https://www.instagram.com/p/AbC1/", sp).startswith("NE"), "sledovat jde jen profil, ne příspěvek")
 ok(ig.smim_sledovat("https://www.instagram.com/stajmorava/", sp).startswith("ANO"), "profil z oboru na Instagramu sledovat smí")
 z = SO.zadani(3, "instagram", ["komentovat", "sledovat"])
-ok("instagram.com/explore/tags/" in z and "Zveřejnit" in z and "Instagram" in z and "facebook.com" not in z,
-   "zadání kola na Instagramu vede na hashtagy a tlačítko Zveřejnit")
-ok("Přidejte komentář" in ig.system and "Instagram" in ig.system, "role zná postup komentáře na Instagramu")
+ok("instagram.com/explore/tags/" in z and "sit_komentar" in z and "Instagram" in z and "facebook.com" not in z,
+   "zadání kola na Instagramu vede na hashtagy")
+zo = SO._zadani_odeslani(SO.fronta()[-1])
+ok("Přidejte komentář" in zo and "Zveřejnit" in zo and "Instagram" in zo and "V Safari" in zo,
+   "odeslání na Instagramu zná pole i tlačítko Zveřejnit")
+ok("Ve svém okně Chrome" in SO._zadani_odeslani(dict(SO.fronta()[-1], prohlizec="chrome")),
+   "položka z klonu se odešle v jeho okně Chrome")
 SO.zapni()
 t10 = time.mktime(time.strptime(time.strftime("%Y-%m-%d") + " 10:00", "%Y-%m-%d %H:%M"))
 SO._sset("facebook", dalsi=t10 - 50)
@@ -359,15 +461,18 @@ SO.nastav_cinnost("odpovidat", True)
 sp = FakeSpider()
 ex = SO.Extra(cekej=lambda s: None, sit="facebook", plan=["odpovidat"])
 U = "https://www.facebook.com/HalyTexas/posts/77"
-r = ex.handle("sit_smim_odpoved", {"odkaz": U, "komu": "Jana K.", "jejich_komentar": "Krásná hala!",
-                                   "text": "Děkujeme moc, Jano, máme z ní radost taky!"}, sp)
-ok(r.startswith("ANO"), "odpověď na pochvalu smí (%s)" % r[:50])
+r = ex.handle("sit_odpoved", {"odkaz": U, "komu": "Jana K.", "jejich_komentar": "Krásná hala!",
+                              "text": "Děkujeme moc, Jano, máme z ní radost taky!"}, sp)
+ok(r.startswith("Připraveno") and SO.fronta()[-1]["druh"] == "odpoved", "odpověď na pochvalu se připraví (%s)" % r[:50])
 ok(ex.smim_odpoved(U, "Petr", "Kolik stojí?", "Napište nám do zpráv nebo na halytexas.cz, pošleme nabídku.", sp).startswith("ANO"),
    "v odpovědi smí být halytexas.cz")
 ok(ex.smim_odpoved(U, "Petr", "Kolik stojí?", "Mrkněte na www.jinyweb.cz", sp).startswith("NE"), "jiný web ne")
-ex.handle("sit_odpovezeno", {"odkaz": U, "komu": "Jana K.", "jejich_komentar": "Krásná hala!",
-                             "text": "Děkujeme moc, Jano, máme z ní radost taky!"}, sp)
-ok(SO.dnes_odpovedi() == 1 and SO.historie()[-1]["druh"] == "odpoved", "odpověď se zapíše")
+kid = SO.fronta()[-1]["id"]
+SO.z_okna({"action": "odeslat", "id": kid}, sp)
+seen = {}
+SO.odesli(None, FakeSpider(uc=lambda task, s: seen.setdefault("t", task) and "ODESLÁNO"), policy=None)
+ok("Jana K." in seen["t"] and "Odpovědět" in seen["t"] and "Krásná hala" in seen["t"], "odeslání odpovědi ví, komu odpovídá")
+ok(SO.dnes_odpovedi() == 1 and SO.historie()[-1]["druh"] == "odpoved", "odeslaná odpověď se zapíše")
 ok(ex.smim_odpoved(U, "Jana K.", "Krásná hala!", "Moc děkujeme za milá slova.", sp).startswith("NE"),
    "na stejný komentář podruhé ne")
 ok(ex.smim_odpoved(U, "Karel", "Super práce", "Děkujeme moc, Karle, máme z ní radost taky!", sp).startswith("NE"),
@@ -418,18 +523,17 @@ ok(ok_ and "zveřejní" in veta, "majitel schválí → Tvor ho zveřejní (%s)"
 ok(SO.muze_zverejnit() is not None, "schválený je připravený ke zveřejnění")
 seen = {}
 
-def post_run(client, spider, task, extra=None):
+def uc_post(task, spider):
     seen["task"], seen["round"] = task, pol3.social_round
     seen["klik"] = klik(pol3, "Zveřejnit", okno="HalyTexas | Facebook")
-    seen["pc"] = getattr(extra, "pc_rules", "")
-    extra.handle("sit_zverejneno", {"ok": True, "odkaz": "https://www.facebook.com/HalyTexas/posts/99"}, spider)
-    return {"answer": "Zveřejněno."}
+    seen["pc"] = getattr(spider.socialni, "pc_rules", "")
+    return "Příspěvek je na stránce vidět. ZVEŘEJNĚNO"
 
-sp = FakeSpider()
-r = SO.proved(SO.prikaz("sítě zveřejni"), None, sp, post_run, policy=pol3, snimek=lambda: b"png")
+sp = FakeSpider(uc=uc_post)
+r = SO.proved(SO.prikaz("sítě zveřejni"), None, sp, None, policy=pol3, snimek=lambda: b"png")
 ok(seen.get("klik") == P.ALLOW and seen.get("round") is True, "po schválení smí ovládání kliknout na Zveřejnit")
-ok(T.split("\n")[0] in seen["task"] and "<<<" in seen["task"], "zadání nese přesný schválený text")
-ok("schválil" in seen["pc"], "ovládání ví, že jde o jeden schválený příspěvek")
+ok(T.split("\n")[0] in seen["task"] and "schválil" in seen["task"], "zadání nese přesný schválený text")
+ok("schválil" in seen["pc"] and "nechceš" in seen["pc"], "ovládání ví, že jde o jeden schválený příspěvek, a smí odmítnout")
 ok(PR.polozka(q[0]["id"])["stav"] == "odeslano" and SO.historie()[-1]["druh"] == "prispevek", "zveřejněný se zapíše")
 ok(pol3.social_post_until == 0 and pol3.social_round is False, "po zveřejnění se okno pro Zveřejnit zase zavře")
 pol3.social_round = True
@@ -438,30 +542,57 @@ pol3.social_round = False
 ok("venku" in r["answer"], "odpověď řekne, že je příspěvek venku")
 ok(SO.ke_zverejneni() == [], "podruhé se nezveřejní")
 
-# zastavení a neúspěch: návrh se vrátí majiteli
+# zastavení a odmítnutí: rozhodne majitel
 fresh()
 SO.nastav_cinnost("prispevky", True)
 ex = SO.Extra(cekej=lambda s: None, sit="facebook", plan=["prispevky"])
 ex.handle("sit_navrh", {"tema": "přístřešek pro koně", "text": T.replace("jízdárna", "přístřešek"), "odkaz": R + "-2"}, FakeSpider())
 qid = [x for x in PR.fronta() if x.get("zdroj") == "site"][0]["id"]
 PR.rozhodnuti(qid, "approve")
+PR.MEZERA_S = 0
+PR.LIMITY["prispevek"] = 10
+
+def uc_stop(task, spider):
+    raise TaskStopped("Esc")
+
 try:
-    SO.proved(("zverejni", None), None, FakeSpider(), stopped_run, policy=pol3)
+    SO.proved(("zverejni", None), None, FakeSpider(uc=uc_stop), None, policy=pol3)
 except TaskStopped:
     pass
 ok(PR.polozka(qid)["stav"] == "ceka", "Esc během zveřejňování → návrh zpátky ke schválení")
 PR.rozhodnuti(qid, "approve")
+del SCHRANKA[:], OTEVRENO[:]
+sp = FakeSpider(uc=lambda task, s: "Tohle za tebe udělat nemůžu.")
+r = SO.proved(("zverejni", None), None, sp, None, policy=pol3)
+k = [x for x in SO.fronta() if x.get("druh") == "prispevek"]
+ok(len(sp.ucalls) == 1 and k and k[0]["stav"] == "rucne" and SCHRANKA and "přístřešek" in SCHRANKA[0]
+   and OTEVRENO and "facebook.com/me" in OTEVRENO[0][0], "odmítnutí → text ve schránce, stránka otevřená, žádné přemlouvání")
+ok(SO.ke_zverejneni() == [] and SO.muze_zverejnit() is None, "automaticky to znovu nezkouší")
+SO.z_okna({"action": "hotovo", "id": k[0]["id"]}, sp)
+ok(PR.polozka(qid)["stav"] == "odeslano" and SO.historie()[-1]["druh"] == "prispevek", "Hotovo → příspěvek zapsaný jako venku")
 
-def fail_run(client, spider, task, extra=None):
-    return {"answer": "Nepovedlo se najít pole."}
-
-PR.MEZERA_S = 0
-PR.LIMITY["prispevek"] = 10
-SO.proved(("zverejni", None), None, FakeSpider(), fail_run, policy=pol3)
-ok(PR.polozka(qid)["stav"] == "schvaleno", "první nepovedený pokus: zůstává schválený, zkusí se znovu")
-SO.proved(("zverejni", None), None, FakeSpider(), fail_run, policy=pol3)
-ok(PR.polozka(qid)["stav"] == "ceka" and SO.historie()[-1]["druh"] == "k_vyrizeni",
-   "po dvou nepovedených pokusech se vrátí majiteli a ten se to dozví")
+# ------------------------------------------------------------------------------- TikTok a klony
+fresh()
+ok(not SO.cinnosti()["tiktok"] and SO.plan_kola("tiktok") == [], "TikTok je ve výchozím stavu vypnutý")
+SO.nastav_cinnost("tiktok", True)
+ok(SO.plan_kola("tiktok") == ["komentovat", "sledovat"], "po zapnutí má stejné činnosti (bez příspěvků)")
+tt = SO.Extra(cekej=lambda s: None, sit="tiktok", prohlizec="chrome")
+sp = FakeSpider()
+ok(SO.sit_z_url("https://www.tiktok.com/@farmar/video/123") == "tiktok" and
+   SO.koren("https://www.tiktok.com/@farmar/video/123") == "tiktok.com/@farmar", "TikTok se pozná z odkazu i s autorem")
+ok(tt.smim_sledovat("https://www.tiktok.com/@farmar/video/123", sp).startswith("NE") and
+   tt.smim_sledovat("https://www.tiktok.com/@farmar", sp).startswith("ANO"), "sledovat jen profil @jmeno")
+tt.handle("sit_komentar", {"odkaz": "https://www.tiktok.com/@farmar/video/123", "autor": "farmar",
+                           "text": "Ten traktor zvládl i tu bahnitou cestu, klobouk dolů."}, sp)
+x = SO.fronta()[-1]
+ok(x["sit"] == "tiktok" and x["prohlizec"] == "chrome", "položka fronty nese síť (sit) a prohlížeč (prohlizec)")
+SO.z_okna({"action": "odeslat", "id": x["id"]}, sp)
+ok(SO.k_odeslani() is None and SO.k_odeslani("chrome")["id"] == x["id"], "Tvor v Safari ji neodešle, klon v Chromu ano")
+ok(SO.odesli(None, sp, prohlizec="safari")["answer"].startswith("Sociální sítě: nic"), "odesli bez prohlížeče klonu nic nedělá")
+z = SO.zadani(2, "tiktok", ["komentovat", "sledovat"])
+ok("tiktok.com/tag/" in z and "sit_komentar" in z, "zadání kola na TikToku vede na hashtagy")
+ok("Zveřejnit" in SO._zadani_odeslani(x) and "Přidat komentář" in SO._zadani_odeslani(x), "odeslání na TikToku zná pole")
+ok(SO.karta()["klony"] is None, "přepínač Klony se ukáže, až Tvor klony umí")
 
 # ------------------------------------------------------------------------------- Safari: žádná zbytečná okna
 import safari as SF

@@ -979,7 +979,8 @@ def system_prompt(policy, geometry, mode="toolset", extra=""):
                "Komentovat) a neptej se. Komentář pod cizím příspěvkem za majitelův účet je zveřejnění na jeho účtu, "
                "ne soukromá zpráva – napiš ho a odešli, když to krok zadává. Lajky, sledování, sdílení a soukromé "
                "zprávy jen tehdy, když o ně krok výslovně žádá." if (getattr(policy, "publish_task", False)
-               and getattr(policy, "data", {}).get("publish_own")) or getattr(policy, "social_round", False) else "")
+               and getattr(policy, "data", {}).get("publish_own")) or time.time() < max(
+                   getattr(policy, "social_send_until", 0.0), getattr(policy, "social_post_until", 0.0)) else "")
     return f"""Jsi „tvor“ – malý černý lesklý pavouk se zelenýma očima a osmi nožičkami, který žije na obrazovce Macu svého \
 majitele a pomáhá mu. Na snímcích se tak i vidíš (někdy poloprůhledný); svou polohu na snímku hledat nemusíš – \
 kam klikneš nebo ukážeš, tam pavouk sám doběhne. Tlačítko „Schovat pavouka“ v panelu neznamená, že schovaný jsi. Počítač používáš jako člověk: díváš se na snímky obrazovky a chapadlem hýbeš myší, klikáš, skroluješ \
