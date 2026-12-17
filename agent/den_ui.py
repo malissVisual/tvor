@@ -373,6 +373,26 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 .pref[aria-checked=true] .sw::after{transform:translateX(14px)}
 .clr{margin-top:8px;padding:5px 10px;border-radius:999px;background:var(--glass);box-shadow:inset 0 0 0 1px var(--line);font:500 11.5px/1.2 var(--round);color:var(--bone)}
 .den.has-feed .prefs,.den.has-feed .presets{display:none}
+
+/* ---- malé rozbalovací menu: jen tlačítka, zbytek schovaný pod ikonkami ---- */
+.den:not(.open-chat){height:auto}
+.den:not(.open-chat) .talk,.den:not(.open-chat) .bar,.den:not(.open-chat) .jump{display:none !important}
+.den:not(.open-presets) .presets,.den:not(.open-prefs) .prefs{display:none !important}
+.top{padding:8px 8px 6px 10px}
+.blob{width:28px;height:28px}
+.live{margin:4px 10px 0;padding:7px 10px;border-radius:12px}
+.live-t{font-size:12.5px;line-height:1.35;max-height:2.7em;overflow:hidden}
+.actions{grid-template-columns:repeat(4,1fr);gap:5px;padding:8px 10px 0}
+.act{flex-direction:column;gap:4px;padding:7px 2px 6px;font-size:10.5px;text-align:center;justify-content:center;border-radius:12px}
+.act .ic{width:26px;height:26px;border-radius:9px}
+.act #spiderLbl{white-space:nowrap}
+.tabs{display:flex;gap:5px;padding:7px 10px 10px}
+.tab{flex:1 1 0;display:flex;align-items:center;justify-content:center;gap:5px;padding:6px 4px;border-radius:10px;
+  background:transparent;box-shadow:inset 0 0 0 1px var(--line);font:600 11.5px/1 var(--round);color:var(--dim);transition:background .15s,color .15s}
+.tab:hover{color:var(--bone);background:var(--glass)}
+.tab[aria-expanded=true]{color:var(--bone);background:rgba(46,196,170,.16);box-shadow:inset 0 0 0 1px rgba(46,196,170,.45)}
+.presets,.prefs{margin:0 10px 10px}
+.clr{display:none !important}
 </style>
 </head>
 <body>
@@ -441,10 +461,16 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     <button id="clr" class="clr" type="button" hidden>Zpět na menu</button>
   </section>
   <nav class="actions" aria-label="Akce">
-    <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit plochu</button>
+    <button class="act" type="button" data-act="uklid"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="2.5" width="5" height="5" rx="1.2"/><rect x="9" y="2.5" width="5" height="5" rx="1.2"/><rect x="2" y="9.5" width="5" height="4" rx="1.2"/><rect x="9" y="9.5" width="5" height="4" rx="1.2"/></svg></span>Uklidit</button>
     <button class="act" type="button" data-act="learn"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M1.5 6 8 3l6.5 3L8 9z"/><path d="M4.5 7.5v3.2c1.9 1.6 5.1 1.6 7 0V7.5"/></svg></span>Uč se</button>
     <button class="act stop" type="button" data-act="stop"><span class="ic"><svg viewBox="0 0 16 16" fill="currentColor"><rect x="4" y="4" width="8" height="8" rx="1.8"/></svg></span>Zastavit</button>
-    <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat pavouka</span></button>
+    <button class="act" type="button" data-act="spider"><span class="ic"><svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><ellipse cx="8" cy="8.5" rx="3" ry="2.6"/><path d="M5.3 7 2 4.5M5.2 9.5 1.8 11M10.7 7 14 4.5M10.8 9.5 14.2 11"/></svg></span><span id="spiderLbl">Schovat</span></button>
+  </nav>
+
+  <nav class="tabs" aria-label="Rozbalit">
+    <button class="tab" type="button" data-open="presets" aria-expanded="false">⚡ Úkoly</button>
+    <button class="tab" type="button" data-open="prefs" aria-expanded="false">⚙︎ Nastavení</button>
+    <button class="tab" type="button" data-open="chat" aria-expanded="false">💬 Chat</button>
   </nav>
 
   <section class="presets" aria-label="Předvolby">
@@ -460,7 +486,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   </section>
 
   <section class="prefs" aria-label="Nastavení pavouka">
-    <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="true"><span>Uklidit plochu po spuštění</span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="true"><span>Nabídnout úklid po spuštění<small>ukáže plán a zeptá se</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
@@ -1140,6 +1166,29 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     p.addEventListener('keydown', function (e) { if (e.key === ' ' || e.key === 'Enter') { e.preventDefault(); flip(); } });
   });
   setTimeout(function () { post({ action: 'settings' }); }, 300);
+  function openPart(name, on) {
+    var cls = 'open-' + name, tab = document.querySelector('.tab[data-open=' + name + ']');
+    if (on == null) on = !den.classList.contains(cls);
+    if (on) { den.classList.remove('open-presets'); den.classList.remove('open-prefs'); if (name !== 'chat') den.classList.remove('open-chat'); }
+    den.classList.toggle(cls, on);
+    Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+      b.setAttribute('aria-expanded', den.classList.contains('open-' + b.getAttribute('data-open')) ? 'true' : 'false');
+    });
+    if (on && name === 'chat') { setTimeout(focusInput, 60); if (S.stick) toBottom(); }
+    sizeUp();
+  }
+  S.openPart = openPart;
+  Array.prototype.forEach.call(document.querySelectorAll('.tab'), function (b) {
+    b.addEventListener('click', function () { openPart(b.getAttribute('data-open')); });
+  });
+  var lastH = 0;
+  function sizeUp() {
+    var h = den.classList.contains('open-chat') ? 540 : Math.ceil(den.getBoundingClientRect().height) + 2;
+    if (Math.abs(h - lastH) > 1) { lastH = h; post({ height: h }); }
+  }
+  S.sizeUp = sizeUp;
+  if (window.ResizeObserver) new ResizeObserver(sizeUp).observe(den);
+  setTimeout(sizeUp, 80);
   $('clr').addEventListener('click', function () { fresh(); liveT.textContent = ''; render(); });
   function submit() {
     var text = trim(clean(input.value, 4000));
@@ -1175,21 +1224,21 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
           var cut = st.search(/[a-zá-ž)][.!?](\s|$)/i); if (cut > 20 && cut < st.length - 2) st = st.slice(0, cut + 2);
           st = oneLine(st, 120); statusText.textContent = st; statusText.title = st; liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.'); break;
         case 'settings': setPrefs(m.values); break;
-        case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat pavouka' : 'Schovat pavouka'; break;
-        case 'user':
+        case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat' : 'Schovat'; break;
+        case 'user': if (S.openPart) S.openPart('chat', true);
           var u = trim(clean(m.text, 4000));
           taskSign();
           if (u && u !== S.lastTask) addMe(u);
           S.lastTask = null;
           break;
         case 'note': note(m); break;
-        case 'answer': S.lastTask = null; answer(m); render(); break;
+        case 'answer': S.lastTask = null; if (S.openPart) S.openPart('chat', true); answer(m); render(); break;
         case 'busy': setBusy(m.on !== false && m.on !== 0); if (!S.busy) S.lastTask = null; break;
         case 'computer': S.computer = (m.on !== false && m.on !== 0); if (S.computer) taskSign(); render(); break;
         case 'need_key': needKey(m); break;
         case 'biz': biz(m); break;
         case 'queue': queueCard(m); break;
-        case 'ask': ask(m); break;
+        case 'ask': if (S.openPart) S.openPart('chat', true); ask(m); break;
         case 'ask_close': closeAsk(m.id == null ? null : m.id); break;
         case 'focus': focusInput(); break;
         case 'ping': post({ pong: true }); break;
