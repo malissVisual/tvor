@@ -396,7 +396,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 
 /* hlavička: jen čistá bílá ikonka, žádné jméno ani ikonky (Ke schválení jen když něco čeká) */
 .top{padding:8px 10px 2px;min-height:0}
-.top .who,#shop,#gear{display:none !important}
+.top .who,#shop,#gear,#skin{display:none !important}
 #queue:not(:has(.qbadge:not([hidden]))){display:none !important}
 .blob.mark{width:26px;height:26px;padding:4px;border-radius:9px;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.18)}
 .blob.mark svg{width:100%;height:100%}
@@ -491,6 +491,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
+    <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – skiny pavouka…</span><i class="go">›</i></div>
     <div class="pref link" role="button" tabindex="0" data-link="settings"><span>Oprávnění a pokročilé…</span><i class="go">›</i></div>
   </section>
 
@@ -1169,7 +1170,7 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
   });
   setTimeout(function () { post({ action: 'settings' }); }, 300);
   Array.prototype.forEach.call(document.querySelectorAll('[data-link]'), function (b) {
-    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'shop') $('shop').click(); }
+    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'locker') post({ locker: true }); else if (l === 'shop') $('shop').click(); }
     b.addEventListener('click', go);
     b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
