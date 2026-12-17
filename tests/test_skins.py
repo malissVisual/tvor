@@ -145,3 +145,29 @@ def test_mask_slips_now_and_then_and_shows_the_red_eye():
             assert not eye
             hidden += 1
     assert shown > 60 and hidden > 1000
+
+
+def test_aura_skins_ops_finite_and_inside_bbox():
+    for cls in skins.AURA_SKINS:
+        for name in list(cls.PALETTES)[:2]:
+            n = 0
+            for _t, _sim, geo, _p, ops in _run(name, seconds=20.0):
+                assert ops
+                _inside(name, ops, geo)
+                n += 1
+            assert n > 1000
+
+
+def test_aura_skins_reach_the_working_tip():
+    """Leg-less skins still show where they click: something is drawn at every working tip."""
+    for cls in skins.AURA_SKINS:
+        name = next(iter(cls.PALETTES))
+        seen = 0
+        for _t, _sim, geo, _p, ops in _run(name, seconds=16.0):
+            for td in geo["tendrils"]:
+                if td["work"] > 0.9:
+                    tx, ty = td["tip"]
+                    assert any(op[0] in ("radial_ellipse", "circle", "ring") and abs(op[1] - tx) < 1.0 and abs(op[2] - ty) < 1.0
+                               for op in ops), name
+                    seen += 1
+        assert seen > 30, name
