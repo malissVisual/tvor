@@ -343,5 +343,12 @@ _k.snimek(1454, 728)
 _c = _k.cap["clip"]
 ok(max(_c["width"], _c["height"]) * _c["scale"] * 2 <= 2576, "snímek vlastního okna na Retině nepřekročí limit API")
 
+_ev = ["Na obrazovce je rubrika Ekonomika na novinky.cz, první článek se jmenuje Americký Kongres schválil rozpočet"]
+ok(_AG.finish_problem({"answer": "Americký Kongres…"}, True, _ev) is None
+   and _AG.finish_problem({"answer": "x", "status": "hotovo", "proof": "první článek v rubrice Ekonomika: Americký Kongres"},
+                          True, _ev) is None
+   and _AG.finish_problem({"answer": "x", "status": "hotovo"}, True, ["…"]) is not None,
+   "finish: zapomenutý status/proof doplní poslední popis obrazovky; prázdná práce dál neprojde")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

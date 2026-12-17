@@ -4614,8 +4614,14 @@ def finish_problem(args, did_work, evidence):
     if st == "nedokonceno":
         return ("když úkol není hotový, nejdřív zkus dokončit, co chybí (jinou cestou, ask_user s možnostmi). "
                 "Teprve když to opravdu nejde, zavolej finish znovu se status nedokonceno a napiš přesně, co chybí.")
+    posledni = " ".join(str(evidence[-1]).split()) if evidence else ""
+    viditelne = len(posledni) >= 40 and not posledni.upper().startswith(("NEDOKONČENO", "NEDOKONCENO"))
+    if not st and (proof or viditelne):
+        st = "hotovo"                          # zapomenutý status: odpověď je hotová, ne nové kolo modelu
     if st != "hotovo":
         return "u úkolu, kde se něco dělalo, vyplň status (hotovo / nedokonceno) a proof."
+    if not proof and viditelne:
+        proof = posledni[:400]                 # důkaz = poslední popis obrazovky z use_computer
     if not proof:
         return ("doložit výsledek (proof): odkaz na zveřejněný příspěvek, cestu k souboru, nebo co přesně je po "
                 "posledním kroku vidět na obrazovce. Když to nevíš, ověř to – use_computer: „podívej se na "
@@ -4634,6 +4640,9 @@ def finish_problem(args, did_work, evidence):
     cisla = [c for c in re.findall(r"\d+(?:[.,:]\d+)?", proof) if len(c) >= 2]
     if cisla and any(c in seen for c in cisla):
         return None                            # údaj z odpovědi tvor během práce opravdu viděl (výsledek kroku)
+    slova = {w for w in re.findall(r"\w{5,}", proof.lower())}
+    if len(slova & set(re.findall(r"\w{5,}", seen.lower()))) >= 3:
+        return None                            # důkaz popisuje to, co tvor během práce opravdu viděl
     if not _URL_RX.search(proof) and not _FILE_RX.search(proof) and not _SEEN_RX.search(proof):
         return ("důkaz musí být odkaz, soubor, nebo popis toho, co je po posledním kroku vidět na obrazovce "
                 "(ověř to přes use_computer).")
