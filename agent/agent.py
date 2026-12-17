@@ -56,6 +56,7 @@ import video as VID  # noqa: E402
 import tvorweb as TW  # noqa: E402
 import navod  # noqa: E402
 import ucet  # noqa: E402
+import pruvodce as PV  # noqa: E402
 import safari as SF  # noqa: E402
 import desktop as D  # noqa: E402
 import permissions  # noqa: E402
@@ -4970,9 +4971,189 @@ class App:
             except Exception as e:
                 dlog("[socialni]", repr(e)[:200])
 
+
+    # ------------------------------------------------------------------ průvodce prvním spuštěním (pruvodce.py)
+    def setup_detekce(self, vyzvat_automatizaci=False):
+        """Stav všech kroků průvodce.  Na Linuxu (testy) / bez macOS vrací None u všeho."""
+        det = {"ma_chrome": PV.ma_chrome()}
+        try:
+            st = D.permission_status() if D.IS_MAC else {}
+        except Exception:
+            st = {}
+        det["accessibility"], det["screen"] = st.get("accessibility"), st.get("screen")
+        if D.IS_MAC and det["screen"] and os.environ.get("TVOR_APP"):
+            try:                       # snímky jdou i bez položky v seznamu – macOS je ale časem zablokuje
+                f = getattr(D._Mac.get().cg, "CGPreflightScreenCaptureAccess", None)
+                if f and not f() and not D.screen_works():
+                    det["screen"] = False
+            except Exception:
+                pass
+        det["automation"] = PV.automatizace(vyzvat=vyzvat_automatizaci) if D.IS_MAC else None
+        det["disk"] = PV.plny_disk() if D.IS_MAC else None
+        ch = getattr(self, "chrome", None)
+        det["chrome"] = True if (ch is not None and ch.br is not None and not ch.br.mrtve) else (
+            False if det["ma_chrome"] else None)
+        uc = PV.ucty_prehled()
+        if uc is not None:
+            det["ucty"] = any(u.get("ulozeno") for u in uc if isinstance(u, dict))
+        elif det["chrome"]:
+            try:
+                sus = KL.susenky_chromu(ch)
+                det["ucty"] = any(KL.prihlasen(sus, s_) for s_ in KL.PRIHLASENI)
+            except Exception:
+                det["ucty"] = None
+        else:
+            det["ucty"] = None
+        det["login"] = PV.po_prihlaseni() if D.IS_MAC else None
+        det["awake"] = True if D.IS_MAC else None          # overlay drží caffeinate, dokud Tvor běží
+        return det
+
+    def setup_otevri(self, note=None):
+        """Ukáže průvodce v doupěti a začne hlídat, kdy majitel co zapnul."""
+        self._pv = {"open": True, "ceka": set(), "posledni": None, "note": note, "schovany": False}
+        self.setup_posli(force=True)
+        if not getattr(self, "_pv_vlakno", None) or not self._pv_vlakno.is_alive():
+            self._pv_vlakno = threading.Thread(target=self._setup_hlidej, daemon=True, name="pruvodce")
+            self._pv_vlakno.start()
+
+    def setup_posli(self, force=False, det=None):
+        pv = getattr(self, "_pv", None)
+        if not pv or not pv.get("open") or pv.get("schovany"):
+            return None
+        try:
+            det = det if det is not None else self.setup_detekce()
+        except Exception as e:
+            dlog("[pruvodce] detekce:", repr(e)[:200])
+            det = {}
+        kroky = PV.stav(det)
+        for k in kroky:
+            if k["id"] in pv["ceka"]:
+                k["ceka"] = True
+                k["stav_text"] = "Čekám, až to v okně macOS potvrdíš…"
+        msg = {"kroky": kroky, "note": pv.get("note")}
+        if force or msg != pv.get("posledni"):
+            pv["posledni"] = msg
+            chybi = [k["id"] for k in kroky if k["id"] in ("screen", "accessibility") and k["hotovo"] is False]
+            self.overlay.send("setup", kroky=kroky, note=pv.get("note"), chybi=chybi,
+                              text="\n\n".join(D.permission_problems()) if chybi and D.IS_MAC else "")
+        return kroky
+
+    def _setup_hlidej(self):
+        """Dokud je průvodce otevřený: každé ~2 s zkontroluje oprávnění (majitel přepíná v Nastavení)."""
+        while getattr(self, "_pv", None) and self._pv.get("open") and not STOP.is_set():
+            try:
+                self.setup_posli()
+            except Exception as e:
+                dlog("[pruvodce] hlídání:", repr(e)[:200])
+            time.sleep(2.0)
+
+    def setup_zavri(self, hotovo=True):
+        pv = getattr(self, "_pv", None)
+        if pv:
+            pv["open"] = False
+        if hotovo:
+            PV.oznac_hotovo()
+        self.overlay.send("setup", close=True)
+        try:
+            self.spider.esc_ok = self._ensure_esc()          # Zpřístupnění je možná nové → Esc a hlídání kláves
+        except Exception:
+            pass
+
+    def _setup_na_pozadi(self, krok, fn):
+        pv = getattr(self, "_pv", None) or {"ceka": set()}
+        pv["ceka"].add(krok)
+        self.setup_posli(force=True)
+
+        def run():
+            try:
+                fn()
+            except (Stop, SF.NotAllowed):
+                pass
+            except Exception as e:
+                dlog("[pruvodce]", krok, repr(e)[:200])
+                if pv.get("open"):
+                    pv["note"] = "%s: %s" % (PV.NAZEV.get(krok, krok), str(e)[:160])
+            finally:
+                pv["ceka"].discard(krok)
+                self.setup_posli(force=True)
+        threading.Thread(target=run, daemon=True, name="pruvodce-" + krok).start()
+
+    def setup_akce(self, q):
+        a, krok = q.get("action"), str(q.get("krok") or "")
+        pv = getattr(self, "_pv", None)
+        if pv is None:
+            return
+        pv["note"] = None
+        if a == "pozdeji":
+            self.setup_zavri(hotovo=False)
+            self.overlay.status("Průvodce kdykoli vrátíš úkolem „průvodce“.")
+            return
+        if a == "hotovo":
+            if PV.zbyva(PV.stav(self.setup_detekce())):
+                self.setup_posli(force=True)
+                return
+            self.setup_zavri(hotovo=True)
+            self.spider.say("Hotovo, můžeme začít!", nahlas=True)
+            return
+        if a == "preskocit":
+            PV.preskoc(krok)
+        elif a == "krok":
+            if krok in ("screen", "accessibility"):
+                try:
+                    D.request_permissions(screen=krok == "screen", control=krok == "accessibility", open_settings=True)
+                except Exception as e:
+                    pv["note"] = "Nastavení systému nejde otevřít: %s" % str(e)[:120]
+            elif krok == "automation":
+                self._setup_na_pozadi("automation", lambda: PV.automatizace(vyzvat=True))
+            elif krok == "disk":
+                PV.otevri("disk")
+                PV.ukaz_ve_finderu()
+                pv["note"] = "Přetáhni Tvor z okna Finderu do seznamu Plný přístup k disku a zapni ho."
+            elif krok == "chrome":
+                self._setup_na_pozadi("chrome", self._klony_chrome)
+            elif krok == "ucty":
+                self._setup_ucty()
+            elif krok == "login":
+                try:
+                    PV.zapni_po_prihlaseni(True)
+                except Exception as e:
+                    pv["note"] = str(e)[:200]
+        self.setup_posli(force=True)
+
+    def _setup_ucty(self):
+        """Účty: trezor v Klíčence (trezor.py – formulář je v doupěti, hesla jdou rovnou do Klíčenky, agent je nevidí).
+        Průvodce se na chvíli schová, ať je karta Účty vidět; po uložení účtu se vrátí.  Bez trezoru otevře
+        přihlášení sítí v Chromu (Safari), kde ještě nejsi přihlášený."""
+        if PV.ucty_prehled() is not None:
+            self._pv["schovany"] = True
+            self.overlay.send("setup", close=True)
+            self.overlay.send("ucty", otevri=True)
+            self.overlay.status("Ulož účty – průvodce se pak vrátí sám (nebo napiš „průvodce“).")
+            return
+        ch = getattr(self, "chrome", None)
+        sus = KL.susenky_chromu(ch) if ch is not None else []
+        app = "Google Chrome" if PV.ma_chrome() else "Safari"
+        for sit_, url in KL.LOGIN.items():
+            if not KL.prihlasen(sus, sit_):
+                try:
+                    subprocess.run(["/usr/bin/open", "-a", app, url], timeout=15, capture_output=True)
+                except Exception:
+                    pass
+        self._pv["note"] = "Přihlas se na sítích v otevřených oknech – zaškrtnu to sám."
+
     def handle_side(self, m):
         """Zprávy z panelu mimo úkoly (Nastavení, oprávnění). True = vyřízeno."""
         ov = self.overlay
+        pv = getattr(self, "_pv", None)
+        if pv and pv.get("schovany") and isinstance(m.get("ucty"), dict) and m["ucty"].get("action") == "ulozeno":
+            pv["schovany"] = False                         # účet uložený → průvodce zpátky (zprávu zpracuje trezor dál)
+            self.setup_posli(force=True)
+        if isinstance(m.get("setup"), dict):              # průvodce prvním spuštěním
+            self.setup_akce(m["setup"])
+            return True
+        if m.get("task") and _fold(str(m.get("task"))) in ("pruvodce", "prvnispusteni", "nastavmac", "opravneni"):
+            self.setup_otevri()
+            return True
         if m.get("settings_saved"):
             reload_policy(force=True)
             console.print(f"[dim]⚙️  Nastavení: {POLICY.describe_cs()}[/]")
@@ -5781,7 +5962,9 @@ class App:
         obchod.zajisti_brief()                     # paměť a zadání obchodníka (BYZNYS.md)
         if self.overlay.on:
             # ovládání Macu je zapnuté už od začátku → hned na startu ukázat, která oprávnění macOS chybí
-            if D.IS_MAC and POLICY.can_see:
+            if D.IS_MAC and not PV.hotovo():
+                self.setup_otevri()                    # první spuštění: celý průvodce (oprávnění, Chrome, účty…)
+            elif D.IS_MAC and POLICY.can_see:
                 try:
                     onboard_permissions(self.overlay)
                 except Exception as e:
