@@ -624,6 +624,70 @@ except ImportError:
     _KL = None
 ok(SO.karta()["klony"] is (None if _KL is None else _KL.zapnute()), "přepínač Klony se ukáže, až Tvor klony umí")
 
+# ------------------------------------------------------------------------------- komentáře u sledovaných stránek
+fresh()
+z0 = SO.zadani(1, "facebook", ["komentovat"])
+ok("stránek, které už sledujeme" not in z0 and "30 dní" in z0, "bez sledovaných stránek: hledání; příspěvky do 30 dní")
+SO.zapis("sledovani", url="https://www.facebook.com/statekvaclavice", autor="Statek Václavice")
+SO.zapis("sledovani", url="https://www.facebook.com/search/pages/?q=kone", autor="z hledání")
+SO.zapis("sledovani", url="https://www.facebook.com/jezdectvi.tynec", autor="Týnec")
+z1 = SO.zadani(1, "facebook", ["komentovat"])
+ok(z1.index("stránek, které už sledujeme") < z1.index("search/posts") and "statekvaclavice" in z1
+   and "jezdectvi.tynec" in z1 and "search/pages" not in z1.split("když tam nic není")[0],
+   "sledované stránky jsou první zdroj příspěvků (bez adres hledání)")
+ok(len(SO.sledovane_stranky("facebook", 0, kolik=1)) == 1 and SO.sledovane_stranky("facebook", 0, kolik=1)
+   != SO.sledovane_stranky("facebook", 1, kolik=1), "pokaždé jiné sledované stránky")
+with open(SO.P("profil.md"), "w", encoding="utf-8") as f:
+    f.write(SO.DEFAULT_PROFIL.replace("Příspěvky z posledních 30 dní (čerstvější mají přednost) od lidí a stránek",
+                                      "Čerstvé příspěvky (do 14 dní) lidí a stránek"))
+ok("30 dní" in SO.profil() and "do 14 dní" not in SO.profil(), "starý výchozí profil: místo 14 dní 30 dní")
+
+
+# ------------------------------------------------------------------------------- odkazy přímo ze stránky (rychle)
+for u in ("https://www.facebook.com/statekradihost", "https://m.facebook.com/profile.php?id=1000123",
+          "https://www.facebook.com/people/Jana-Nova/1000456/", "https://www.facebook.com/jezdectvi.tynec/",
+          "https://www.instagram.com/statek_cz/", "https://www.tiktok.com/@farmar"):
+    ok(SO.je_ucet(u), "účet: " + u)
+for u in ("https://www.facebook.com/groups/feed/", "https://www.facebook.com/watch/", "https://www.facebook.com/search/pages/?q=kone",
+          "https://www.facebook.com/statek/posts/pfbid0AbC", "https://www.facebook.com/photo/?fbid=1",
+          "https://l.facebook.com/l.php?u=x", "https://www.facebook.com/", "https://www.instagram.com/explore/",
+          "https://www.tiktok.com/@farmar/video/1", "https://www.halytexas.cz/"):
+    ok(not SO.je_ucet(u), "není účet: " + u)
+ok(SO.ciste_url("https://www.facebook.com/statek/posts/pfbid0AbC?__cft__[0]=x&__tn__=R") ==
+   "https://www.facebook.com/statek/posts/pfbid0AbC", "odkaz bez sledovacích parametrů, velikost písmen zůstane (pfbid)")
+radky = "\n".join([
+    "https://www.facebook.com/statekradihost?__cft__[0]=x\tStatek Radihošť",
+    "https://www.facebook.com/statekradihost\t",
+    "https://www.facebook.com/statekradihost/posts/pfbid0AbC123?__cft__=1\t3 h",
+    "https://www.facebook.com/groups/55/posts/66/\t2 d",
+    "https://www.facebook.com/search/posts/?q=kone\tHledat",
+    "https://www.instagram.com/statek_cz/\tjiná síť"])
+pr, uc = SO.odkazy_ze_stranky(radky, "facebook")
+ok(pr == [("https://www.facebook.com/statekradihost/posts/pfbid0AbC123", "3 h"),
+          ("https://www.facebook.com/groups/55/posts/66", "2 d")], "odkazy na příspěvky ze stránky (%s)" % pr)
+ok(uc == [("https://www.facebook.com/statekradihost", "Statek Radihošť")], "účty ze stránky bez duplicit a hledání (%s)" % uc)
+t = SO.odkazy_text(pr, uc)
+ok("ODKAZY NA PŘÍSPĚVKY" in t and "ÚČTY NA TÉTO STRÁNCE" in t and "pfbid0AbC123" in t, "odkazy jdou hlavnímu agentovi")
+ok(SO.odkazy_text([], []) == "", "bez odkazů nic navíc")
+ok("ODKAZY NA PŘÍSPĚVKY" in SO.role("facebook", ["komentovat"]) and "ÚČTY NA TÉTO STRÁNCE" in SO.role(
+    "facebook", ["sledovat"]), "role: číst odkazy z open_url místo procházení obrazovky")
+try:
+    from playwright.sync_api import sync_playwright
+except ImportError:
+    sync_playwright = None
+if sync_playwright:
+    with sync_playwright() as pw:
+        b = pw.chromium.launch(); pg = b.new_page()
+        pg.set_content('<div role=article><a href="https://www.facebook.com/statek?__tn__=x" role=link>Statek</a>'
+                       '<a href="#" role=link id=cas>3 h</a></div><script>document.getElementById("cas").addEventListener('
+                       '"focus",function(){this.setAttribute("href","https://www.facebook.com/statek/posts/pfbid0Xy")})</script>')
+        pg.evaluate(SO.ODKAZY_PRIPRAV_JS)
+        pr, uc = SO.odkazy_ze_stranky(pg.evaluate(SO.ODKAZY_JS), "facebook")
+        b.close()
+    ok(pr == [("https://www.facebook.com/statek/posts/pfbid0Xy", "3 h")] and uc == [("https://www.facebook.com/statek", "Statek")],
+       "JavaScript: čas příspěvku dostane adresu po fokusu a odkazy se přečtou (%s %s)" % (pr, uc))
+
+
 # ------------------------------------------------------------------------------- Safari: žádná zbytečná okna
 import safari as SF
 

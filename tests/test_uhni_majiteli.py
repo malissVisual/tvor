@@ -187,6 +187,24 @@ def test_skutecny_dock_pod_pruhlednym_oknem_porad_blokuje():
     assert not desk.clicks
 
 
+class DeskDockScroll(DeskDockOverlay):
+    def scroll(self, x, y, direction, amount, mods=(), stop=None):
+        self.clicks.append(("scroll", round(x), round(y)))
+
+
+def test_posun_pod_pruhlednym_dockem_se_pise_jako_safari():
+    D.OWNER_INPUT[0] = 0.0
+    desk = DeskDockScroll()
+    log = []
+    ex = _ex(desk)
+    ex.log_cb = log.append
+    out = ex.execute({"action": "scroll", "coordinate": _xy(ex, 242, 303), "scroll_direction": "down"},
+                     screenshot_after=False)
+    assert not out.is_error, out.content
+    desc = " ".join(str(e.get("desc") or "") for e in log)
+    assert "Safari" in desc and "Dock" not in desc, desc
+
+
 # --- automatika se nezasekne na posouvání -------------------------------------------------------------------
 class DeskScroll(Desk):
     def __init__(self, hybe=True):
@@ -227,6 +245,24 @@ def test_posun_bez_zmeny_obrazovky_se_rekne():
     out = ex.execute({"action": "scroll", "coordinate": _xy(ex, 600, 500), "scroll_direction": "down"})
     assert "neposunula" not in str(out.content), out.content
     D.OWNER_INPUT[0] = 0.0
+
+
+def test_v_automatice_se_netaha_mysi():
+    D.OWNER_INPUT[0] = 0.0
+    desk = Desk()
+    desk.drag = lambda *a, **k: desk.clicks.append("drag")
+    ex = _ex(desk)
+    out = ex.execute({"action": "left_click_drag", "start_coordinate": _xy(ex, 310, 70),
+                      "coordinate": _xy(ex, 600, 500)}, screenshot_after=False)
+    assert out.is_error and "netahá" in str(out.content) and not desk.clicks, out.content
+
+
+def test_wait_v_automatice_rovnou_vrati_snimek():
+    D.OWNER_INPUT[0] = 0.0
+    ex = _ex(Desk())
+    out = ex.execute({"action": "wait", "duration": 30})
+    assert "wait ani screenshot navíc" in str(out.content) and any(
+        isinstance(b, dict) and b.get("type") == "image" for b in out.content), out.content
 
 
 # --- kolo SÍTĚ: když majitel sáhne na Mac, plánovač nic dalšího nezkouší (open_url, open_app, odmítnutý finish) --
