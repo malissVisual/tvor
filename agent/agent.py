@@ -312,6 +312,9 @@ def bez_mysi_web(task):
 
 
 JEN_OBRAZOVKA = [False]                              # učení: úkol jen přes obrazovku (use_computer)
+JEN_WEB = [False]                                    # učení, webové kolo: všechno jen ve Tvorově okně Chromu
+_TRENINK_ZAKAZ_APP = re.compile(r"nastaven[ií]|system settings|system preferences|p[rř]edvolby|"
+                                r"sn[ií]mek obrazovky|screenshot|termin[aá]l|activity monitor|monitor aktivity", re.I)
 
 
 def system_for(policy=None):
@@ -3951,6 +3954,9 @@ class Spider:
         try:
             if k is not None:
                 k.info()
+                r0 = getattr(k, "rect0", None)
+                if r0:
+                    k.posad(r0)                          # zase do své velikosti (dvojklik ho mohl roztáhnout)
                 return k
         except Exception:
             k = None
@@ -4005,10 +4011,14 @@ class Spider:
         karta = self.sf if getattr(self, "klon", None) is not None and getattr(self.sf, "vlastni_mys", False) else None
         vlastni_okno = False
         if (karta is None and getattr(self, "klon", None) is None and BEZ_MYSI_WEB
-                and ((JEN_OBRAZOVKA[0] and not mac_aplikace(task))    # trénink: všechno kromě aplikací Macu
+                and (JEN_WEB[0] or (JEN_OBRAZOVKA[0] and not mac_aplikace(task))   # trénink: vše kromě aplikací Macu
                      or (bez_mysi_web(task) and getattr(self, "sf", None) is None))):   # rozdělaná stránka v Safari zůstává v Safari
             karta = self._moje_okno()                # web bez majitelovy myši: Tvorovo vlastní okno Chromu
             vlastni_okno = karta is not None
+            if karta is None and JEN_OBRAZOVKA[0]:   # trénink NIKDY nesmí spadnout na majitelovu plochu a Safari
+                self.mood("confused")
+                return ("Chyba: Tvorovo vlastní okno Chromu teď nejde otevřít – v tréninku nepracuju na tvé ploše "
+                        "ani v Safari. Úkol ukonči jako nedokončený.")
         if karta is None and D.IS_MAC and onboard_permissions(ov):
             self.mood("confused")
             return "⚠️ " + "\n\n".join(D.permission_problems(POLICY.can_see, bool(POLICY.computer_control)))
@@ -4852,8 +4862,13 @@ def _run_task(client, spider, task, history=None, extra=None):
                             out = json.dumps(pages, ensure_ascii=False)
                         elif name == "list_apps":
                             out = spider.list_apps()
-                        elif (name == "open_app" and JEN_OBRAZOVKA[0] and BEZ_MYSI_WEB
-                              and re.search(r"safari|chrome|firefox|prohl[ií]ž", str(args.get("name", "")), re.I)):
+                        elif (name == "open_app" and JEN_OBRAZOVKA[0]
+                              and _TRENINK_ZAKAZ_APP.search(str(args.get("name", "")))):
+                            err = True
+                            out = ("V tréninku tuhle aplikaci neotvírej (Nastavení systému, Snímek obrazovky, "
+                                   "Terminál…). Pokračuj v úkolu jinak.")
+                        elif (name == "open_app" and JEN_OBRAZOVKA[0] and (JEN_WEB[0] or (BEZ_MYSI_WEB
+                              and re.search(r"safari|chrome|firefox|prohl[ií]ž", str(args.get("name", "")), re.I)))):
                             err = True
                             out = ("Prohlížeč neotvírej – web děláš use_computer ve svém vlastním okně Chromu "
                                    "(tam otevřeš adresu nástrojem otevri_adresu). Majitelovo Safari nech být.")
@@ -6229,11 +6244,13 @@ class App:
             r, duvod = None, "dokončeno"
             try:
                 JEN_OBRAZOVKA[0] = True
+                JEN_WEB[0] = BEZ_MYSI_WEB and not mac_aplikace(ukol)   # webové kolo: plochu ani aplikace nesahat
                 _bez_mysi(True)                    # web ve vlastním okně; aplikace Macu si myš řeknou samy
                 try:
                     r = run_task(self.client, self.spider, uceni.VIZUALNE + (KL.pro_chrome(ukol) if BEZ_MYSI_WEB else ukol))
                 finally:
                     JEN_OBRAZOVKA[0] = False
+                    JEN_WEB[0] = False
                     _bez_mysi(True)                # i mezi koly (trenér, snímek, další úkol) myš majitele nebrat
                 if r and str(r.get("answer", "")).lstrip().startswith("⚠️"):
                     duvod = "nedokončeno (tvor sám hlásí, že úkol není hotový)"

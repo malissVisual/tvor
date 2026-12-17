@@ -324,5 +324,24 @@ _d = _CA.dnes_cs(_t.mktime((2026, 12, 17, 12, 0, 0, 0, 0, -1)))
 ok(_d.startswith("Dnes je čtvrtek 17. 12. 2026") and "pozítří sobota" in _d and _CA.dnes_cs() in _AG.system_for(),
    "tvor ví, jaký je dnes den (pozítří = sobota, ne neděle)")
 
+_src_ag3 = open(_AG.__file__, encoding="utf-8").read()
+ok(_AG._TRENINK_ZAKAZ_APP.search("Nastavení systému") and _AG._TRENINK_ZAKAZ_APP.search("Snímek obrazovky")
+   and not _AG._TRENINK_ZAKAZ_APP.search("Kalkulačka")
+   and "trénink NIKDY nesmí spadnout na majitelovu plochu" in _src_ag3 and "JEN_WEB[0] = BEZ_MYSI_WEB" in _src_ag3,
+   "trénink: webové kolo jen ve vlastním okně (bez okna žádná plocha/Safari), Nastavení a Snímek obrazovky zakázané")
+import cdp as _CDP
+class _K(_CDP.Karta):
+    def __init__(s): s.cap = None
+    def viewport(s): return (1454, 728)
+    def eval(s, js): return "[0,0,2]"
+_k = _K()
+class _S:
+    def call(s, m, p=None, timeout=None):
+        _k.cap = p; return {"data": ""}
+_k.s = _S()
+_k.snimek(1454, 728)
+_c = _k.cap["clip"]
+ok(max(_c["width"], _c["height"]) * _c["scale"] * 2 <= 2576, "snímek vlastního okna na Retině nepřekročí limit API")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
