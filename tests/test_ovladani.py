@@ -237,5 +237,16 @@ import subprocess as _sp
 _r = _sp.run([sys.executable, "-c", "import sys;sys.path.insert(0,%r);import fcntl;f=open(%r,'a+');\ntry:\n fcntl.flock(f.fileno(),fcntl.LOCK_EX|fcntl.LOCK_NB);print('volno')\nexcept OSError:\n print('obsazeno')" % (os.path.dirname(AG.__file__), _lk)], capture_output=True, text=True)
 ok(_r.stdout.strip() == "obsazeno", "druhá kopie Tvora se nespustí")
 
+# učení: slabá místa z deníku trenéra
+src_ca = open(CA2.__file__, encoding="utf-8").read()
+ok("Sebe na snímcích NEHLEDEJ" in src_ca, "Tvor nehledá sám sebe na snímku")
+ok("toolset_name is only accepted" in src_ca, "chyba 400 toolset_name: jednou opravit a zkusit znovu")
+ok("NEZKOUŠEJ to znovu" in src_ca and "_chybi_opravneni >= 2" in src_ca, "chybějící oprávnění se neopakuje dokola")
+ok('"uklid_po_startu": False' in src_ov, "úklid se po startu sám neptá (zapneš v Nastavení)")
+
+# za myší nechodí
+ok(SC.CHASE_CURSOR is False, "tvor nepřibíhá ke kurzoru")
+ok("sim.set_hang(mx, my) if (user and busy" not in src_ov, "při práci nevisí pod kurzorem majitele")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

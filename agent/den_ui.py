@@ -813,7 +813,7 @@ details.grp .site-ur:first-of-type{border-top:0}
   </section>
 
   <section class="prefs" aria-label="Nastavení pavouka">
-    <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="true"><span>Nabídnout úklid po spuštění<small>ukáže plán a zeptá se</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="false"><span>Nabídnout úklid po spuštění<small>ukáže plán a zeptá se</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="mys_po_kliku" aria-checked="true"><span>Myš jen po kliknutí na Tvora<small>klikneš na něj → za 3 s si ji vezme · pohneš myší → pustí ji</small></span><i class="sw"></i></div>
     <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – vzhled hlavního Tvora…<small>klony mají panáčky v Sítích a klonech</small></span><i class="go">›</i></div>
     <details class="pokr"><summary>Pokročilé</summary>

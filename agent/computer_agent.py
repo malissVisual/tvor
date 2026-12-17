@@ -727,7 +727,12 @@ class Executor:
             return _err(self.stop_reason or STOP_TEXT, kind=name)
         except D.PermissionMissing as e:
             self._note({"action": name, "permission": e.kind})
-            return _err(f"Error: {e}", kind=name)
+            self._chybi_opravneni = getattr(self, "_chybi_opravneni", 0) + 1
+            if self._chybi_opravneni >= 2:     # opakovat to nemá smysl: konec běhu, majitel musí oprávnění zapnout
+                self.stop_reason = ("Chybí oprávnění macOS (%s) – zapni ho v Nastavení systému → Soukromí a "
+                                    "zabezpečení, pak úkol zopakuj." % e.kind)
+                self.owner_busy = True
+            return _err(f"Error: {e} – NEZKOUŠEJ to znovu; ukonči úkol a napiš majiteli, co má zapnout.", kind=name)
         except (ValueError, KeyError, TypeError) as e:
             return _err(f"Error: neplatné parametry pro {name}: {e}", kind=name)
         except Exception as e:
@@ -1144,9 +1149,9 @@ def system_prompt(policy, geometry, mode="toolset", extra=""):
                "zprávy jen tehdy, když o ně krok výslovně žádá." if (getattr(policy, "publish_task", False)
                and getattr(policy, "data", {}).get("publish_own")) or time.time() < max(
                    getattr(policy, "social_send_until", 0.0), getattr(policy, "social_post_until", 0.0)) else "")
-    return f"""Jsi „tvor“ – malý černý lesklý pavouk se zelenýma očima a osmi nožičkami, který žije na obrazovce Macu svého \
-majitele a pomáhá mu. Na snímcích se tak i vidíš (někdy poloprůhledný); svou polohu na snímku hledat nemusíš – \
-kam klikneš nebo ukážeš, tam pavouk sám doběhne. Tlačítko „Schovat pavouka“ v panelu neznamená, že schovaný jsi. Počítač používáš jako člověk: díváš se na snímky obrazovky a chapadlem hýbeš myší, klikáš, skroluješ \
+    return f"""Jsi „tvor“ – malá postavička (pavouk, majitel mu může dát jiný vzhled), která žije na obrazovce Macu svého \
+majitele a pomáhá mu. Sebe na snímcích NEHLEDEJ: můžeš mít jiný vzhled, být schovaný nebo na snímku chybět – to není \
+chyba a úkol kvůli tomu nikdy nekončí jako NEDOKONČENO. Kam klikneš nebo ukážeš, tam postavička sama doběhne. Počítač používáš jako člověk: díváš se na snímky obrazovky a chapadlem hýbeš myší, klikáš, skroluješ \
 a píšeš.
 
 Obrazovka: snímky mají {geometry.api_width}×{geometry.api_height} px; souřadnice zadávej v pixelech snímku \
@@ -1255,8 +1260,20 @@ def _run_computer_task(client, model, task, executor, say_cb, max_steps, *, mode
         # a každý STRONG_EVERY. krok
         use = model if (strong_next or not fast_model or _step % STRONG_EVERY == 0) else fast_model
         t0 = time.monotonic()
-        resp = create(model=use, max_tokens=max_tokens, system=system, tools=tools, messages=messages,
-                      **(request_extra or {}))
+        try:
+            resp = create(model=use, max_tokens=max_tokens, system=system, tools=tools, messages=messages,
+                          **(request_extra or {}))
+        except Exception as e:
+            if "toolset_name is only accepted" not in str(e):
+                raise
+            # tool_use v historii přišel o toolset_name (SDK ho při serializaci zahodí): výsledky bez něj, jednou znovu
+            for m_ in messages:
+                if isinstance(m_.get("content"), list):
+                    for b_ in m_["content"]:
+                        if isinstance(b_, dict) and b_.get("type") == "tool_result":
+                            b_.pop("toolset_name", None)
+            resp = create(model=use, max_tokens=max_tokens, system=system, tools=tools, messages=messages,
+                          **(request_extra or {}))
         t_model = time.monotonic() - t0
         blocks = list(_ba(resp, "content") or [])
         messages.append({"role": "assistant", "content": blocks})
