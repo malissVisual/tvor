@@ -27,7 +27,8 @@ if [ -f "$DIR/icon.png" ]; then
   done
   iconutil -c icns "$ICONSET" -o "$TMP/Contents/Resources/applet.icns" 2>/dev/null || true
 fi
-printf '%s\n' "$SCRIPT" > "$TMP/Contents/Resources/tvor-src.txt"
+# otisk = skript + ikona: když se změní jedno z nich, aplikace se vyrobí znovu
+{ printf '%s\n' "$SCRIPT"; [ -f "$DIR/icon.png" ] && shasum "$DIR/icon.png" | cut -c1-40; } > "$TMP/Contents/Resources/tvor-src.txt"
 codesign --force --deep -s - "$TMP" >/dev/null 2>&1 || true
 
 # stejná aplikace jako minule = nic neměnit (jinak by macOS povolení zapomněl)
@@ -44,5 +45,31 @@ else
   echo "✅ Tvor.app už je aktuální: $APP"
 fi
 ln -sfn "$APP" "$HOME/Desktop/Tvor.app" 2>/dev/null || true
+# i v /Applications (Launchpad, Spotlight) – odkaz, ať se aplikace nikdy nerozdvojí
+[ "$APP" != "/Applications/Tvor.app" ] && [ ! -e /Applications/Tvor.app ] && ln -s "$APP" /Applications/Tvor.app 2>/dev/null
+touch "$APP"                                   # Finder/Dock si načtou novou ikonu
+
+# ikona v Docku (jen jednou)
+if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Tvor.app"; then
+  defaults write com.apple.dock persistent-apps -array-add \
+    "<dict><key>tile-data</key><dict><key>file-data</key><dict><key>_CFURLString</key><string>file://$APP/</string><key>_CFURLStringType</key><integer>15</integer></dict></dict></dict>"
+  killall Dock 2>/dev/null || true
+fi
+
+# spuštění s Macem: LaunchAgent otevře Tvor.app po přihlášení (TVOR_BEZ_AUTOSTARTU=1 = nechci)
+LA="$HOME/Library/LaunchAgents/cz.tvor.agent.plist"
+if [ -z "$TVOR_BEZ_AUTOSTARTU" ]; then
+  mkdir -p "$(dirname "$LA")"
+  cat > "$LA.new" <<PL
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>cz.tvor.agent</string>
+  <key>ProgramArguments</key><array><string>/usr/bin/open</string><string>-g</string><string>$APP</string></array>
+  <key>RunAtLoad</key><true/>
+</dict></plist>
+PL
+  if cmp -s "$LA.new" "$LA"; then rm -f "$LA.new"; else mv "$LA.new" "$LA"; echo "✅ Tvor se spustí sám po přihlášení"; fi
+fi
 [ "$1" = "--open" ] && open "$APP"
 exit 0

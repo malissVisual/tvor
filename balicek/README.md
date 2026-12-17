@@ -32,3 +32,16 @@ Průvodce mu u každého kroku otevře správné místo a sám pozná, kdy je ho
 Zpřístupnění, Záznam obrazovky (přepnout vypínač u Tvora), Automatizace (kliknout Povolit), volitelně Plný přístup
 k disku (přetáhnout Tvor), Chrome (jednou Povolit), Účty (uložit do Klíčenky), spouštění s Macem (jedno tlačítko).
 Mac neusne, dokud Tvor běží (caffeinate v overlayi).
+
+## Automaticky na GitHubu
+
+`.github/workflows/dmg.yml` sestaví aplikaci i DMG na Macu na GitHubu: každý push do společné větve vydá nový
+`Tvor.dmg` v Release **tvor-nejnovejsi** (stálý odkaz ke stažení), pull request udělá zkušební sestavení.
+Bez Developer ID je podpis ad-hoc – zákazník poprvé otevře Tvora pravým klikem → Otevřít.
+
+## Aktualizace bez nového DMG
+
+Tvor se aktualizuje sám (`agent/aktualizace.py`): každých 30 min se podívá na GitHub, a když nic nedělá a majitel
+nesahá na Mac, stáhne novou verzi a restartuje se.  Git klon (`~/tvor`) jde přes `git merge --ff-only`, aplikace
+z DMG stáhne archiv a přepíše jen kód v `~/Library/Application Support/Tvor/agent` – podepsaná aplikace se nemění,
+takže oprávnění macOS zůstanou.  Vypíná se v Doupěti → Nastavení → Pokročilé → „Aktualizovat se sám“.

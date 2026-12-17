@@ -23,3 +23,9 @@ tests/live/navod_plan.json
 tests/live/navod_snimek.jpg
 agent/doupe/socialni/
 agent/doupe/chrome/
+agent/.tvor.pid
+agent/.verze.json
+agent/profil/
+agent/doupe/
+.aktualizace-tmp/
+dist/
