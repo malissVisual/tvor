@@ -238,6 +238,14 @@ S_BOUNDS = '''on run argv
 end run'''
 
 
+S_ZAVRI_OKNO = '''on run argv
+  tell application "Safari" to close window id ((item 1 of argv) as integer)
+end run'''
+S_ZAVRI_KARTU = '''on run argv
+  tell application "Safari" to close current tab of window id ((item 1 of argv) as integer)
+end run'''
+
+
 class Safari:
     """Tvorovo okno v majitelově Safari."""
 
@@ -247,11 +255,13 @@ class Safari:
         self.rect0 = rect                     # (x, y, w, h) kam okno postavit (vedle doupěte)
         self.win = None                       # id okna v Safari
         self.js_ok = None                     # None = nezkoušeno, True/False = JavaScript z Apple Events jde/nejde
+        self.vlastni = None                   # co Tvor v Safari sám otevřel: "okno" | "karta" | None (cizí karta)
 
     # --- okno ----------------------------------------------------------------------------------------
     def _new(self, url):
         x, y, w, h = self.rect0 or (460, 80, 940, 700)
         out = self.run(S_NEW, url, int(x), int(y), int(x + w), int(y + h))
+        self.vlastni = "okno"
         try:
             self.win = int(str(out).strip())
         except ValueError:
@@ -275,6 +285,7 @@ class Safari:
             self.win = int(wid)
         except ValueError:
             return None
+        self.vlastni = None if kind == "tab" else "karta"     # cizí kartu se stejným webem Tvor nezavírá
         return kind or "new"
 
     def open(self, url, timeout=8.0, on_tick=None):
@@ -311,6 +322,22 @@ class Safari:
             else:
                 self.run(S_OPEN, self.win, url)
         return self.wait(timeout, on_tick)
+
+    def zavri(self):
+        """Po sobě uklidit: zavře jen to, co Tvor v Safari sám otevřel (své okno, nebo svou kartu).  Kartu,
+        kterou měl majitel otevřenou dřív, nechá být.  → True, když něco zavřel."""
+        if self.win is None or not self.vlastni:
+            return False
+        try:
+            self.run(S_ZAVRI_OKNO if self.vlastni == "okno" else S_ZAVRI_KARTU, self.win)
+        except NotAllowed:
+            raise
+        except Exception as e:
+            log("[safari] zavřít:", repr(e)[:200])
+            return False
+        finally:
+            self.win, self.vlastni = None, None
+        return True
 
     def _otisk(self):
         """(adresa, titulek, otisk textu) tvorovy karty – bez JavaScriptu se podle toho pozná, že je už v okně

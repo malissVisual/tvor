@@ -118,6 +118,7 @@ TOOL_NAMES_CS = {
     "list_apps": "list_apps (seznam nainstalovaných aplikací)",
     "open_app": "open_app (otevře aplikaci na Macu)",
     "find_files": "find_files (najde soubor/složku na Macu podle názvu a ukáže ji ve Finderu)",
+    "zapis_poznamku": "zapis_poznamku (zapíše info a odkazy do Poznámek a po sobě zavře okna)",
     "use_computer": "use_computer (vidí obrazovku a ovládá myš a klávesnici jako člověk)",
     "ask_user": "ask_user (zeptá se majitele v okně a počká na odpověď)",
     "finish": "finish (odevzdá odpověď se zdroji)",
@@ -176,6 +177,19 @@ TOOLS = [
         "input_schema": {"type": "object", "properties": {
             "query": {"type": "string", "description": "část názvu souboru nebo složky"},
             "folder": {"type": "string"}}, "required": ["query"]},
+    },
+    {
+        "name": "zapis_poznamku",
+        "description": ("Sběr: zapíše zjištěné info do Poznámek na Macu (vlastní poznámka majitele) – Tvor si Poznámky "
+                        "viditelně otevře, založí poznámku s názvem, vloží text a odkazy a okno zase zavře; "
+                        "zavrit_safari (výchozí ano) zavře i jeho vlastní okno/kartu Safari, ať po sobě uklidí. "
+                        "Použij, když majitel chce věci posbírat / uložit / zapsat si, nebo na konci rešerše, "
+                        "kterou si bude chtít najít později."),
+        "input_schema": {"type": "object", "properties": {
+            "nazev": {"type": "string", "description": "krátký název poznámky"},
+            "text": {"type": "string", "description": "uspořádané info (body, krátce)"},
+            "odkazy": {"type": "array", "items": {"type": "string"}, "maxItems": 12},
+            "zavrit_safari": {"type": "boolean"}}, "required": ["nazev", "text"]},
     },
     {
         "name": "ask_user",
@@ -244,6 +258,8 @@ def tools_for(policy=None):
         out.append(by["find_files"])
     if pol.can_see:
         out.append(USE_COMPUTER_TOOL)
+    if pol.open_apps and getattr(pol, "computer_control", False):
+        out.append(by["zapis_poznamku"])          # sběr do Poznámek: otevře, zapíše, zavře (po sobě uklidí)
     out.append(by["ask_user"])
     out.append(by["finish"])
     return out
@@ -258,6 +274,10 @@ def system_for(policy=None):
          "jako člověk u počítače.",
          "Nástroje: " + ", ".join(TOOL_NAMES_CS[n] for n in names) + ".",
          "Majitel tě chce VIDĚT pracovat na obrazovce – nestůj a jen nevypisuj text."]
+    if "zapis_poznamku" in names:
+        s.append("Sbírej a uklízej: co majitel bude chtít najít později (rešerše, kontakty, odkazy, nápady), na konci "
+                 "uspořádej do pár bodů a ulož nástrojem zapis_poznamku – otevře Poznámky, zapíše, připne odkazy a okna "
+                 "po sobě zavře. Po sobě nenechávej otevřená okna, která jsi sám otevřel a nejsou potřeba.")
     if pol.web:
         s.append("U každé otázky a úkolu proto opravdu pracuj: web_search → přečti nejlepší zdroje → ověř fakta → "
                  "finish s odpovědí a zdroji (URL). Víc stránek: read_results (malí pomocní pavouci, každý ve svém okně "
@@ -3726,6 +3746,76 @@ class Spider:
         self.tree.add(f"[yellow]🖥️  {app}[/]" + (f" [red]{err}[/]" if err else ""))
         return f"Chyba při otevírání {app}: {err}" if err else f"Aplikace {app} je otevřená."
 
+    # ---------- sběr: zapsat do Poznámek a po sobě uklidit ----------
+    def zapis_poznamku(self, nazev, text, odkazy=(), zavrit_safari=True):
+        """Tvor si viditelně otevře Poznámky, založí poznámku (první řádek = název), vloží text a odkazy, okno
+        Poznámek zavře a vrátí fokus tam, kde byl.  Když je zavrit_safari, zavře i své okno / kartu Safari (jen to,
+        co sám otevřel).  Hesla, platby ani nic, co jde ven, se tu nedělá – jen majitelova vlastní poznámka."""
+        self.check_quit()
+        if not D.IS_MAC:
+            return "Chyba: Poznámky jsou jen na macOS."
+        reload_policy()
+        if not POLICY.computer_control:
+            return "Zamítnuto: majitel nepovolil ovládat Mac (Nastavení → Co smí → Ovládat Mac)."
+        dcs, why = POLICY.check({"kind": "open_app", "app": "Notes"})
+        if dcs == permissions.DENY:
+            return "Zamítnuto: " + why
+        nazev = " ".join(str(nazev or "").split())[:120] or "Tvor – sběr"
+        odkazy = [u for u in (odkazy or []) if isinstance(u, str) and re.match(r"^https?://\S+$", u.strip())][:12]
+        telo = "%s\n\n%s" % (nazev, str(text or "").strip()[:6000])
+        if odkazy:
+            telo += "\n\nOdkazy:\n" + "\n".join("• " + u.strip() for u in odkazy)
+        telo += "\n\n— Tvor, " + time.strftime("%-d. %-m. %Y %H:%M")
+        env = dict(os.environ, LANG="en_US.UTF-8", LC_ALL="en_US.UTF-8")
+        try:
+            d = D.get_desktop()
+            pred = d.frontmost_app()
+            stara = subprocess.run(["pbpaste"], capture_output=True, text=True, timeout=5, env=env).stdout
+        except Exception as e:
+            return "Chyba: Poznámky teď nejdou (%s)." % str(e)[:160]
+        self.say("Zapisuju do Poznámek")
+        try:
+            err = d.open_app("Notes")
+            if err:
+                return "Chyba: Poznámky se neotevřely (%s)." % err
+            for _ in range(10):                          # až budou Poznámky opravdu vepředu (klávesy půjdou tam)
+                time.sleep(0.3)
+                fa = d.frontmost_app() or {}
+                if fa.get("bundle_id") == "com.apple.Notes":
+                    break
+            else:
+                return "Chyba: Poznámky se nedostaly dopředu – nic jsem nepsal."
+            self.check_quit()
+            d.key("cmd+n")
+            time.sleep(0.6)
+            subprocess.run(["pbcopy"], input=telo, text=True, timeout=5, env=env)
+            d.key("cmd+v")
+            time.sleep(0.8)
+            d.key("cmd+w")                               # okno Poznámek zavřít – poznámka zůstává uložená
+        finally:
+            try:
+                subprocess.run(["pbcopy"], input=stara or "", text=True, timeout=5, env=env)   # schránka majitele zpátky
+            except Exception:
+                pass
+        zavreno = False
+        if zavrit_safari and getattr(self, "sf", None) is not None and hasattr(self.sf, "zavri"):
+            try:
+                zavreno = bool(self.sf.zavri())
+            except Exception:
+                zavreno = False
+        try:
+            if pred and pred.get("bundle_id") not in ("com.apple.Notes", "com.apple.Safari" if zavreno else ""):
+                d.activate(pred)
+        except Exception:
+            pass
+        try:
+            self.overlay.send("absorb")                  # „sklidil“: Tvor si úlovek vcucne
+        except Exception:
+            pass
+        self.tree.add("[green]📝 Poznámky: %s[/]" % nazev[:60])
+        return "Zapsáno do Poznámek: „%s“%s.%s" % (nazev, " s %d odkazy" % len(odkazy) if odkazy else "",
+                                                 " Své okno Safari jsem zavřel." if zavreno else "")
+
     # ---------- dotaz majiteli ----------
     def confirm(self, question):
         """„Smí tvor …?“ – panel (Ano/Ne, nekrade fokus), bez panelu systémový dialog (jen macOS)."""
@@ -4577,6 +4667,11 @@ def _run_task(client, spider, task, history=None, extra=None):
                             spider.mood("focused")
                         elif name == "find_files":
                             out = spider.find_files(str(args.get("query", "")), args.get("folder"))
+                        elif name == "zapis_poznamku":
+                            out = spider.zapis_poznamku(args.get("nazev"), args.get("text"),
+                                                        args.get("odkazy") if isinstance(args.get("odkazy"), list) else (),
+                                                        zavrit_safari=args.get("zavrit_safari", True) is not False)
+                            did_work = True
                         elif name == "use_computer":
                             out = spider.use_computer(client, str(args.get("task", "")))
                             did_work = True

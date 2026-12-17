@@ -2949,7 +2949,7 @@ class SpiderSim:
                 xs += [fx - 46 * s, fx + 46 * s]
                 ys += [fy - 46 * s, fy + 46 * s]
         if trophy:
-            xs += [trophy[0] - 8 * s, trophy[0] + 70 * s]
+            xs += [trophy[0] - 8 * s, trophy[0] + 140 * s]   # štos + štítek „N úlovků dnes“
             ys += [trophy[1] - (TROPHY_SHOWN * 6.0 + 20) * s, trophy[1] + 8 * s]
         for (tx, ty, tr, _a, trail) in tosses:
             rr = tr * 3.4 + 2 * s                     # the glow around the droplet
@@ -3603,10 +3603,21 @@ def soul_ops(geo):
                             ((0.0, W + (round(0.6 * fl, 2),)), (1.0, W + (0.0,)))))
             ops.append(("line", [(xx, yy), (xx + 22.0 * s, yy)], 5.2 * s, K + (0.55,)))
             ops.append(("line", [(xx, yy), (xx + 22.0 * s, yy)], 3.4 * s, W + (round(a, 2),)))
-        tx, ty = x + 30.0 * s, y - 12.0 * s
-        _seg_text(ops, str(int(n)), tx, ty, 12.0 * s, K + (0.6,), 3.6 * s)
-        _seg_text(ops, str(int(n)), tx, ty, 12.0 * s, W + (0.97,), 1.8 * s)
+        # číslo samo nic neřeklo („≡ 4“): štítek říká, co to je – kolik věcí Tvor dnes udělal na sítích
+        label = trophy_label(n)
+        lw, lh = (len(label) * 5.9 + 12.0) * s, 15.0 * s
+        lx, ly = x + 28.0 * s, y - 6.0 * s - lh
+        box = [(lx, ly), (lx + lw, ly), (lx + lw, ly + lh), (lx, ly + lh)]
+        ops.append(("poly", box, K + (0.82,)))
+        ops.append(("line", box + [box[0]], 1.0 * s, W + (0.55,)))
+        ops.append(("text", lx + lw / 2.0, ly + lh / 2.0, 9.5 * s, label, W + (0.97,)))
     return ops
+
+
+def trophy_label(n):
+    """Štítek u štosu dnešní práce: „1 úlovek dnes“, „3 úlovky dnes“, „7 úlovků dnes“."""
+    n = int(n)
+    return "%d %s dnes" % (n, "úlovek" if n == 1 else ("úlovky" if 2 <= n <= 4 else "úlovků"))
 
 
 def highlight_ops(geo, rgb):
