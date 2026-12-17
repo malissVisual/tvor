@@ -692,6 +692,14 @@ class Karta:
                 pass
         return tuple(float(v) for v in (self.rect0 or (460, 80, 940, 700)))
 
+    def dopredu(self):
+        """Okno klona dopředu (Chrome ho zvedne nad ostatní okna), ať je na monitoru vidět, co klon dělá."""
+        try:
+            self.s.call("Page.bringToFront", timeout=10)
+            return True
+        except CDPError:
+            return False
+
     def posad(self, rect):
         """Okno do dlaždice klona."""
         self.rect0 = tuple(int(v) for v in rect)

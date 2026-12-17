@@ -5268,12 +5268,14 @@ class App:
                     ox = oy = 0.0
                 ov.send("kurzor", x=round(ox + x, 1), y=round(oy + y, 1), ms=int(ms), akce=akce)
             karta.na_kurzor = kurzor
+            karta.dopredu()                        # okno klona nad ostatní okna – vidět, ne schované vzadu
             sp.sf = karta
         else:
             sp.sf = SF.Safari(rect=klon.rect)
         sp._wrap_wait(sp.sf)
         klon.na_stav = lambda k, ov=ov: ov.send("klon", stav=k.stav)
-        ov.send("klon", name=klon.jmeno, rect=list(klon.rect), stav="prihlasit" if klon.prihlasit else "premysli")
+        ov.send("klon", name=klon.jmeno, rect=list(klon.rect), stav="prihlasit" if klon.prihlasit else "premysli",
+                prohlizec=klon.prohlizec)
         return sp
 
     def _klon_cekej_prihlaseni(self, klon, chrome):
