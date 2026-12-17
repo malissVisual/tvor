@@ -1208,6 +1208,44 @@ class MacDesktop:
         finally:
             self.m.release(*hold)
 
+    AX_STISK = ("AXButton", "AXMenuItem", "AXMenuBarItem", "AXCheckBox", "AXRadioButton", "AXPopUpButton",
+                "AXMenuButton", "AXLink", "AXDisclosureTriangle", "AXTab")
+
+    def ax_press_at(self, x, y):
+        """Klik BEZ MYŠI: prvek v bodě (nebo jeho rodič) je tlačítko / položka menu / zaškrtávátko… → stiskne ho
+        přes Zpřístupnění (AXPress).  Kurzor majitele se nehne.  → popisek (str) | None (tohle nejde, klikni myší)."""
+        w = self.window_at(x, y)
+        root = self._app_element(w["pid"]) if w else None
+        if not root:
+            return None
+        out = ctypes.c_void_p()
+        try:
+            if self.m.ax.AXUIElementCopyElementAtPosition(root, ctypes.c_float(x), ctypes.c_float(y),
+                                                          ctypes.byref(out)) != 0 or not out.value:
+                return None
+            el, hold = out.value, [out.value]
+            try:
+                for _ in range(4):
+                    role = self._ax_str(el, "AXRole") or ""
+                    if role in self.AX_STISK:
+                        lab = (self._ax_str(el, "AXTitle") or self._ax_str(el, "AXDescription")
+                               or self._ax_str(el, "AXValue") or role[2:])
+                        if self.m.ax.AXUIElementPerformAction(el, self.m.cfstr("AXPress")) == 0:
+                            return " ".join(str(lab).split())[:80] or role[2:]
+                        return None
+                    if role in ("AXWindow", "AXApplication", "AXWebArea", "AXScrollArea"):
+                        return None
+                    p = self._ax_copy(el, "AXParent")
+                    if not p:
+                        return None
+                    hold.append(p)
+                    el = p
+                return None
+            finally:
+                self.m.release(*hold)
+        finally:
+            self.m.release(root)
+
     def snap_to_control(self, x, y, radius=14.0):
         """Klik „vedle“: když v (x, y) není tlačítko/odkaz/pole, ale kousek vedle ano, vrátí střed toho prvku.
         → (x, y, info | None, posun v bodech); info["frame"] = rámeček prvku (x, y, w, h v bodech).

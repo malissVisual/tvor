@@ -347,3 +347,43 @@ if __name__ == "__main__":
                 print("FAIL", name, repr(e)[:300])
     print("\n%d chyb" % fails)
     sys.exit(1 if fails else 0)
+
+
+def test_ax_klik_bez_mysi():
+    """Trénink v aplikaci Macu: tlačítko se stiskne přes Zpřístupnění, myš se nehne a o myš se Tvor neřekne."""
+    D.OWNER_INPUT[0] = 0.0
+
+    class AxDesk(Desk):
+        def __init__(self, umi):
+            super().__init__(front=CALC)
+            self.umi, self.ax = umi, []
+
+        def app_at(self, x, y): return dict(CALC, window_title="Kalkulačka")
+        def windows(self): return [{"pid": 11, "bounds": (0, 0, 1920, 1080), "layer": 0, "alpha": 1.0}]
+
+        def ax_press_at(self, x, y):
+            self.ax.append((round(x), round(y)))
+            return "7" if self.umi else None
+
+    CALC = {"name": "Kalkulačka", "bundle_id": "com.apple.calculator", "pid": 11}
+    for umi in (True, False):
+        desk = AxDesk(umi)
+        pol = P.Policy(dict(P.FACTORY, computer_control=True, typing=True, see_screen=True, confirm="never"))
+        ex = CA.Executor(pol, desktop=desk, visual_cb=lambda *a, **k: None, sleep=lambda t: None,
+                         stop_event=CA.threading.Event())
+        ex.refresh_geometry()
+        ex.ceka_na_mys = True
+        ex.desktop_ax = True
+        chtel = []
+        ex.chci_mys_cb = lambda: chtel.append(1)
+        ex._mys_svoleno = lambda: True
+        ex.execute({"action": "left_click", "coordinate": _xy(ex, 600, 500)}, screenshot_after=False)
+        if umi:
+            assert desk.ax and not desk.clicks and not chtel and ex.ax_kliky == 1, (desk.ax, desk.clicks, chtel)
+        else:
+            assert desk.ax and desk.clicks and chtel, (desk.ax, desk.clicks, chtel)
+
+
+if __name__ == "__main__" and "test_ax_klik_bez_mysi" not in globals().get("_SPUSTENO", ()):
+    test_ax_klik_bez_mysi()
+    print("ax klik OK")

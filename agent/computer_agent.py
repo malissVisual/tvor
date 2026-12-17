@@ -551,6 +551,9 @@ class Executor:
             return 0.0, 0.0
 
     ceka_na_mys = True                    # skutečná myš majitele: sáhnout na ni jen se svolením (klik na Tvora)
+    desktop_ax = False                    # klikat bez myši přes Zpřístupnění, kde to jde (aplikace Macu v tréninku)
+    ax_kliky = 0
+    chci_mys_cb = None                    # chci_mys_cb() – myš je opravdu potřeba (overlay ji smí vzít)
     mys_cb = None                         # mys_cb(text) – hláška majiteli, že Tvor čeká na myš
 
     @staticmethod
@@ -568,7 +571,15 @@ class Executor:
 
     def _cekej_na_mys(self):
         """Před klikem nebo psaním: majitel musí Tvorovi myš dát (klik na něj → za 3 s).  Do té doby čeká."""
-        if not self.ceka_na_mys or self._mys_svoleno():
+        if not self.ceka_na_mys:
+            return
+        if self.chci_mys_cb is not None:          # až teď (AX klik nešel) smí overlay myš vzít
+            try:
+                self.chci_mys_cb()
+            except Exception:
+                pass
+            time.sleep(1.2)                       # overlay čte příznak jednou za 1 s
+        if self._mys_svoleno():
             return
         if self.mys_cb is not None:
             try:
@@ -820,8 +831,11 @@ class Executor:
         if kind == "move" and self._safe(lambda: d._left_down):
             kind = "drag"                                # pohyb s drženým tlačítkem = tažení
         front = self._safe(d.frontmost_app)
+        ax_klik = self._ax_klik = (AX_KLIK and name == "left_click" and not mods and pt is not None
+                                   and self.desktop_ax and getattr(d, "ax_press_at", None) is not None)
         if kind not in P.OBSERVE:
-            self._cekej_na_mys()                         # myš jen se svolením majitele (klik na Tvora)
+            if not ax_klik:
+                self._cekej_na_mys()                     # myš jen se svolením majitele (klik na Tvora)
             self._owner_check()                          # majitel pracuje → hned konec (režim uhni majiteli)
             guard = self._target_guard(kind, front, p0, end)
             if guard is not None:
@@ -964,7 +978,15 @@ class Executor:
         if name in ("left_click", "right_click", "middle_click", "double_click", "triple_click"):
             button = {"right_click": "right", "middle_click": "middle"}.get(name, "left")
             count = {"double_click": 2, "triple_click": 3}.get(name, 1)
-            d.click(pt[0], pt[1], button=button, count=count, mods=mods)
+            ax_klik = getattr(self, "_ax_klik", False)
+            lab = self._safe(d.ax_press_at, pt[0], pt[1]) if ax_klik else None
+            if lab:
+                self.ax_kliky += 1                       # stisk přes Zpřístupnění: kurzor majitele se nehnul
+                self.settle_wait(0.4, min_s=0.15)
+            else:
+                if ax_klik:
+                    self._cekej_na_mys()                 # tohle bez myši nejde → teprve teď si o myš říct
+                d.click(pt[0], pt[1], button=button, count=count, mods=mods)
         elif name == "left_click_drag":
             d.drag(start[0], start[1], end[0], end[1], mods=mods, stop=stop)
         elif name == "mouse_move":
@@ -1209,6 +1231,7 @@ def _creator(client, mode):
 
 STEP_LOG = []          # časy kroků (model / akce) – pro měření rychlosti
 KROKY_LOG = "/tmp/tvor-kroky.log"
+AX_KLIK = os.getenv("TVOR_AX_KLIK", "1").strip().lower() not in ("0", "off", "ne", "false", "")
 WAIT_MAX_S = float(os.getenv("TVOR_WAIT_MAX_S", "2.5") or 2.5)   # nejdelší „počkej“ jednoho kroku
 KRUH_VAROVANI, KRUH_STOP = 3, 5     # kolikrát stejný krok v posledních 8 krocích → upozornit / skončit
 KRUH_TEXT = ("POZOR: opakuješ pořád stejné akce a nic se tím nemění. Podívej se na snímek: když je cíl už splněný "
