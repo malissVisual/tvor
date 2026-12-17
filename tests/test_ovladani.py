@@ -358,5 +358,10 @@ ok(not _AG.mac_aplikace("najdi otevírací dobu nejbližší pošty v Praze 1 a 
 ok("bez_tazeni = True" in open(_AG.__file__, encoding="utf-8").read() and "aktualni" in _PK.OTEVRI_TOOL["description"],
    "trénink: žádné tažení v aplikacích, adresa vlastního okna přes otevri_adresu aktualni")
 
+import permissions as _PM
+ok(not _PM.BANK_RX.search(_PM.fold("Kolik kroků denně ujít? | Fitnessrevolution.cz"))
+   and _PM.BANK_RX.search(_PM.fold("Revolut – Přihlášení")) and _PM.BANK_RX.search(_PM.fold("app.revolut.com")),
+   "bankovnictví: „Fitnessrevolution“ není Revolut, skutečný Revolut pořád ano")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
