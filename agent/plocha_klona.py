@@ -42,7 +42,7 @@ SYSTEM_VLASTNI_OKNO = ("\n\nPRACUJEŠ VE SVÉM VLASTNÍM OKNĚ CHROME: klikáš 
                        "Snímek ukazuje jen obsah tvého okna – adresní řádek ani záložky NEMÁŠ (super+l, super+n, super+t "
                        "nefungují, nehledej je). Celou adresu stránky zjistíš otevri_adresu s url „aktualni“. Na jinou stránku jdi "
                        "nástrojem otevri_adresu (např. https://www.google.com/search?q=…), pak se proklikávej jako "
-                       "člověk. Jiné aplikace ani okna neotvírej. Tvor (pavouk) na snímcích tvého okna NENÍ – sedí venku na "
+                       "člověk. Má-li stránka vlastní vyhledávací pole, použij ho (klik, dotaz, Enter) i bez slova „vyhledej“ v zadání. Jiné aplikace ani okna neotvírej. Tvor (pavouk) na snímcích tvého okna NENÍ – sedí venku na "
                        "ploše a tvoje packa ťuká sama tam, kam klikneš. Nehledej ho, neptej se, kde je, a nepřesouvej "
                        "ho; když máš odpověď, rovnou skonči. Okna majitele (Finder, Safari…) nevidíš a nejsou tvoje věc – "
                        "nehledej je a nezavírej. Co sis otevřel a už nepotřebuješ (vyskakovací okno, panel, nabídku), hned zavři. "

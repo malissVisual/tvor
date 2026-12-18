@@ -117,6 +117,7 @@ COMPUTER_SETTLE = float(os.getenv("SPIDER_COMPUTER_SETTLE", "0.25"))    # s po a
 TOOL_NAMES_CS = {
     "web_search": "web_search (vyhledá na webu – dotaz napíšeš chapadly do vyhledávače)",
     "open_url": "open_url (otevře stránku a vrátí její text)",
+    "hledej_na_strance": "hledej_na_strance (hledá vyhledávacím polem otevřené stránky)",
     "read_pages": "read_pages (pomocní pavouci přečtou víc stránek najednou – rychlé)",
     "read_more": "read_more (dočte další část otevřené stránky)",
     "crawl": "crawl (proleze web do hloubky a uloží celé texty)",
@@ -149,6 +150,14 @@ TOOLS = [
         "name": "open_url",
         "description": "Otevře URL (ideálně z výsledků hledání) a vrátí čitelný text stránky.",
         "input_schema": {"type": "object", "properties": {"url": {"type": "string"}}, "required": ["url"]},
+    },
+    {
+        "name": "hledej_na_strance",
+        "description": ("Vyhledá dotaz vlastním vyhledávacím polem OTEVŘENÉ stránky (e-shop, katalog, akce, úřad…): "
+                        "chapadlo ťukne do pole, napíše dotaz, odešle a vrátí text výsledků a odkazy. Použij vždy, "
+                        "když hledaná věc je na tomhle webu a stránka má hledání – i když zadání slovo „vyhledej“ "
+                        "neobsahuje. Pak otevři správný výsledek přes open_url."),
+        "input_schema": {"type": "object", "properties": {"dotaz": {"type": "string"}}, "required": ["dotaz"]},
     },
     {
         "name": "read_pages",
@@ -345,7 +354,8 @@ def tools_for(policy=None):
     by = {t["name"]: t for t in TOOLS}
     out = []
     if pol.web:
-        out += [by["web_search"], by["read_pages"], by["open_url"], by["read_more"], by["crawl"], by["read_results"]]
+        out += [by["web_search"], by["read_pages"], by["open_url"], by["hledej_na_strance"], by["read_more"],
+                by["crawl"], by["read_results"]]
         out += [by["prepni_prvek"], by["najed_na_prvek"], by["nastav_hodnotu"]]
         out += [by["napis_text"], by["nahrad_slovo"]]
         if pol.files:                              # kopie pole = zápis souboru → jen s povolenými soubory
@@ -454,6 +464,9 @@ def system_for(policy=None):
                  "když odpověď znáš z hlavy – "
                  "ověř ji a doplň čerstvými zdroji. HNED a bez nástrojů odpověz jen na pozdrav, poděkování, "
                  "krátkou konverzaci nebo otázku o sobě.")
+        s.append("Je-li hledaná věc na webu, který máš otevřený (e-shop, katalog, akce, úřad), a ten web má vlastní "
+                 "vyhledávací pole, použij hledej_na_strance a pak otevři správný výsledek – i když zadání slovo "
+                 "„vyhledej“ vůbec neobsahuje. Úkol kvůli chybějícímu slovu nikdy nevzdávej.")
         s.append("Když je stránek víc, rozdělí je matka mezi malé pomocné pavouky – každý čte ve svém okně "
                  "a okna jsou srovnaná na ploše, aby všechno bylo vidět.")
         s.append("web_search sám 3 výsledky viditelně přečte a jejich texty ti vrátí v poli „read“ – pracuj s nimi. "
@@ -1250,8 +1263,15 @@ SEARCH_FIELD_JS = r"""() => {
   const vis = e => { const r = e.getBoundingClientRect(); if (r.width < 30 || r.height < 10) return false;
     const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
   const sel = 'input[name="q"], textarea[name="q"], input[type="search"], [role="searchbox"], [role="combobox"]';
-  const e = [...document.querySelectorAll(sel)].find(e => /^(INPUT|TEXTAREA)$/.test(e.tagName) && !e.disabled
-    && !e.readOnly && !bad.has((e.type || '').toLowerCase()) && vis(e));
+  const ok = e => /^(INPUT|TEXTAREA)$/.test(e.tagName) && !e.disabled && !e.readOnly
+    && !bad.has((e.type || '').toLowerCase()) && (e.type || '').toLowerCase() !== 'password' && vis(e);
+  // vyhledávání přímo na stránce (ne vyhledávač): pole ve formuláři role=search nebo s popiskem „hledat / search“
+  const rx = /hled|search|query|dotaz|najd[iíe]|vyhled/i;
+  const popis = e => [e.name, e.id, e.placeholder, e.getAttribute('aria-label'), e.title,
+    (e.labels && e.labels[0] && e.labels[0].innerText) || ''].join(' ');
+  const e = [...document.querySelectorAll(sel)].find(ok)
+    || [...document.querySelectorAll('[role="search"] input, [role="search"] textarea, form[role="search"] input')].find(ok)
+    || [...document.querySelectorAll('input, textarea')].find(e => ok(e) && rx.test(popis(e)));
   if (!e) return null;
   e.setAttribute('data-spider-field', '1');
   const r = e.getBoundingClientRect();
@@ -4133,6 +4153,11 @@ class Spider:
         """Domovská stránka vyhledávače → chapadlo ťukne do pole → napíše dotaz → Enter. True = výsledky načteny."""
         k = kontakt.Kontakt("click")                       # generace na začátku akce: Stop → žádný klik ani úhoz
         self._goto(eng["home"])
+        return self._search_on_page(query, eng["name"], k)
+
+    def _search_on_page(self, query, kde, k=None):
+        """Na OTEVŘENÉ stránce: chapadlo ťukne do vyhledávacího pole → napíše dotaz → Enter. True = výsledky jsou."""
+        k = k or kontakt.Kontakt("click")
         r = self._js(SEARCH_FIELD_JS)
         if not r:
             return False
@@ -4177,10 +4202,41 @@ class Spider:
             console.print(f"[dim]Pole obsahuje {str(val)[:60]!r} místo dotazu – opravuji[/]")
             if not self._js(FIELD_SET_JS, query, False):
                 return False
-        self.events.append((time.monotonic(), "typed", eng["name"], self._js(FIELD_VALUE_JS)))
+        self.events.append((time.monotonic(), "typed", kde, self._js(FIELD_VALUE_JS)))
         if self._nahled_blok():
             return False
         return self._submit_search()
+
+    def hledej_na_strance(self, dotaz):
+        """Nástroj: vyhledávání PŘÍMO na otevřené stránce (e-shop, katalog, web akcí…) jejím vlastním polem."""
+        d, why = POLICY.check({"kind": "web"})
+        if d == permissions.DENY:
+            return f"Zamítnuto: {why}"
+        dotaz = " ".join(str(dotaz or "").split())[:200]
+        if not dotaz:
+            return "Chyba: napiš, co hledat (dotaz)."
+        if self.page is None or not (self.page.url or "").startswith("http"):
+            return "Žádná stránka není otevřená – nejdřív ji otevři (open_url), pak hledej na ní."
+        self.dismiss_cookies()
+        if not self._search_on_page(dotaz, host_of(self.page.url) or "stránka"):
+            return ("Na téhle stránce jsem vyhledávací pole nenašel nebo hledání nic nevrátilo – zkus odkaz na "
+                    "stránce (open_url), nebo web_search.")
+        self._js(POPUP_JS, None, None)
+        text = (self._js(TEXT_JS, None, "") or "").strip()
+        try:
+            title = self.page.title()
+        except Exception:
+            title = ""
+        self.say(f"Výsledky hledání: {dotaz[:60]}")
+        try:
+            links = self._js("""() => [...document.querySelectorAll('a[href]')].filter(a => {
+                const r = a.getBoundingClientRect(); return r.width > 0 && r.height > 0; })
+                .slice(0, 40).map(a => ({t: (a.innerText || '').trim().slice(0, 80), u: a.href}))""", None, []) or []
+        except Exception:
+            links = []
+        odkazy = "\n".join(f"- {l['t']}: {l['u']}" for l in links if l.get("t") and l.get("u"))
+        return (f"HLEDÁNO NA STRÁNCE: {dotaz}\nTITLE: {title}\nURL: {self.page.url}\n\n{text[:7000]}"
+                + (f"\n\nODKAZY:\n{odkazy}" if odkazy else ""))
 
     def _caret_screen(self):
         """Skutečná poloha textového kurzoru v poli na obrazovce: (x, y, pravý okraj textu) nebo None."""
@@ -5960,6 +6016,8 @@ def _run_task(client, spider, task, history=None, extra=None):
                         elif name == "open_url":
                             visited.append(args.get("url", ""))
                             out = spider.open(str(args.get("url", "")))
+                        elif name == "hledej_na_strance":
+                            out = spider.hledej_na_strance(args.get("dotaz", ""))
                         elif name == "read_pages":
                             urls = args.get("urls") if isinstance(args.get("urls"), list) else []
                             urls, odmitnute = [str(u) for u in urls], []
