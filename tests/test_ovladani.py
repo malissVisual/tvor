@@ -363,5 +363,10 @@ ok(not _PM.BANK_RX.search(_PM.fold("Kolik kroků denně ujít? | Fitnessrevoluti
    and _PM.BANK_RX.search(_PM.fold("Revolut – Přihlášení")) and _PM.BANK_RX.search(_PM.fold("app.revolut.com")),
    "bankovnictví: „Fitnessrevolution“ není Revolut, skutečný Revolut pořád ano")
 
+_Z = _PK.PlochaKarty.zkratka_ok
+ok(_Z("cmd+a") and _Z("cmd+f") and _Z("Page_Down") and _Z("shift+Tab") and not _Z("cmd+shift+r")
+   and not _Z("cmd+Up") and not _Z("cmd+l") and not _Z("ctrl+alt+x"),
+   "vlastní okno: jen bezpečné zkratky (Cmd+Shift+R a spol. propadaly do systému)")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
