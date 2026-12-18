@@ -62,6 +62,8 @@ import pruvodce as PV  # noqa: E402
 import safari as SF  # noqa: E402
 import desktop as D  # noqa: E402
 import permissions  # noqa: E402
+import soubory  # noqa: E402
+import interakce  # noqa: E402
 try:                                    # vizuální vrstva (rámečky) je jen ozdoba – bez ní tvor pracuje dál
     from src import visual_agent as VA  # noqa: E402
 except Exception:                       # pragma: no cover
@@ -120,6 +122,11 @@ TOOL_NAMES_CS = {
     "list_apps": "list_apps (seznam nainstalovaných aplikací)",
     "open_app": "open_app (otevře aplikaci na Macu)",
     "find_files": "find_files (najde soubor/složku na Macu podle názvu a ukáže ji ve Finderu)",
+    "presun_soubor": "presun_soubor (přesune soubor do složky – kolizi nepřepíše, ověří součet a ukáže ho ve Finderu)",
+    "kopiruj_soubor": "kopiruj_soubor (zkopíruje soubor do složky – kolizi nepřepíše, ověří a ukáže ve Finderu)",
+    "prepni_prvek": "prepni_prvek (zapne/vypne přepínač či zaškrtávátko na stránce – nejdřív přečte stav)",
+    "najed_na_prvek": "najed_na_prvek (najede na prvek stránky a počká na popisek nebo podmenu, nekliká)",
+    "nastav_hodnotu": "nastav_hodnotu (nastaví posuvník, číslo nebo datum na stránce a ověří rozsah)",
     "zapis_poznamku": "zapis_poznamku (zapíše info a odkazy do Poznámek a po sobě zavře okna)",
     "use_computer": "use_computer (vidí obrazovku a ovládá myš a klávesnici jako člověk)",
     "ask_user": "ask_user (zeptá se majitele v okně a počká na odpověď)",
@@ -179,6 +186,54 @@ TOOLS = [
         "input_schema": {"type": "object", "properties": {
             "query": {"type": "string", "description": "část názvu souboru nebo složky"},
             "folder": {"type": "string"}}, "required": ["query"]},
+    },
+    {
+        "name": "presun_soubor",
+        "description": ("Přesune JEDEN soubor do složky na Macu (jako přesun ve Finderu). Ověří, že zdroj je skutečný "
+                        "soubor (ne zástupce ani nedokončené stažení), že cílová složka existuje, a když tam soubor "
+                        "se stejným názvem už je, NIC nepřepíše a vrátí „kolize“ (pak se zeptej majitele). Po přesunu "
+                        "ověří kontrolní součet a prázdné původní místo a výsledek ukáže ve Finderu. "
+                        "soubor: plná cesta (např. z find_files); cil: složka ('Dokumenty', '~/Projekty/X'…)."),
+        "input_schema": {"type": "object", "properties": {
+            "soubor": {"type": "string", "description": "plná cesta k souboru"},
+            "cil": {"type": "string", "description": "cílová složka"}}, "required": ["soubor", "cil"]},
+    },
+    {
+        "name": "kopiruj_soubor",
+        "description": ("Zkopíruje JEDEN soubor do složky na Macu (původní zůstane). Stejné kontroly jako "
+                        "presun_soubor: kolizi názvu nepřepíše (vrátí „kolize“), ověří kontrolní součet a kopii "
+                        "ukáže ve Finderu."),
+        "input_schema": {"type": "object", "properties": {
+            "soubor": {"type": "string", "description": "plná cesta k souboru"},
+            "cil": {"type": "string", "description": "cílová složka"}}, "required": ["soubor", "cil"]},
+    },
+    {
+        "name": "prepni_prvek",
+        "description": ("Na otevřené stránce zapne nebo vypne přepínač / zaškrtávátko. Nejdřív přečte stav: když už "
+                        "odpovídá, nic nedělá; jinak ťukne JEDNOU a ověří novou hodnotu. Při nejasném stavu nepřepíná. "
+                        "prvek: CSS selektor nebo viditelný popisek (např. „Souhlasím s podmínkami“)."),
+        "input_schema": {"type": "object", "properties": {
+            "prvek": {"type": "string"},
+            "zapnout": {"type": "boolean", "description": "true = zapnout / zaškrtnout, false = vypnout"}},
+            "required": ["prvek", "zapnout"]},
+    },
+    {
+        "name": "najed_na_prvek",
+        "description": ("Na otevřené stránce najede kurzorem na prvek (menu, ikonka s nápovědou) a počká na skutečný "
+                        "popisek nebo podmenu; vrátí jeho text. NEkliká – když se nic neukáže, rozhodni další krok. "
+                        "cekej_na: text, který čekáš (nepovinné)."),
+        "input_schema": {"type": "object", "properties": {
+            "prvek": {"type": "string"}, "cekej_na": {"type": "string"}}, "required": ["prvek"]},
+    },
+    {
+        "name": "nastav_hodnotu",
+        "description": ("Na otevřené stránce nastaví posuvník, číselné pole nebo datum jedním krokem a ověří výsledek. "
+                        "Hodnotu mimo rozsah (min/max pole nebo zadané) odmítne. Datum ve formátu ISO (2026-12-24, "
+                        "s časem 2026-12-24T18:30); má-li časové pásmo, uveď pasmo stránky (Europe/Prague)."),
+        "input_schema": {"type": "object", "properties": {
+            "prvek": {"type": "string"}, "hodnota": {"type": "string"},
+            "min": {"type": "string"}, "max": {"type": "string"},
+            "jednotka": {"type": "string"}, "pasmo": {"type": "string"}}, "required": ["prvek", "hodnota"]},
     },
     {
         "name": "zapis_poznamku",
@@ -254,10 +309,12 @@ def tools_for(policy=None):
     out = []
     if pol.web:
         out += [by["web_search"], by["read_pages"], by["open_url"], by["read_more"], by["crawl"], by["read_results"]]
+        out += [by["prepni_prvek"], by["najed_na_prvek"], by["nastav_hodnotu"]]
     if pol.open_apps:
         out += [by["list_apps"], by["open_app"]]
     if pol.files:
         out.append(by["find_files"])
+        out += [by["presun_soubor"], by["kopiruj_soubor"]]
     if pol.can_see:
         out.append(USE_COMPUTER_TOOL)
     if pol.open_apps and getattr(pol, "computer_control", False):
@@ -460,6 +517,9 @@ def reload_policy(force=False):
             POLICY._read(create=False)
     except Exception as e:
         console.print(f"[yellow]Nastavení nejde načíst: {e}[/]")
+
+
+NOCNI_PLAN = "__nocni_plan__"   # vnitřní úkol plánovače noční směny (z _idle_tick)
 
 
 STOP = threading.Event()        # Ctrl+C / SIGTERM / SIGHUP → slušně skončit (kontroluje se ve smyčkách)
@@ -891,8 +951,8 @@ CHALLENGE_JS = r"""() => !!(document.querySelector('.anomaly-modal, #challenge-f
   || /captcha|unusual traffic|anomaly|are you a robot|not a robot/i.test((document.body && document.body.innerText || '').slice(0, 3000)))"""
 
 COOKIE_JS = r"""(consentFrame) => {
-  // Cookie / souhlasové okno: kliknout na „přijmout vše“ (majitel to tak chce – ať se jede dál), jinak na
-  // cokoli, co okno zavře. Vrací popis kliknutého tlačítka, nebo null.
+  // Cookie / souhlasové okno: volitelné cookies ODMÍTNOUT (zadání TVOR-JEDNO-ZADANI, oddíl 11: „u volitelných
+  // cookies preferuj Odmítnout“); když odmítnutí okno nenabízí, přijmout, a nakonec cokoli, co okno zavře. Vrací popis kliknutého tlačítka, nebo null.
   if (!document.documentElement) return null;
   const vis = e => { const r = e.getBoundingClientRect(); if (r.width <= 0 || r.height <= 0) return false;
     const s = getComputedStyle(e); return s.visibility !== 'hidden' && s.display !== 'none' && s.opacity !== '0'; };
@@ -902,15 +962,16 @@ COOKIE_JS = r"""(consentFrame) => {
     for (const el of roots[i].querySelectorAll('*')) { if (el.shadowRoot && !seen.has(el.shadowRoot)) { seen.add(el.shadowRoot); roots.push(el.shadowRoot); } }
   }
   const qa = sel => { const out = []; for (const r of roots) { try { out.push(...r.querySelectorAll(sel)); } catch (err) {} } return out; };
-  const known = ['button[data-testid="cw-button-agree-with-ads"]', '#onetrust-accept-btn-handler', '#accept-recommended-btn-handler',
+  const known = ['#bnp_btn_reject', '#onetrust-reject-all-handler', '#CybotCookiebotDialogBodyButtonDecline',
+    '[data-testid="uc-deny-all-button"]', '.fc-cta-do-not-consent', '#didomi-notice-disagree-button',
+    'button[data-testid="cw-button-agree-with-ads"]', '#onetrust-accept-btn-handler', '#accept-recommended-btn-handler',
     '#CybotCookiebotDialogBodyLevelButtonLevelOptinAllowAll', '#CybotCookiebotDialogBodyButtonAccept',
     '[data-testid="uc-accept-all-button"]', '.fc-cta-consent', '#didomi-notice-agree-button', '#bnp_btn_accept',
     'button#L2AGLb', '.cmpboxbtnyes', '#cmpwelcomebtnyes', '.qc-cmp2-summary-buttons button[mode="primary"]',
     '.sp_choice_type_11', '#cookiescript_accept', '.cc-allow', '.cc-accept', '.cky-btn-accept',
     '#wt-cli-accept-all-btn', '#truste-consent-button', '.osano-cm-accept-all', '#hs-eu-confirmation-button',
     '.iubenda-cs-accept-btn', '[data-cli_action="accept_all"]', '[data-cookiebanner="accept_button"]',
-    '#bnp_btn_reject', '#onetrust-reject-all-handler', '#CybotCookiebotDialogBodyButtonDecline',
-    '[data-testid="uc-deny-all-button"]', '.fc-cta-do-not-consent', '#didomi-notice-disagree-button'];
+];
   for (const s of known) { const e = qa(s).find(vis) || null;
     if (e && vis(e)) { e.click(); return s; } }
   const txt = e => (e.innerText || e.value || e.getAttribute('aria-label') || '').trim().toLowerCase().replace(/\s+/g, ' ');
@@ -934,8 +995,8 @@ COOKIE_JS = r"""(consentFrame) => {
     'accept all', 'allow all', 'accept & continue', 'accept and continue', 'agree and continue', 'i agree', 'agree',
     'accept', 'allow', 'got it', 'i understand', 'alle akzeptieren', 'akzeptieren', 'zustimmen', 'ok', 'pokračovat', 'continue'];
   const reject = ['odmítnout vše', 'odmítnout', 'reject all', 'reject', 'decline all', 'decline', 'nesouhlasím',
-    'pouze nezbytné', 'jen nezbytné', 'only necessary', 'necessary only', 'alle ablehnen', 'ablehnen', 'zavřít', 'close'];
-  for (const w of accept.concat(reject)) {
+    'pouze nezbytné', 'jen nezbytné', 'only necessary', 'necessary only', 'alle ablehnen', 'ablehnen'];
+  for (const w of reject.concat(accept, ['zavřít', 'close'])) {
     const b = btns.find(b => { const t = txt(b); return (t === w || (t.length < 34 && t.startsWith(w))) && inConsent(b); });
     if (b) { const t = txt(b); b.click(); return t; }
   }
@@ -3720,6 +3781,9 @@ class Spider:
         """Enter ve vyhledávacím poli → počkat na novou stránku (i POST formulář DDG, kde se URL nemění)."""
         page = self.page
         self._js("() => { window.__spiderSubmit = 1; }")
+        delka0 = self._js("() => (document.body && document.body.innerText || '').length", None, None)
+        url0 = page.url
+        stejne = 0                                # výsledky vykreslené na místě (bez navigace): DOM se změní
         try:
             page.keyboard.press("Enter")
         except Exception as e:
@@ -3737,6 +3801,13 @@ class Spider:
                 pending = True                    # právě se naviguje (kontext stránky zanikl)
             if not pending:
                 break
+            if delka0 is not None and time.monotonic() > deadline - SUBMIT_WAIT + 0.4:
+                delka = self._js("() => (document.body && document.body.innerText || '').length", None, None)
+                zmena = delka is not None and (abs(delka - delka0) > 40 or page.url != url0)
+                stejne = stejne + 1 if zmena else 0
+                if stejne >= 2:                   # stránka se po Enter změnila a drží → výsledky jsou tu
+                    self.after_nav()
+                    return True
             if time.monotonic() > deadline:
                 return False
             try:
@@ -3806,6 +3877,11 @@ class Spider:
         self.say(f"Čtu: {title[:80] or url[:80]}")
         self._read_visually()
         doc = self.crawler.read(self.page.url or url)          # celý text, žádný strop
+        try:                                                    # obsah doplněný JavaScriptem: číst, co je VIDĚT
+            if self.crawler.prefer_rendered(doc["url"], self._js(TEXT_JS, None, "") or raw):
+                doc = self.crawler.read(doc["url"])
+        except Exception:
+            pass
         (self._last_search or self.tree).add(f"[green]📄 {doc['title'][:70] or url}[/] [dim]{doc['url'][:70]}[/]")
         head = (f"TITLE: {doc['title']}\nURL: {doc['url']}\nCHARS: {doc['chars']}  "
                 f"CAST: {doc['chunk']}/{doc['chunks']}  (cely text: {doc['stored']})\n"
@@ -4030,6 +4106,91 @@ class Spider:
         more = f"\n… a dalších {len(hits) - 12}." if len(hits) > 12 else ""
         return (f"V {where} jsem našel {len(hits)} položek s „{query}“ v názvu. První jsem označil ve Finderu.\n"
                 + "\n".join(lines) + more)
+
+    # ---------- nástroje: přesun a kopie souboru (soubory.py) ----------
+    def presun_soubor(self, soubor, cil, kopie=False):
+        """Přesun / kopie jednoho souboru s kontrolou cesty, typu a kolize; výsledek ukáže ve Finderu."""
+        self.check_quit()
+        if not POLICY.files:
+            return "Zamítnuto: majitel tvorovi zakázal práci se soubory (Nastavení)."
+        home = os.path.expanduser("~")
+        zdroj = os.path.abspath(os.path.expanduser(str(soubor or "").strip().strip('"\'')))
+        if not any(zdroj.startswith(r.rstrip("/") + "/") for r in (home, "/Volumes")):
+            return "Zamítnuto: soubory přesouvám jen v tvé domovské složce a na připojených discích."
+        slozka, where = resolve_folder(cil)
+        if slozka is None or not str(cil or "").strip():
+            return "⚠️ " + (where if slozka is None else "Napiš cílovou složku.")
+        self.say(("Kopíruju " if kopie else "Přesouvám ") + os.path.basename(zdroj) + " do " + where)
+        op = soubory.kopie if kopie else soubory.presun
+        r = op(zdroj, slozka, stop=_stopping)
+        self.events.append((time.monotonic(), "kopie_souboru" if kopie else "presun_souboru", r["stav"]))
+        dlog("[soubory]", "kopie" if kopie else "přesun", r["stav"])
+        ukaz = r.get("cil") if r["stav"] == soubory.SPLNENO else (zdroj if os.path.lexists(zdroj) else None)
+        if ukaz and r["stav"] in (soubory.SPLNENO, soubory.KOLIZE):
+            o = soubory.odhal_ve_finderu(ukaz)
+            if o["stav"] == soubory.SPLNENO:
+                self._sniff(self._finder_rect(), [(0.5, 0.45)])
+            r["finder"] = o["stav"]
+        self.mood("happy" if r["stav"] == soubory.SPLNENO else "confused")
+        return json.dumps(r, ensure_ascii=False)
+
+    # ---------- nástroje: přepínač, najetí, hodnota na stránce (interakce.py) ----------
+    def _adapter_webu(self):
+        """Adaptér nad stránkou, se kterou web nástroje právě pracují: Playwright (Spider.page) má přednost,
+        jinak Tvorovo vlastní okno Chromu (cdp.Karta).  None = není otevřená žádná stránka."""
+        try:
+            if self.page is not None and not self.page.is_closed():
+                return interakce.AdapterPlaywright(self.page, brana=self._brana_web, stop=_stopping,
+                                                   pred_vstupem=self._synth)
+        except Exception:
+            pass
+        k = getattr(self, "_moje_karta", None)
+        if k is not None:
+            return interakce.AdapterKarta(k)
+        return None
+
+    def _web_interakce(self, prvek, akce):
+        self.check_quit()
+        if not POLICY.web:
+            return "Zamítnuto: majitel tvorovi zakázal web (Nastavení)."
+        prvek = str(prvek or "").strip()
+        if not prvek:
+            return "Chyba: napiš prvek (CSS selektor nebo viditelný popisek)."
+        a = self._adapter_webu()
+        if a is None:
+            return "Žádná stránka není otevřená – nejdřív ji otevři (open_url)."
+        try:
+            sel = a.najdi(prvek)
+        except Exception as e:
+            if isinstance(a, interakce.AdapterPlaywright) and self._closed(e):
+                raise BrowserClosed() from e
+            sel = None
+        if not sel:
+            return json.dumps({"stav": interakce.NEJASNE, "doteku": 0,
+                               "zprava": f"Prvek „{prvek[:80]}“ jsem na stránce nenašel – nic jsem nedělal."},
+                              ensure_ascii=False)
+        r = akce(a, sel)
+        self.events.append((time.monotonic(), "interakce", r.get("stav"), r.get("doteku")))
+        self.mood("happy" if r.get("stav") in (interakce.SPLNENO, interakce.BEZE_ZMENY) else "confused")
+        return json.dumps(r, ensure_ascii=False)
+
+    def prepni_prvek(self, prvek, zapnout):
+        if not isinstance(zapnout, bool):
+            return "Chyba: zapnout musí být true nebo false."
+        self.say(("Zapínám: " if zapnout else "Vypínám: ") + str(prvek)[:60])
+        return self._web_interakce(prvek, lambda a, sel: interakce.prepni(a, sel, zapnout))
+
+    def najed_na_prvek(self, prvek, cekej_na=None):
+        self.say("Najíždím na: " + str(prvek)[:60])
+        return self._web_interakce(prvek, lambda a, sel: interakce.najed(a, sel, cekej_na=cekej_na or None))
+
+    def nastav_hodnotu(self, prvek, hodnota, minimum=None, maximum=None, jednotka=None, pasmo=None):
+        if hodnota is None or str(hodnota).strip() == "":
+            return "Chyba: napiš hodnotu."
+        rozsah = (minimum, maximum) if (minimum not in (None, "") or maximum not in (None, "")) else None
+        self.say("Nastavuji " + str(prvek)[:50] + " na " + str(hodnota)[:30])
+        return self._web_interakce(prvek, lambda a, sel: interakce.nastav_hodnotu(
+            a, sel, str(hodnota), rozsah=rozsah, jednotka=jednotka or None, pasmo=pasmo or None))
 
     # ---------- nástroje: aplikace ----------
     def list_apps(self):
@@ -5285,6 +5446,20 @@ def _run_task(client, spider, task, history=None, extra=None):
                             spider.mood("focused")
                         elif name == "find_files":
                             out = spider.find_files(str(args.get("query", "")), args.get("folder"))
+                        elif name in ("presun_soubor", "kopiruj_soubor"):
+                            out = spider.presun_soubor(str(args.get("soubor", "")), str(args.get("cil", "")),
+                                                       kopie=name == "kopiruj_soubor")
+                            did_work = True
+                        elif name == "prepni_prvek":
+                            out = spider.prepni_prvek(str(args.get("prvek", "")), args.get("zapnout"))
+                            did_work = True
+                        elif name == "najed_na_prvek":
+                            out = spider.najed_na_prvek(str(args.get("prvek", "")), args.get("cekej_na"))
+                        elif name == "nastav_hodnotu":
+                            out = spider.nastav_hodnotu(str(args.get("prvek", "")), args.get("hodnota"),
+                                                        args.get("min"), args.get("max"), args.get("jednotka"),
+                                                        args.get("pasmo"))
+                            did_work = True
                         elif name == "zapis_poznamku":
                             out = spider.zapis_poznamku(args.get("nazev"), args.get("text"),
                                                         args.get("odkazy") if isinstance(args.get("odkazy"), list) else (),
@@ -5719,6 +5894,15 @@ class App:
         if getattr(self, "_ztlumeno", False):            # ✕ → Ztlumit: zapnutý, ale sám od sebe nic nedělá
             return
         self._aktualizace_tik()
+        # noční směna (nocni.py): jen když je zapnutá v Nastavení a je povolené okno; nejvýš 1 běh za okno
+        if (self.client is not None and not self.running and
+                time.monotonic() - getattr(self, "_nocni_tik", -1e9) >= 60.0):
+            self._nocni_tik = time.monotonic()
+            try:
+                if nocni.ma_bezet()[0]:
+                    self.overlay.inbox.put({"task": NOCNI_PLAN})
+            except Exception as e:
+                dlog("[nocni]", repr(e)[:200])
         # sám od sebe: po SAM_KAZDYCH_H hodinách klidu jedno sezení obchodníka (nápady, odpovědi, schválené zprávy)
         now = time.monotonic()
         if self.running or not hasattr(self, "_idle_since"):
@@ -6552,6 +6736,8 @@ class App:
                 kl = KL.prikaz(task)               # „klony“, „klony stop“, „klony zpráva“
                 soc = None if kl else socialni.prikaz(task)   # „sociální sítě“, „sítě stop“, „sítě kolo“, „sítě zpráva“
                 night = None if (soc or kl) else nocni.prikaz(task)   # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
+                if task == NOCNI_PLAN:             # plánovač z nečinnosti: noční směna v povoleném okně
+                    night = ("plan",)
                 uc = None if night else uceni.prikaz(task)      # „uč se“, „uč se 5“, „co ses naučil“, „uč se stop“
                 if uc:
                     night = uc
@@ -6584,6 +6770,11 @@ class App:
                 elif where:
                     self.answer = {"answer": self.spider.use_browser(where), "sources": []}
                     night = where
+                elif night == ("plan",):
+                    r = nocni.tik(self.client, self.spider, MODEL)
+                    self.answer = r if isinstance(r, dict) else {
+                        "answer": r if isinstance(r, str) else "Noční směna se teď nespustila (mimo okno, už běžela, "
+                                                              "nebo běží jiná).", "sources": []}
                 elif night:
                     self.answer = nocni.proved(night, self.client, self.spider, MODEL)
                 elif sale and sale[0] == "web":

@@ -1133,6 +1133,48 @@ class Karta:
         except Exception:
             pass
 
+    # --- přepínače, hodnoty, najetí (interakce.py) ----------------------------------------------------
+    def stav_prvku(self, selector):
+        """Stav prvku podle CSS selektoru: checked / aria-checked, aria-expanded, value, min, max, step, type,
+        disabled, jednotka.  None = prvek není nebo stav nejde přečíst."""
+        import interakce
+        try:
+            v = self.eval(interakce.STAV_JS % json.dumps(str(selector)), timeout=10)
+        except Zavreno:
+            raise
+        except CDPError:
+            return None
+        try:
+            return json.loads(v) if v else None
+        except (TypeError, ValueError):
+            return None
+
+    def najed(self, x, y, kontakt_=None):
+        """Najetí kurzorem (hover): mouseMoved obloukem až na (x, y) – jeden kontakt přes bránu, bez stisku.
+        Před pohybem se zapamatuje prvek v bodě a těsně před vstupem se ověří, že je pořád tam."""
+        k = self._kontakt("hover", kontakt_)
+        self._zivy(k.gen)
+        hlidat = self._cil_zapamatuj(x, y, k)
+
+        def jed():
+            self.presun(x, y, akce="hover", gen=k.gen)
+            self._mouse("mouseMoved", x, y, buttons=self.tlacitka, button="none")
+            return True
+        return self._brana(k, jed, over=(lambda: self._cil_over(x, y, k)) if hlidat else None)
+
+    def nastav_hodnotu(self, selector, hodnota, kontakt_=None):
+        """Hodnota pole (posuvník, číslo, datum) nativním setterem + události input/change – jeden kontakt přes
+        bránu.  → nová hodnota pole (text), None = nevydáno / prvek nejde nastavit."""
+        import interakce
+        k = self._kontakt("set_value", kontakt_)
+        self._zivy(k.gen)
+        sel = json.dumps(str(selector))
+
+        def over():
+            return True if self.stav_prvku(selector) else "Prvek zmizel – hodnotu jsem nenastavil."
+        return self._brana(k, lambda: self.eval(interakce.NASTAV_JS % (sel, json.dumps(str(hodnota))), timeout=10),
+                           over=over)
+
 
 _PRVEK_JS = r"""(function(x, y){
   let e = x < 0 ? document.activeElement : document.elementFromPoint(x, y);

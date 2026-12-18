@@ -20,15 +20,20 @@ Mění se takhle jediná věc – jedna HTML stránka v okně bez sítě.  Žád
 Příkazy (píšou se do doupěte jako úkol):  noční směna [počet kol] · nasadit · zahodit · vrátit · zpráva
 """
 import base64
+import contextlib
+import datetime
 import difflib
 import html as html_mod
+import json
 import os
 import re
 import shutil
 import subprocess
 import sys
+import threading
 import time
 import unicodedata
+import uuid
 
 import den_ui
 
@@ -638,6 +643,9 @@ class Smena:
             raise Konec("došel rozpočet (%s)" % tokeny_cs(self.tokeny))
         if time.monotonic() - self.t0 > MAX_HODIN * 3600:
             raise Konec("vypršel čas (%g h)" % MAX_HODIN)
+        do = getattr(self, "do_okna", None)            # plánovaný běh: konec povoleného nočního okna
+        if do is not None and time.time() >= do:
+            raise Konec("skončilo povolené noční okno")
 
     def stav(self, text):
         try:
@@ -1052,9 +1060,293 @@ def proved(cmd, client, spider, model):
     """Vykoná příkaz z prikaz().  → {"answer": text, "sources": []} jako běžný úkol."""
     name, arg = cmd
     if name == "smena":
-        return Smena(client, spider, model, kol=arg).run()
+        r = beh("smena", lambda: Smena(client, spider, model, kol=arg).run(), spusteni="prikaz")
+        if r is OBSAZENO:
+            return {"answer": "Noční směna už běží – druhou souběžně nespustím.", "sources": []}
+        return r
     fn = {"nasadit": nasadit, "zahodit": zahodit, "vratit": vratit, "zprava": posledni_zprava}[name]
     try:
-        return {"answer": fn(), "sources": []}
+        if name == "zprava":
+            return {"answer": fn(), "sources": []}
+        r = beh(name, fn, spusteni="prikaz")          # nasadit / zahodit / vrátit: evidence + ne během směny
+        if r is OBSAZENO:
+            return {"answer": "Teď běží noční směna – počkej, až doběhne (nebo ji zastav).", "sources": []}
+        return {"answer": r, "sources": []}
     except Exception as e:
         return {"answer": "⚠️ Nepovedlo se to: %s" % " ".join(str(e).split())[:200], "sources": []}
+
+
+# ---------------------------------------------------------------------------------------- plánovač
+# Trvalá evidence běhů (dilna/beh.jsonl), zámek proti souběhu (dilna/<práce>.lock s pid), povolené okno a žádné
+# dohánění: po probuzení / dlouhém vypnutí proběhne v aktuálním okně nejvýš JEDEN běh, zmeškaná okna se nedohánějí.
+# Stejný zámek drží i směna spuštěná příkazem a nasadit / zahodit / vrátit (nic se nepřepisuje pod běžící směnou).
+OBSAZENO = object()                         # beh() → práce už běží (zámek drží někdo jiný)
+VYCHOZI_OKNO = ("01:00", "06:00")
+ZAMEK_MAX_S = (MAX_HODIN + 1) * 3600        # zámek starší než nejdelší možná směna je po pádu (i když pid žije)
+_DRZIM = set()                              # zámky drží tenhle proces (kvůli vláknům se stejným pid)
+_DRZIM_LOCK = threading.Lock()
+_ZAMEK_PRACE = {"smena": "smena", "nasadit": "smena", "zahodit": "smena", "vratit": "smena"}
+
+
+def beh_path():
+    return P("dilna", "beh.jsonl")
+
+
+def _zamek_path(prace):
+    return P("dilna", "%s.lock" % _ZAMEK_PRACE.get(prace, re.sub(r"[^a-z0-9_-]", "", str(prace)) or "prace"))
+
+
+def _pid_zije(pid):
+    try:
+        pid = int(pid)
+    except (TypeError, ValueError):
+        return False
+    if pid <= 0:
+        return False
+    try:
+        os.kill(pid, 0)
+    except ProcessLookupError:
+        return False
+    except PermissionError:
+        return True
+    except OSError:
+        return False
+    return True
+
+
+def _cti_zamek(path):
+    try:
+        with open(path, encoding="utf-8") as f:
+            return json.loads(f.read() or "{}")
+    except (OSError, ValueError):
+        return None
+
+
+def _zamek_je_stary(path, info, now=None):
+    """Zámek po pádu: proces už neběží, nebo je zámek starší než nejdelší směna, nebo je rozbitý."""
+    now = time.time() if now is None else now
+    if not isinstance(info, dict):
+        try:                                       # rozbitý zámek: chvilku počkat (může se právě zapisovat)
+            return now - os.path.getmtime(path) > 5
+        except OSError:
+            return True
+    if info.get("pid") == os.getpid():
+        with _DRZIM_LOCK:
+            return path not in _DRZIM              # stejný pid, ale tenhle proces ho nedrží → zbyl po pádu
+    if not _pid_zije(info.get("pid")):
+        return True
+    return now - float(info.get("od") or 0) > ZAMEK_MAX_S
+
+
+def zamkni(prace, beh_id=""):
+    """Zamkne práci (O_EXCL).  Starý zámek po pádu uvolní.  → cesta k zámku | None (už běží)."""
+    path = _zamek_path(prace)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    for _ in range(3):
+        # zámek vznikne i s obsahem NARAZ (dočasný soubor + os.link): jinak by souběžný čekatel mohl přečíst
+        # ještě prázdný zámek, vzít ho za rozbitý („starý“) a smazat ho
+        tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"pid": os.getpid(), "prace": prace, "od": time.time(), "id": beh_id}))
+        try:
+            os.link(tmp, path)
+        except FileExistsError:
+            info = _cti_zamek(path)
+            if not _zamek_je_stary(path, info):
+                return None
+            try:
+                stale = path + ".stale-%d" % os.getpid()
+                os.replace(path, stale)            # atomicky: ze dvou čekatelů uvolní jen jeden
+                os.remove(stale)
+                zapis_beh({"id": (info or {}).get("id") or "", "udalost": "zamek-uvolnen", "prace": prace,
+                           "pid": (info or {}).get("pid"), "cas": time.time()})
+            except OSError:
+                pass
+            continue
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
+        with _DRZIM_LOCK:
+            _DRZIM.add(path)
+        return path
+    return None
+
+
+def odemkni(path):
+    with _DRZIM_LOCK:
+        _DRZIM.discard(path)
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
+def zapis_beh(rec):
+    """Jeden řádek do dilna/beh.jsonl (append – přežije pád i restart)."""
+    try:
+        path = beh_path()
+        os.makedirs(os.path.dirname(path), exist_ok=True)
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(json.dumps(rec, ensure_ascii=False) + "\n")
+            f.flush()
+            os.fsync(f.fileno())
+    except Exception:
+        pass
+
+
+def behy(prace=None):
+    """Evidence běhů: [{"id", "prace", "spusteni", "zacatek", "konec", "vysledek", "pid"}] od nejstaršího.
+    Běh bez konce, jehož proces už neběží, má vysledek „preruseno“ (pád / vypnutí uprostřed)."""
+    out, by = [], {}
+    try:
+        with open(beh_path(), encoding="utf-8") as f:
+            lines = f.readlines()
+    except OSError:
+        lines = []
+    for ln in lines:
+        try:
+            r = json.loads(ln)
+        except ValueError:
+            continue
+        if not isinstance(r, dict) or not r.get("id"):
+            continue
+        if r.get("udalost") == "zacatek":
+            d = {"id": r["id"], "prace": r.get("prace"), "spusteni": r.get("spusteni"), "zacatek": r.get("cas"),
+                 "konec": None, "vysledek": None, "pid": r.get("pid")}
+            by[r["id"]] = d
+            out.append(d)
+        elif r.get("udalost") == "konec" and r["id"] in by:
+            by[r["id"]].update(konec=r.get("cas"), vysledek=r.get("vysledek"), detail=r.get("detail", ""))
+    for d in out:
+        if d["konec"] is None and not (d.get("pid") == os.getpid() or _pid_zije(d.get("pid"))):
+            d["vysledek"] = "preruseno"
+    return [d for d in out if prace is None or d.get("prace") == prace]
+
+
+def _vysledek(r):
+    if isinstance(r, dict):
+        r = r.get("answer", "")
+    return " ".join(str(r or "").split())[:200]
+
+
+def beh(prace, fn, spusteni="prikaz", do_okna=None, cas=None):
+    """Spustí fn() jako evidovaný běh pod zámkem.  → výsledek fn | OBSAZENO (stejná práce už běží).
+    cas = čas začátku (epoch) – plánovač ho předá podle svých hodin; jinak teď."""
+    bid = uuid.uuid4().hex[:12]
+    zamek = zamkni(prace, bid)
+    if zamek is None:
+        zapis_beh({"id": bid, "udalost": "odmitnuto", "prace": prace, "spusteni": spusteni, "cas": time.time(),
+                   "duvod": "už běží"})
+        return OBSAZENO
+    t0 = time.time() if cas is None else float(cas)
+    zapis_beh({"id": bid, "udalost": "zacatek", "prace": prace, "spusteni": spusteni, "cas": t0,
+               "pid": os.getpid(), "do_okna": do_okna})
+    vysledek, detail = "chyba", ""
+    t1 = time.time()
+    try:
+        r = fn()
+        vysledek, detail = "ok", _vysledek(r)
+        return r
+    except BaseException as e:
+        vysledek = "zastaveno" if type(e).__name__ in STOP_NAMES else "chyba"
+        detail = "%s: %s" % (type(e).__name__, " ".join(str(e).split())[:160])
+        raise
+    finally:
+        zapis_beh({"id": bid, "udalost": "konec", "prace": prace, "cas": t0 + (time.time() - t1),
+                   "trvani_s": round(time.time() - t1, 2), "vysledek": vysledek,
+                   "detail": detail})
+        odemkni(zamek)
+
+
+# ------------------------------------------------------------------- povolené okno
+def _settings_path():
+    return P("settings.json")
+
+
+def nastaveni():
+    """→ (noční směna zapnutá?, (od, do) "HH:MM").  Ze settings.json (klíče „nocni_smena“, „nocni_okno“:
+    "01:00-06:00" nebo {"od", "do"}).  Bez nastavení: vypnuto a okno 1:00–6:00."""
+    try:
+        with open(_settings_path(), encoding="utf-8") as f:
+            st = json.load(f)
+    except (OSError, ValueError):
+        st = {}
+    if not isinstance(st, dict):
+        st = {}
+    zap = bool(st.get("nocni_smena", False))
+    ok = st.get("nocni_okno")
+    okno = VYCHOZI_OKNO
+    if isinstance(ok, str) and re.fullmatch(r"\s*\d{1,2}:\d{2}\s*[-–]\s*\d{1,2}:\d{2}\s*", ok):
+        a, b = re.split(r"[-–]", ok)
+        okno = (a.strip(), b.strip())
+    elif isinstance(ok, dict) and ok.get("od") and ok.get("do"):
+        okno = (str(ok["od"]), str(ok["do"]))
+    elif isinstance(ok, (list, tuple)) and len(ok) == 2:
+        okno = (str(ok[0]), str(ok[1]))
+    try:
+        for x in okno:
+            h, m = map(int, x.split(":"))
+            assert 0 <= h < 24 and 0 <= m < 60
+    except (ValueError, AssertionError):
+        okno = VYCHOZI_OKNO
+    return zap, okno
+
+
+def _hm(x):
+    h, m = map(int, x.split(":"))
+    return datetime.time(h, m)
+
+
+def aktualni_okno(now=None, okno=None):
+    """→ (začátek, konec) jako datetime, když `now` leží v povoleném okně, jinak None.  Okno smí přes půlnoc."""
+    now = now or datetime.datetime.now()
+    od, do = _hm((okno or nastaveni()[1])[0]), _hm((okno or nastaveni()[1])[1])
+    if od == do:
+        return None
+    t, den = now.time(), now.date()
+    if od < do:
+        if od <= t < do:
+            return datetime.datetime.combine(den, od), datetime.datetime.combine(den, do)
+        return None
+    if t >= od:                                    # např. 22:00–05:00, teď 23:30
+        return datetime.datetime.combine(den, od), datetime.datetime.combine(den + datetime.timedelta(days=1), do)
+    if t < do:                                     # teď 03:00 → okno začalo včera
+        return datetime.datetime.combine(den - datetime.timedelta(days=1), od), datetime.datetime.combine(den, do)
+    return None
+
+
+def ma_bezet(now=None):
+    """Má teď plánovač spustit noční směnu?  → (ano?, důvod, okno | None)."""
+    zap, okno = nastaveni()
+    if not zap:
+        return False, "noční směna je vypnutá", None
+    w = aktualni_okno(now, okno)
+    if w is None:
+        return False, "mimo povolené okno %s–%s" % okno, None
+    od_ts = time.mktime(w[0].timetuple())
+    for d in behy("smena"):
+        if d.get("spusteni") == "plan" and float(d.get("zacatek") or 0) >= od_ts:
+            return False, "v tomhle okně už běžela", w   # zmeškaná okna se nedohánějí, v okně nejvýš 1 běh
+    return True, "", w
+
+
+def tik(client=None, spider=None, model=None, now=None, spust=None):
+    """Plánovač (volat z nečinnosti agenta, třeba každou minutu): v povoleném okně spustí noční směnu nejvýš
+    jednou za okno; mimo okno, vypnutá nebo už běžící = nic.  spust() → výsledek (testy); jinak Smena(...).run().
+    → výsledek běhu | None (nic se nespustilo)."""
+    ano, _why, w = ma_bezet(now)
+    if not ano:
+        return None
+    konec = time.mktime(w[1].timetuple())
+    t0 = time.mktime((now or datetime.datetime.now()).timetuple())
+
+    def go():
+        if spust is not None:
+            return spust()
+        sm = Smena(client, spider, model)
+        sm.do_okna = konec
+        return sm.run()
+    r = beh("smena", go, spusteni="plan", do_okna=konec, cas=t0 if now is not None else None)
+    return None if r is OBSAZENO else r
