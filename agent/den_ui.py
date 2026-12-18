@@ -852,7 +852,7 @@ details.grp .site-ur:first-of-type{border-top:0}
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
-    <div class="pref" role="switch" tabindex="0" data-key="aktualizace" aria-checked="true"><span>Aktualizovat se sám<small>nová verze z GitHubu, když nic neděláš</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-key="aktualizace" aria-checked="true"><span>Aktualizovat se sám<small id="aktStav">nová verze z GitHubu, když nic neděláš</small></span><i class="sw"></i></div>
     </details>
   </section>
 
@@ -2153,11 +2153,21 @@ details.grp .site-ur:first-of-type{border-top:0}
     input.value = ''; say(''); grow(); render(); focusInput();
   }
 
+  // stav aktualizace (agent ho posílá v 'busy' jako m.aktualizace): text u přepínače „Aktualizovat se sám“
+  var AKT_VYCHOZI = 'nová verze z GitHubu, když nic neděláš';
+  function aktStav(t) {
+    var e = $('aktStav'); if (!e) return;
+    t = oneLine(String(t == null ? '' : t), 200);
+    e.textContent = t || AKT_VYCHOZI; e.title = t;
+    e.classList.toggle('akt-hlaseni', !!t);
+  }
+
   // ------------------------------------------------------------------ commands from the host
   function handle(m) {
     if (typeof m === 'string') { try { m = JSON.parse(m); } catch (e) { return false; } }
     if (!m || typeof m !== 'object') return false;
     try {
+      if (m.aktualizace != null) aktStav(m.aktualizace);
       switch (m.cmd) {
         case 'status': var st = oneLine(String(m.text == null ? '' : m.text).replace(/\*\*|__|`|^#+\s*/g, '').replace(/\s*[:：]\s*$/, ''), 300);
           var cut = st.search(/[a-zá-ž)][.!?](\s|$)/i); if (cut > 20 && cut < st.length - 2) st = st.slice(0, cut + 2);

@@ -32,7 +32,7 @@ class Ov:
         self.calls.append(("walk", {"x": x, "y": y}))
         return True
 
-    def click(self, x, y, on_tap=None, cmd="click"):
+    def click(self, x, y, on_tap=None, cmd="click", track=None):
         self.calls.append(("click", {"x": x, "y": y}))
         return on_tap() if on_tap else None
 
