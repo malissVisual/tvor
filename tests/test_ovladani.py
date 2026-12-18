@@ -214,7 +214,7 @@ ok("case 'prace'" in h and '"prace"' in src_ov.split("DEN_CMDS")[1][:300], "Doup
 # myš jen se svolením: klik na Tvora → za 3 s; pohyb majitele → pustí
 import json as _json, computer_agent as CA2
 ok(CA2.Executor.ceka_na_mys is True, "běžný Tvor čeká na svolení k myši")
-_tp = "/tmp/tvor-torcka.json"
+_tp = CA2.TORCKA_FILE          # ne natvrdo /tmp – testy nesmí přepisovat soubor běžícího Tvora
 _old = open(_tp).read() if os.path.exists(_tp) else None
 open(_tp, "w").write(_json.dumps({"mys": False, "t": _time.time()}))
 ok(CA2.Executor._mys_svoleno() is False, "bez kliknutí na Tvora myš nemá")

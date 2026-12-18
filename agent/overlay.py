@@ -2338,7 +2338,7 @@ def make_panel(owner):
 
 # ================================================================ app =====
 # ============================================================ ikona v horní liště (menu bar)
-TORCKA_FILE = "/tmp/tvor-torcka.json"
+TORCKA_FILE = os.getenv("TVOR_TORCKA") or "/tmp/tvor-torcka.json"
 _CG = None
 
 

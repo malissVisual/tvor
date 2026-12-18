@@ -17,7 +17,7 @@ import sys
 import time
 
 KOLO_FILE = "/tmp/tvor-kolo.json"
-TORCKA_FILE = "/tmp/tvor-torcka.json"
+TORCKA_FILE = os.getenv("TVOR_TORCKA") or "/tmp/tvor-torcka.json"
 PID_FILE = "/tmp/tvor-kontrola.pid"
 REC_DIR = "/tmp/tvor-rec"
 PLOCHA = os.path.expanduser("~/Desktop/tvor-kontrola")

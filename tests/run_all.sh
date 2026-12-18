@@ -45,6 +45,8 @@ except subprocess.TimeoutExpired: sys.exit(124)' "$s" "$@"
 }
 
 LOGS=$(mktemp -d "${TMPDIR:-/tmp}/tvor-testy.XXXXXX")
+# Testy nesmí číst stav skutečně běžícího Tvora (overlay píše /tmp/tvor-torcka.json) – jinak padají testy „majitel pohnul myší“.
+export TVOR_TORCKA="$LOGS/torcka.json"
 PASS=(); FAIL=(); SKIP=()
 T_START=$(date +%s)
 

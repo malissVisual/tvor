@@ -44,6 +44,8 @@ import desktop as D
 import kontakt
 import permissions as P
 
+# Stav od overlaye (kdo drží myš). TVOR_TORCKA ho přesměruje – testy tak nečtou soubor běžícího Tvora.
+TORCKA_FILE = os.getenv("TVOR_TORCKA") or "/tmp/tvor-torcka.json"
 DOCS_URL = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool"
 TOOLSET_TYPE = "computer_toolset_20260801"      # bez beta hlavičky
 TOOLSET_NAME = "computer"
@@ -605,7 +607,7 @@ class Executor:
     def _torcka():
         """Stav od pavouka: kdy naposledy nesl kurzor v chapadle a kdy naposledy hýbal myší majitel."""
         try:
-            with open("/tmp/tvor-torcka.json") as f:
+            with open(TORCKA_FILE) as f:
                 d = json.load(f)
             return float(d.get("held", 0)), float(d.get("user", 0))
         except (OSError, ValueError, TypeError):
@@ -624,7 +626,7 @@ class Executor:
         """Overlay zapisuje do /tmp/tvor-torcka.json, jestli majitel Tvorovi myš dal.  Bez overlaye (nebo starý
         zápis) nic neblokuje."""
         try:
-            with open("/tmp/tvor-torcka.json") as f:
+            with open(TORCKA_FILE) as f:
                 d = json.load(f)
             if "mys" not in d or time.time() - float(d.get("t", 0)) > 5.0:
                 return True
