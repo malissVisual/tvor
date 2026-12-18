@@ -63,6 +63,15 @@ Tvor má umět provést celý cyklus prodeje sebe sama. U každého kroku je, co
 
 **Hotovo v kódu (15. 12.):** fronta ke schválení v doupěti (Schválit / Upravit / Zahodit), seznam zájemců (`prodej/kontakty.json`), denní stropy a tempo na síť, jedno oslovení na člověka, jedna připomínka nabídky po 3 dnech, natáčení obrazovky + střih 30 s na výšku s titulky a výzvou „Napiš DEMO“ (`natoč: <úkol>`). Kód: `prodej.py`, `video.py`.
 
+## Zakládání účtů (hotovo v kódu 18. 12.)
+- Když úkol potřebuje službu, kde Pavel nemá účet, Tvor ho založí sám v Safari: `založ mi účet na Canvě`, nebo sám uprostřed jiného úkolu. `účty` vypíše, co založil.
+- Jméno a e-mail bere z `.env` (`TVOR_JMENO`, `TVOR_EMAIL`), jinak z Macu (jméno uživatele, první účet v Mailu), jinak se jednou zeptá.
+- Heslo vymyslí, uloží do **Klíčenky macOS** („Tvor – doména“) a vyplní ho rovnou do pole. Mozek (Claude) heslo nikdy nevidí. Před prvním vyplněním na doméně jedno Ano/Ne s názvem domény (ochrana proti podvržené stránce).
+- Ověřovací e-mail najde v aplikaci Mail (jen od domény služby), kód vyplní a odkaz otevře sám.
+- CAPTCHA, SMS na telefon, platby a „Přihlásit přes Google/Apple“ dělá Pavel, Tvor ho požádá a pokračuje.
+- Evidence v `obchod/ucty.json` (bez hesel). Jeden účet na službu, jen na Pavlovo skutečné jméno, žádné falešné ani hromadné účty.
+- Kód: `agent/ucty.py`, test `tests/test_ucty.py`.
+
 ## Verze pro zákazníky
 - Zákazník stáhne Tvora, vloží klíč `tvor_…` (dostane po zaplacení). Mozek jde přes Pavlův server (`tvor-server`): server má Pavlův Claude klíč, plány zkouška/start/pro, měsíční strop, platby přes Stripe.
 - Zadá svůj web, nebo klikne **Vytvořit web** + pokyny. Web postaví **zákazníkova vlastní AI** (např. ChatGPT), kterou Tvor ovládá v Safari, pak ho zveřejní.
