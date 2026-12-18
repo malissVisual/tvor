@@ -1,0 +1,24 @@
+/* Místní testovací stránka Tvora (průchod B) – bez externích zdrojů. */
+body { font-family: -apple-system, "Segoe UI", sans-serif; margin: 0; color: #1d1d1f; background: #fafafa; }
+header { background: #2f4858; color: #fff; padding: 16px 24px; }
+header h1 { margin: 0; font-size: 22px; }
+main { display: flex; gap: 24px; padding: 24px; align-items: flex-start; }
+.hlavni { flex: 2; }
+aside { flex: 1; }
+form { display: flex; gap: 8px; margin-bottom: 16px; }
+input[type=search] { flex: 1; font-size: 16px; padding: 8px; }
+button { font-size: 15px; padding: 8px 14px; cursor: pointer; }
+.panel { height: 230px; overflow-y: auto; border: 1px solid #c7c7cc; background: #fff; border-radius: 6px; }
+.panel ul { list-style: none; margin: 0; padding: 0; }
+.panel li { border-bottom: 1px solid #eee; padding: 10px 12px; min-height: 52px; }
+.panel li a { color: #0b5cad; font-weight: 600; text-decoration: none; }
+.panel li .meta { font-size: 13px; color: #555; }
+.probehlo .meta { color: #a33; }
+#cookie-zaclona { position: fixed; inset: 0; background: rgba(0,0,0,.35); z-index: 10; }
+#cookie-lista { position: fixed; left: 0; right: 0; bottom: 0; background: #fff; padding: 16px 24px;
+  border-top: 3px solid #2f4858; z-index: 11; display: flex; gap: 12px; align-items: center; }
+#cookie-lista p { flex: 1; margin: 0; }
+[hidden] { display: none !important; }
+.ohyb { height: 1700px; background: linear-gradient(#fafafa, #e9eef2); padding: 24px; }
+.udaje { padding: 24px; background: #fff; border-top: 1px solid #ccc; }
+.stav { font-size: 13px; color: #555; margin: 8px 24px; }

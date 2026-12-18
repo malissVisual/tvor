@@ -40,6 +40,7 @@ import threading
 import time
 
 import desktop as D
+import kontakt
 import permissions as P
 
 DOCS_URL = "https://platform.claude.com/docs/en/agents-and-tools/tool-use/computer-use-tool"
@@ -88,6 +89,7 @@ def request_stop(why=""):
     STOP_WHY[0] = why or STOP_WHY[0] or "Stop"
     STOP.set()
     STOP_STICKY.set()
+    kontakt.nova_generace()        # čekající kontakty staré práce už žádný vstup nevydají
 
 
 def clear_stop():
@@ -95,6 +97,8 @@ def clear_stop():
     STOP_WHY[0] = ""
     STOP.clear()
     PAUSE.clear()
+    # generace se tu NEzvedá: klony běží souběžně ve stejném procesu. Zastavené vlákno má starou generaci
+    # z request_stop() a po clear_stop() už nic nevydá.
 
 
 PAUSE = threading.Event()     # pauza (mezerník / tlačítko): úkol NEKONČÍ, tvor jen čeká, než majitel dodělá své
@@ -312,6 +316,7 @@ class Executor:
                  pause_cb=None):
         self.policy = policy
         self._desktop = desktop
+        self._gen = kontakt.generace()    # generace úkolu – po Stop / novém úkolu už tenhle Executor nic nevydá
         self.visual_cb = visual_cb
         self.confirm_cb = confirm_cb
         self.stop_event = stop_event if stop_event is not None else STOP
@@ -503,7 +508,7 @@ class Executor:
             extra["to"] = (float(extra["to"][0]), float(extra["to"][1]))
         kw = {k: v for k, v in extra.items() if v is not None and (var_kw or k in accepted)}
         try:
-            cb(kind, float(x), float(y), **kw)
+            return cb(kind, float(x), float(y), **kw)
         except Exception as e:      # animace nesmí shodit akci
             self._note({"visual_error": str(e)[:200]})
 
@@ -914,10 +919,17 @@ class Executor:
             if vpt is not None:
                 if look_rect and vkind == "click":
                     self._visual("look", *vpt, rect=look_rect)  # prvek, na který chapadlo sáhne, se rozsvítí
-                self._visual(vkind, *vpt, to=end, direction=a.get("scroll_direction"),
-                             amount=a.get("scroll_amount") if kind == "scroll" else None,
-                             text=a.get("text") if kind in P.KEYBOARD else None)
+                vres = self._visual(vkind, *vpt, to=end, direction=a.get("scroll_direction"),
+                                    amount=a.get("scroll_amount") if kind == "scroll" else None,
+                                    text=a.get("text") if kind in P.KEYBOARD else None)
+                if vres is False and kind in P.POINTER and kind != "move":
+                    # overlay běží, ale chapadlo dotyk nepotvrdilo → vstup naslepo nevydat (kontaktní brána)
+                    self._note({"action": name, "decision": "no_contact"})
+                    return _err("Chapadlo se cíle nedotklo (animace nepotvrdila kontakt) – vstup jsem nevydal. "
+                                "Udělej nový snímek a zkus to znovu.", kind=name)
             self._check_stop()
+        if kind not in P.OBSERVE and not kontakt.platna(self._gen):
+            raise StopRequested(STOP_TEXT)          # Stop / nový úkol mezi pohybem a vstupem
 
         if name == "zoom" and look_rect:                # oblast, kterou si tvor přibližuje (rámeček není ve snímku)
             self._visual("look", look_rect[0] + look_rect[2] / 2.0, look_rect[1] + look_rect[3] / 2.0, rect=look_rect)

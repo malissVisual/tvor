@@ -1,0 +1,83 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Kulturní dům – dílny a kurzy (testovací stránka Tvora)</title>
+<link rel="stylesheet" href="styl.css">
+</head>
+<body>
+<header role="banner"><h1>Kulturní dům – dílny a kurzy</h1></header>
+<p class="stav" role="status" id="stav-cookies" aria-live="polite"></p>
+<main>
+  <section class="hlavni" aria-label="Vyhledávání akcí">
+    <form id="hledani" role="search" aria-label="Hledat akce">
+      <input type="search" id="dotaz" name="dotaz" aria-label="Hledat akce" placeholder="Např. dílna keramiky" autocomplete="off">
+      <button type="submit" aria-label="Hledat">Hledat</button>
+    </form>
+    <p id="pocet" role="status" aria-live="polite"></p>
+    <div class="panel" id="vysledky-panel" role="region" aria-label="Výsledky hledání" tabindex="0">
+      <ul id="vysledky" role="list" aria-label="Seznam výsledků"></ul>
+    </div>
+  </section>
+  <aside aria-label="Novinky">
+    <h2>Novinky</h2>
+    <div class="panel" id="novinky-panel" role="region" aria-label="Novinky" tabindex="0">
+      <ul role="list" aria-label="Seznam novinek">
+        <li>Nové otevírací hodiny knihovny.</li>
+        <li>Kavárna v přízemí má nové menu.</li>
+        <li>Sbíráme staré hrnky na charitu.</li>
+        <li>Parkování ve dvoře jen pro účinkující.</li>
+        <li>Vstupenky na ples v prodeji.</li>
+        <li>Hledáme dobrovolníky na trh.</li>
+        <li>Úklidový den v sobotu.</li>
+      </ul>
+    </div>
+  </aside>
+</main>
+
+<div id="cookie-zaclona"></div>
+<div id="cookie-lista" role="dialog" aria-modal="true" aria-label="Souhlas s cookies">
+  <p>Používáme nezbytné cookies a se souhlasem i volitelné (měření návštěvnosti).</p>
+  <button id="cookie-odmitnout" type="button" aria-label="Odmítnout">Odmítnout</button>
+  <button id="cookie-prijmout" type="button" aria-label="Přijmout vše">Přijmout vše</button>
+</div>
+
+<script src="spolecne.js"></script>
+<script>
+(function () {
+  "use strict";
+  var T = window.TestStranka;
+  T.cookies();
+  var seznam = document.getElementById("vysledky");
+  document.getElementById("hledani").addEventListener("submit", function (e) {
+    e.preventDefault();
+    var nalezene = T.hledej(document.getElementById("dotaz").value);
+    seznam.textContent = "";
+    nalezene.forEach(function (p) {
+      var li = document.createElement("li");
+      li.setAttribute("role", "listitem");
+      li.setAttribute("data-id", p.id);
+      li.setAttribute("data-datum", p.iso);
+      if (p.probehlo) li.className = "probehlo";
+      var a = document.createElement("a");
+      a.href = "detail.html?id=" + encodeURIComponent(p.id) + T.dnesParam;
+      a.textContent = p.nazev;
+      var stav = p.probehlo ? "proběhlo" : "připravujeme";
+      a.setAttribute("aria-label", p.nazev + ", " + p.cesky + ", " + stav);
+      var meta = document.createElement("div");
+      meta.className = "meta";
+      var t = document.createElement("time");
+      t.setAttribute("datetime", p.iso);
+      t.textContent = p.cesky;
+      meta.appendChild(t);
+      meta.appendChild(document.createTextNode(" · " + stav));
+      li.appendChild(a); li.appendChild(meta);
+      seznam.appendChild(li);
+    });
+    document.getElementById("pocet").textContent = "Nalezeno: " + nalezene.length;
+    document.getElementById("vysledky-panel").scrollTop = 0;
+  });
+})();
+</script>
+</body>
+</html>
