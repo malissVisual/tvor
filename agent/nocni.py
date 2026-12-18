@@ -1143,8 +1143,13 @@ def zamkni(prace, beh_id=""):
     path = _zamek_path(prace)
     os.makedirs(os.path.dirname(path), exist_ok=True)
     for _ in range(3):
+        # zámek vznikne i s obsahem NARAZ (dočasný soubor + os.link): jinak by souběžný čekatel mohl přečíst
+        # ještě prázdný zámek, vzít ho za rozbitý („starý“) a smazat ho
+        tmp = "%s.%d.%d.tmp" % (path, os.getpid(), threading.get_ident())
+        with open(tmp, "w", encoding="utf-8") as f:
+            f.write(json.dumps({"pid": os.getpid(), "prace": prace, "od": time.time(), "id": beh_id}))
         try:
-            fd = os.open(path, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o644)
+            os.link(tmp, path)
         except FileExistsError:
             info = _cti_zamek(path)
             if not _zamek_je_stary(path, info):
@@ -1158,8 +1163,11 @@ def zamkni(prace, beh_id=""):
             except OSError:
                 pass
             continue
-        with os.fdopen(fd, "w", encoding="utf-8") as f:
-            f.write(json.dumps({"pid": os.getpid(), "prace": prace, "od": time.time(), "id": beh_id}))
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
         with _DRZIM_LOCK:
             _DRZIM.add(path)
         return path
