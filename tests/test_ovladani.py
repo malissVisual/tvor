@@ -368,5 +368,27 @@ ok(_Z("cmd+a") and _Z("cmd+f") and _Z("Page_Down") and _Z("shift+Tab") and not _
    and not _Z("cmd+Up") and not _Z("cmd+l") and not _Z("ctrl+alt+x"),
    "vlastní okno: jen bezpečné zkratky (Cmd+Shift+R a spol. propadaly do systému)")
 
+class _BR:
+    def __init__(s): s.zavrene = []
+    def call(s, m, p=None, timeout=None):
+        if m == "Target.getTargets":
+            return {"targetInfos": [{"targetId": i, "type": "page"} for i in ("A", "B", "C")]}
+        if m == "Target.closeTarget":
+            s.zavrene.append(p["targetId"])
+        return {}
+_pr = _CDP.Prohlizec.__new__(_CDP.Prohlizec); _pr.br = _BR(); _pr.majitel = False
+_pm = _CDP.Prohlizec.__new__(_CDP.Prohlizec); _pm.br = _BR(); _pm.majitel = True
+ok(_pr.zavri_ostatni("B") == 2 and _pr.br.zavrene == ["A", "C"] and _pm.zavri_ostatni("B") == 0,
+   "Tvorův Chrome: jedno okno, staré a karty z odkazů se zavřou; majitelův Chrome nikdy")
+
+_quit = []
+_old_b, _old_run = _AG._bezici_aplikace, _AG.subprocess.run
+_AG._bezici_aplikace = lambda: {"com.apple.finder", "com.apple.calculator", "com.apple.SystemProfiler", "x.pavel"}
+_AG.subprocess.run = lambda cmd, **k: _quit.append(cmd[-1])
+_z = _AG._zavri_nove_aplikace({"com.apple.finder", "x.pavel"})
+_AG._bezici_aplikace, _AG.subprocess.run = _old_b, _old_run
+ok(_z == ["com.apple.SystemProfiler", "com.apple.calculator"] and len(_quit) == 2,
+   "po kole tréninku zavře aplikace, které si Tvor otevřel; majitelovy nechá")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

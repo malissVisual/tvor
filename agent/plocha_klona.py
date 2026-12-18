@@ -45,7 +45,7 @@ SYSTEM_VLASTNI_OKNO = ("\n\nPRACUJEŠ VE SVÉM VLASTNÍM OKNĚ CHROME: klikáš 
                        "člověk. Jiné aplikace ani okna neotvírej. Tvor (pavouk) na snímcích tvého okna NENÍ – sedí venku na "
                        "ploše a tvoje packa ťuká sama tam, kam klikneš. Nehledej ho, neptej se, kde je, a nepřesouvej "
                        "ho; když máš odpověď, rovnou skonči. Okna majitele (Finder, Safari…) nevidíš a nejsou tvoje věc – "
-                       "nehledej je a nezavírej.")
+                       "nehledej je a nezavírej. Co sis otevřel a už nepotřebuješ (vyskakovací okno, panel, nabídku), hned zavři.")
 
 
 def politika_klona(zaklad):
