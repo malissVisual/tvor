@@ -36,6 +36,7 @@ import inspect
 import math
 import json
 import os
+import re
 import threading
 import time
 
@@ -69,6 +70,17 @@ WAIT_AUTO_TEXT = ("Na načtení už čekat nemusíš – po každé akci se ček
 SCROLL_STUCK_TEXT = ("⚠️ Obrazovka se po posunu nezměnila – stránka se neposunula (kurzor je asi nad postranním "
                      "panelem nebo je to konec stránky). Posouvej nad středem příspěvků, nebo vrať, co máš.")
 IMAGE_PLACEHOLDER = "[starší snímek obrazovky vynechán]"
+
+# ---- krok (kontaktní brána, oddíl 3 zadání): čerstvost pozorování a výsledek vstupu
+# Práh stáří snímku: běžný krok „snímek → model přemýšlí → klik“ trvá pár sekund (i s přemýšlením obvykle pod
+# 20 s), takže v běžném toku se nic navíc nesnímá.  Starší snímek se ověří JEDNÍM snímkem stejné velikosti:
+# beze změny = pozorování platí dál a vstup projde (žádný krok navíc), změna = vstup se nevydá a model dostane
+# nový snímek.  Totožnost okna, dialogu a prvku pod bodem se kontroluje vždy, bez ohledu na stáří.
+KROK_CERSTVE_S = float(os.getenv("TVOR_KROK_CERSTVE_S", "20") or 20)
+ZMENA_TEXT = ("Prostředí se od posledního snímku změnilo (%s) – vstup jsem NEvydal. Udělal jsem nový snímek, "
+              "rozhodni znovu.")
+NEJASNE_TEXT = ("Výsledek: nejasný – %s. Na snímku ověř, jestli se akce projevila; naslepo ji neopakuj.")
+_TITULEK_POCITADLO = re.compile(r"^\s*\(\d+\+?\)\s*")       # „(3) Facebook“ → „Facebook“
 
 _LEGACY_PREFIXES = ("claude-opus-4-7", "claude-opus-4-6", "claude-opus-4-5", "claude-sonnet-4-6")
 _OLD_PREFIXES = ("claude-sonnet-4-5", "claude-haiku-4-5", "claude-opus-4-1", "claude-opus-4-0", "claude-sonnet-4-0",
@@ -352,6 +364,19 @@ class Executor:
         self.owner_busy = False
         self._act_t = time.time()
         self._scroll_run = 0              # posuny za sebou bez jiné akce (automatika se nesmí zaseknout na scrollu)
+        # krok / pozorování (kontaktní brána)
+        self._hodiny = time.monotonic     # testy si hodiny podstrčí
+        self._pozorovani = None           # poslední snímek: {t, rev, otisk, pid, app, okno, oken, titulek, dialog}
+        self._rev = 0
+        self._vstup_od_poz = False        # od posledního snímku tvor sám něco udělal (obrazovka se smí změnit)
+        self._pred_otisk = None           # otisk snímku před prvním vstupem od posledního pozorování
+        self.po_akci_beze_zmeny = None    # poslední snímek: True = po vstupu identický, False = změnil se
+        self._zastaralo = 0               # kolikrát po sobě vstup zastavilo jen stáří snímku (proti smyčce)
+        self._krok_n = 0
+        self._krok = None                 # kontakt.Krok právě prováděné akce
+        self._krok_vysl = None            # (výsledek, důvod) právě prováděné akce
+        self._krok_vydan = False
+        self._cil_ax = None               # click_element: role a popisek prvku, který model vybral
 
     # ---------------------------------------------------------------- základ
     @property
@@ -750,15 +775,13 @@ class Executor:
             return [text_block(f"(Snímek obrazovky nepořízen: {reason})")]
         if D.vice_displeju():
             g = self.refresh_geometry()             # displej pod kurzorem/cílem; kliky pak míří na tento snímek
-        if g.na_hlavnim:
-            png = self.desktop.screenshot(g.api_width, g.api_height)
-        else:
-            png = self.desktop.screenshot(g.api_width, g.api_height, rect=g.rect)
+        png = self._snimek_png(g)
         note = f"Snímek obrazovky {g.api_width}×{g.api_height} px"
         if front and front.get("name"):
             note += f", v popředí: {front['name']}"
         out = [text_block(note + "."), image_block(png)]
         dlg = self._safe(getattr(self.desktop, "dialog_info", lambda: None))
+        self._pozoruj(png, front, dlg)
         if dlg:
             out.insert(0, text_block(
                 "POZOR – v aplikaci %s je otevřené okno/dialog%s. Text: %s. Tlačítka: %s. Nejdřív ho vyřeš (přečti, "
@@ -767,17 +790,220 @@ class Executor:
                     " / ".join(dlg.get("text") or []) or "—", ", ".join(dlg.get("buttons") or []) or "—")))
         return out
 
+    def _snimek_png(self, g=None):
+        g = g or self.geometry
+        if g.na_hlavnim:
+            return self.desktop.screenshot(g.api_width, g.api_height)
+        return self.desktop.screenshot(g.api_width, g.api_height, rect=g.rect)
+
+    # ---------------------------------------------------------------- pozorování a krok (kontaktní brána)
+    @staticmethod
+    def _titulek(t):
+        return _TITULEK_POCITADLO.sub("", " ".join(str(t or "").split()))
+
+    @staticmethod
+    def _dialog_klic(dlg):
+        if not isinstance(dlg, dict):
+            return None
+        return (str(dlg.get("app") or ""), str(dlg.get("title") or ""), tuple(str(b) for b in dlg.get("buttons") or ()))
+
+    def _identita(self, front):
+        """Co je vepředu: aplikace (pid, název), její nejvrchnější okno (id, rámeček), počet jejích oken a titulek.
+        Jen čte seznam oken a titulek – nic nemačká.  Co plocha neumí, zůstane None (porovná se jako shodné)."""
+        front = front or {}
+        pid = front.get("pid")
+        okno, oken = None, None
+        ws = self._safe(getattr(self.desktop, "windows", None))
+        if isinstance(ws, list) and pid is not None:
+            oken = 0
+            for w in ws:
+                b = w.get("bounds") if isinstance(w, dict) else None
+                if w.get("pid") != pid or not b or w.get("layer", 0) != 0 or w.get("alpha", 1) <= 0.01:
+                    continue
+                oken += 1
+                if okno is None:
+                    okno = (w.get("id"), tuple(int(round(float(v))) for v in b))
+        wt = getattr(self.desktop, "window_title", None)
+        titulek = None
+        if wt and pid is not None:
+            titulek = self._safe(wt, pid)
+            titulek = None if titulek is None else self._titulek(titulek)
+        return {"pid": pid, "app": str(front.get("name") or ""), "okno": okno, "oken": oken, "titulek": titulek}
+
+    def _pozoruj(self, png, front, dlg):
+        """Snímek, který dostane model = nové pozorování (revize).  Když od předchozího tvor něco udělal, porovná
+        otisk se snímkem před tím vstupem: identický = vstup se (zatím) neprojevil → výsledek nejasný."""
+        try:
+            otisk = hash(bytes(png))
+        except Exception:
+            otisk = None
+        if self._vstup_od_poz and self._pred_otisk is not None and otisk is not None:
+            self.po_akci_beze_zmeny = otisk == self._pred_otisk
+        else:
+            self.po_akci_beze_zmeny = None
+        self._rev += 1
+        poz = {"t": self._hodiny(), "rev": self._rev, "otisk": otisk, "dialog": self._dialog_klic(dlg)}
+        poz.update(self._identita(front))
+        self._pozorovani = poz
+        self._vstup_od_poz = False
+        self._pred_otisk = None
+
+    def _novy_krok(self, name, a):
+        """Akce se vstupem → kontakt.Krok (povrch = poslední pozorování, cíl = bod ze snímku)."""
+        self._krok_n += 1
+        poz = self._pozorovani or {}
+        okno = poz.get("okno") or (None, None)
+        sf = kontakt.Povrch(app=poz.get("app", ""), pid=poz.get("pid"), window_id=okno[0],
+                            window_title=poz.get("titulek") or "", bounds=okno[1], revision=poz.get("rev", 0),
+                            otisk=poz.get("otisk"), t=poz.get("t"))
+        cil = None
+        if name == "left_click_drag":
+            c = a.get("start_coordinate")
+        else:
+            c = a.get("coordinate")
+        if isinstance(c, (list, tuple)) and len(c) == 2:
+            cil = kontakt.Cil(x=c[0], y=c[1])
+        elif name in kontakt.UKAZOVACI:
+            cil = kontakt.Cil(kurzor=True)
+        if self._cil_ax:
+            cil = cil or kontakt.Cil()
+            cil.role, cil.name = str(self._cil_ax.get("role") or ""), str(self._cil_ax.get("name") or "")
+        exp = {"value": str(a.get("text"))} if name == "type" and a.get("text") is not None else {}
+        return kontakt.Krok(action=name, arguments=dict(a), target=cil, surface=sf, step="%03d" % self._krok_n,
+                            generation=self._gen, expected=exp, on_uncertain="observe")
+
+    def _vysledek(self, v, duvod=""):
+        self._krok_vysl = (v, duvod)
+
+    def _over_prostredi(self, krok, kind, p0, cil_pred, fokus_pred, schvaleno=False):
+        """Kontakt: těsně před vstupem ověř, že prostředí odpovídá pozorování, ze kterého model vycházel.
+        → True, nebo důvod (str) – vstup se nevydá a model dostane nový snímek.
+        schvaleno = majitel právě tuhle akci odsouhlasil (díval se na obrazovku) → stáří snímku se neposuzuje,
+        jinak by se ho po dlouhém rozmýšlení ptal znovu; okno, dialog a prvek pod bodem se kontrolují dál."""
+        d = self.desktop
+        poz = self._pozorovani
+        if poz is not None:
+            front = self._safe(d.frontmost_app)
+            own = bool(front and front.get("pid") in self.own_pids)
+            if front is not None and not own:      # Tvorův vlastní panel (dotaz Ano/Ne) okno nezměnil
+                ide = self._identita(front)
+                if poz.get("pid") is not None and ide["pid"] != poz.get("pid"):
+                    return "vepředu je %s místo %s" % (ide["app"] or "jiná aplikace", poz.get("app") or "původní aplikace")
+                if poz.get("okno") is not None and ide["okno"] is not None and ide["okno"] != poz["okno"]:
+                    if ide["okno"][0] != poz["okno"][0]:
+                        return "vepředu je jiné okno aplikace %s" % (ide["app"] or "")
+                    return "okno aplikace %s se posunulo nebo změnilo velikost" % (ide["app"] or "")
+                if poz.get("oken") is not None and ide["oken"] is not None and ide["oken"] != poz["oken"]:
+                    return "v aplikaci %s se otevřelo nebo zavřelo okno" % (ide["app"] or "")
+                if (not self._vstup_od_poz and poz.get("titulek") is not None and ide["titulek"] is not None
+                        and ide["titulek"] != poz["titulek"]):
+                    # titulek po vlastním vstupu (nová karta, načtená stránka) je očekávaný důsledek, ne cizí změna
+                    return "změnil se titulek okna („%s“ → „%s“)" % (_short(poz["titulek"], 40), _short(ide["titulek"], 40))
+                dlg_f = getattr(d, "dialog_info", None)
+                if dlg_f is not None:
+                    dlg = self._dialog_klic(self._safe(dlg_f))
+                    if dlg != poz.get("dialog"):
+                        return ("vyskočil dialog „%s“" % (dlg[1] or dlg[0])) if dlg else "dialog ze snímku zmizel"
+            age = self._hodiny() - poz["t"]
+            if (not schvaleno and not self._vstup_od_poz and age > KROK_CERSTVE_S and self._zastaralo == 0
+                    and poz.get("otisk") is not None and self.policy.can_see):
+                png = self._safe(self._snimek_png)
+                if png is not None:
+                    if hash(bytes(png)) != poz["otisk"]:
+                        self._zastaralo += 1
+                        return "od snímku uplynulo %.0f s a obrazovka se mezitím změnila" % age
+                    poz["t"] = self._hodiny()       # obrazovka stejná → pozorování pořád platí, žádný krok navíc
+        # význam cíle: prvek pod bodem / fokus se od přípravy nevyměnil
+        if p0 is not None and isinstance(cil_pred, dict) and cil_pred.get("role") and kind in P.CLICKS | {"drag"}:
+            ea = getattr(d, "element_at", None)
+            ted = self._safe(ea, *p0) if ea else None
+            # None = Zpřístupnění teď neodpovědělo – to není rozpor, jen nejde ověřit (vstup projde)
+            if isinstance(ted, dict) and ted.get("role") and not self._own_el(ted) and (
+                    ted.get("role") != cil_pred.get("role") or _label(ted) != _label(cil_pred)):
+                return "prvek pod bodem se vyměnil (byl %s „%s“, teď %s „%s“)" % (
+                    str(cil_pred.get("role", ""))[2:].lower(), _short(_label(cil_pred), 40),
+                    str(ted.get("role", ""))[2:].lower(), _short(_label(ted), 40))
+        if kind in P.KEYBOARD and isinstance(fokus_pred, dict) and fokus_pred.get("role"):
+            fe = getattr(d, "focused_element", None)
+            ted = self._safe(fe) if fe else None
+            if isinstance(ted, dict) and ted.get("role") and not self._own_el(ted) \
+                    and ted.get("role") != fokus_pred.get("role"):
+                return "fokus klávesnice se přesunul (%s → %s)" % (str(fokus_pred["role"])[2:].lower(),
+                                                                   str(ted["role"])[2:].lower())
+        return True
+
+    def _zmena_vystup(self, name, duvod):
+        """Prostředí se změnilo → vstup nevydán, nový snímek (onUncertain: observe)."""
+        self._note({"action": name, "decision": "zmena_prostredi", "why": duvod})
+        out = ToolOutput([text_block(ZMENA_TEXT % duvod)], is_error=True, changed=True, kind=name)
+        if self.policy.can_see:
+            try:
+                out.content += self.screenshot_blocks()
+            except Exception as e:
+                out.content.append(text_block("(Nový snímek se nepodařil: %s)" % str(e)[:200]))
+        return out
+
+    def _kontrola_textu(self, krok):
+        """expected u type: napsaný text je v hodnotě pole s fokusem (Zpřístupnění) → True / False / None (nejde)."""
+        txt = " ".join(str((krok.expected or {}).get("value") or "").split())
+        fe = getattr(self.desktop, "focused_element", None)
+        if not txt or not fe or "\n" in str(krok.arguments.get("text") or ""):
+            return None                              # Enter v textu = odesláno, pole se smí vyprázdnit
+        el = self._safe(fe)
+        if not isinstance(el, dict) or self._own_el(el) or el.get("role") == "AXSecureTextField":
+            return None
+        val = el.get("value")
+        if not isinstance(val, str):
+            return None
+        val = " ".join(val.split())
+        if txt in val:
+            return True
+        return None if len(val) >= 290 else False    # oříznutá hodnota (300 znaků) nic nedokazuje
+
+    def _uzavri_krok(self, out):
+        """Výsledek kroku do textu pro model a do logu (_note).  Obsah psaného textu se do logu nezapisuje."""
+        krok = self._krok
+        if krok is None:
+            return out
+        v, duvod = self._krok_vysl or ((kontakt.CHYBA if self._krok_vydan else kontakt.ZAMITNUTO, "")
+                                       if out.is_error else ("vydano", ""))
+        self._note({"action": "krok", "krok": krok.to_dict(), "vysledek": v, "duvod": _short(duvod, 160)})
+        self.posledni_krok = (krok, v, duvod)
+        if v == "vydano":
+            return out                               # výsledek ověří snímek na konci dávky (process_tool_uses)
+        duvod = str(duvod or "").rstrip(".")
+        prvni = out.content[0].get("text", "") if out.content and out.content[0].get("type") == "text" else ""
+        uz_je = bool(duvod) and duvod in prvni           # důvod už stojí v hlášce – neopakovat
+        txt = "Výsledek: %s" % kontakt.POPIS.get(v, v) + (" – %s" % duvod if duvod and not uz_je else "")
+        if v == kontakt.NEJASNE:
+            txt = NEJASNE_TEXT % duvod
+        if out.content and out.content[0].get("type") == "text":
+            out.content[0] = text_block(out.content[0]["text"] + "\n" + txt + ("" if txt.endswith(".") else "."))
+        else:
+            out.content.insert(0, text_block(txt))
+        return out
+
     # ---------------------------------------------------------------- akce
     def execute(self, action_input, screenshot_after=True):
         """Provede jednu akci computer use. action_input = {"action": "<člen>", …parametry dle dokumentace}.
         Vrací ToolOutput (obsah pro tool_result: text a/nebo base64 PNG)."""
         a = dict(action_input or {})
         name = str(a.pop("action", "") or "").strip()
+        self._krok, self._krok_vysl, self._krok_vydan = None, None, False
+        try:                                          # _cil_ax (click_element) platí jen pro tuto akci
+            out = self._execute_raw(name, a, screenshot_after)
+        finally:
+            self._cil_ax = None
+        return self._uzavri_krok(out)
+
+    def _execute_raw(self, name, a, screenshot_after):
         try:
             return self._execute(name, a, screenshot_after)
         except StopRequested as e:
+            self._vysledek(kontakt.PRERUSENO)
             return _err(str(e) or STOP_TEXT, kind=name)
         except D.Stopped:
+            self._vysledek(kontakt.PRERUSENO)
             return _err(self.stop_reason or STOP_TEXT, kind=name)
         except D.PermissionMissing as e:
             self._note({"action": name, "permission": e.kind})
@@ -786,10 +1012,14 @@ class Executor:
                 self.stop_reason = ("Chybí oprávnění macOS (%s) – zapni ho v Nastavení systému → Soukromí a "
                                     "zabezpečení, pak úkol zopakuj." % e.kind)
                 self.owner_busy = True
+            self._vysledek(kontakt.CHYBA, "chybí oprávnění macOS")
             return _err(f"Error: {e} – NEZKOUŠEJ to znovu; ukonči úkol a napiš majiteli, co má zapnout.", kind=name)
         except (ValueError, KeyError, TypeError) as e:
+            if self._krok is not None and not self._krok_vydan:
+                self._vysledek(kontakt.ZAMITNUTO, "neplatné argumenty")
             return _err(f"Error: neplatné parametry pro {name}: {e}", kind=name)
         except Exception as e:
+            self._vysledek(kontakt.CHYBA)
             return _err(f"Error: {str(e)[:400]}", kind=name)
 
     def _execute(self, name, a, screenshot_after):
@@ -797,7 +1027,9 @@ class Executor:
         if PAUSE.is_set():
             return self._paused(name, screenshot_after)
         if name not in MEMBERS:
-            return _err(f"Error: neznámá akce „{name}“.", kind=name)
+            self._krok = kontakt.Krok(action=name, arguments=dict(a), generation=self._gen)
+            self._vysledek(kontakt.ZAMITNUTO, "neznámá operace")
+            return _err(f"Error: neznámá akce „{name}“ – zamítnuto, nic jsem neudělal.", kind=name)
         try:
             self.policy.reload_if_changed()
         except Exception:
@@ -806,6 +1038,14 @@ class Executor:
             self.refresh_geometry()
         g, d = self.geometry, self.desktop
         kind = P.KIND_ALIASES.get(name, name)
+        krok = None
+        if name in kontakt.VSTUPNI:                     # akce se vstupem = jeden Krok (oddíl 3)
+            krok = self._krok = self._novy_krok(name, a)
+            duvod = krok.over((g.api_width, g.api_height))
+            if duvod:
+                self._vysledek(kontakt.ZAMITNUTO, duvod)
+                self._note({"action": name, "decision": "krok_odmitnut", "why": duvod})
+                return _err(f"Zamítnuto: {duvod.rstrip('.')}. Nic jsem neudělal.", kind=name)
 
         # ---- parametry → body obrazovky
         pt = start = end = None
@@ -843,6 +1083,13 @@ class Executor:
             region = (x0, y0, x1, y1)
         if kind in P.POINTER and pt is None and start is None:
             pt = self._safe(d.cursor_position)          # akce v místě kurzoru
+            if krok is not None and krok.target is not None and krok.target.kurzor:
+                if pt is None:
+                    krok.target = None
+                    self._vysledek(kontakt.ZAMITNUTO, "chybí cíl")
+                    return _err("Zamítnuto: chybí cíl – polohu kurzoru nejde zjistit a souřadnice nejsou zadané. "
+                                "Zadej coordinate.", kind=name)
+                krok.target.x, krok.target.y = g.to_api(*pt)
         snap_note = None
         look_rect = None                                # na co se tvor dívá (rámeček v overlayi), body obrazovky
         if region is not None:
@@ -889,6 +1136,7 @@ class Executor:
             self._owner_check()                          # majitel pracuje → hned konec (režim uhni majiteli)
             guard = self._target_guard(kind, front, p0, end)
             if guard is not None:
+                self._vysledek(kontakt.ZAMITNUTO, "bod mimo okno cílové aplikace")
                 return guard
         ctx = {"kind": kind, "frontmost": front}
         if kind in P.KEYBOARD:
@@ -919,7 +1167,16 @@ class Executor:
         desc = self.describe(name, a, ctx)
         self._note({"action": name, "decision": decision, "reason": reason, "desc": desc,
                     "point": p0, "end": end})
+        if krok is not None:
+            tg = ctx.get("target") if isinstance(ctx.get("target"), dict) else None
+            if tg and krok.target is not None and not krok.target.role:
+                krok.target.role, krok.target.name = str(tg.get("role") or ""), _short(_label(tg), 80)
+            if kind in P.KEYBOARD and isinstance(ctx.get("focused"), dict):
+                krok.precondition = {"focused": str(ctx["focused"].get("role") or "")}
+                if krok.target is None:
+                    krok.target = kontakt.Cil(role=krok.precondition["focused"])
         if decision == P.DENY:
+            self._vysledek(kontakt.ZAMITNUTO, "pravidla")
             return _err(f"Zamítnuto: {reason} Nezkoušej to obejít jinou cestou – pokračuj jinak, "
                         f"nebo úkol ukonči a vysvětli proč.", kind=name)
         if decision == P.CONFIRM:
@@ -933,6 +1190,7 @@ class Executor:
             self._check_stop()
             if not ok:
                 self._note({"action": name, "decision": "owner_no", "desc": desc})
+                self._vysledek(kontakt.ZAMITNUTO, "majitel nepovolil")
                 return _err(f"Majitel akci nepovolil ({desc}). Nezkoušej ji znovu ani jinou cestou; "
                             f"pokračuj jinak, nebo se ho v odpovědi zeptej.", kind=name)
             if kind in P.KEYBOARD and front and front.get("pid") not in self.own_pids:
@@ -961,6 +1219,7 @@ class Executor:
                 if vres is False and kind in P.POINTER and kind != "move":
                     # overlay běží, ale chapadlo dotyk nepotvrdilo → vstup naslepo nevydat (kontaktní brána)
                     self._note({"action": name, "decision": "no_contact"})
+                    self._vysledek(kontakt.ZAMITNUTO, "chapadlo dotyk nepotvrdilo")
                     return _err("Chapadlo se cíle nedotklo (animace nepotvrdila kontakt) – vstup jsem nevydal. "
                                 "Udělej nový snímek a zkus to znovu.", kind=name)
             self._check_stop()
@@ -973,7 +1232,34 @@ class Executor:
             self._owner_check()                          # i během dotazu / animace chapadla
             self._act_t = time.time()
         pred = self._tiny() if name == "scroll" and self.yield_owner else None
-        result = self._perform(name, a, pt, start, end, mods, region)
+        if krok is not None:
+            # Kontakt: čerstvost pozorování, správné okno a význam cíle – a vstup právě jednou (kontakt.provest)
+            if not self._vstup_od_poz:
+                self._pred_otisk = (self._pozorovani or {}).get("otisk")
+            cil_pred, fokus_pred = ctx.get("target"), ctx.get("focused")
+
+            def vstup():
+                self._krok_vydan = True
+                self._vstup_od_poz = True
+                return self._perform(name, a, pt, start, end, mods, region)
+            v, result = kontakt.provest(krok.kontakt(), vstup, potvrzeno=True, overlay_bezi=False,
+                                        over=lambda: self._over_prostredi(krok, kind, p0, cil_pred, fokus_pred,
+                                                                          decision == P.CONFIRM),
+                                        stop=lambda: self.stopped, reraise=True)
+            if v == kontakt.PRERUSENO:
+                raise StopRequested(self.stop_reason or STOP_TEXT)
+            if v != kontakt.SPLNENO:
+                self._vysledek(kontakt.ZAMITNUTO, str(result))
+                if v == kontakt.ZAMITNUTO:
+                    return self._zmena_vystup(name, str(result))
+                return _err(f"Zamítnuto: {result}", kind=name)
+            self._zastaralo = 0
+        else:
+            if kind not in P.OBSERVE:                   # i pohyb myši může obrazovku změnit (hover)
+                if not self._vstup_od_poz:
+                    self._pred_otisk = (self._pozorovani or {}).get("otisk")
+                self._vstup_od_poz = True
+            result = self._perform(name, a, pt, start, end, mods, region)
         if name == "scroll":
             self._scroll_run += 1
         elif kind not in P.OBSERVE and kind != "move":
@@ -985,12 +1271,33 @@ class Executor:
         if result is not None:
             return result
         out = ToolOutput([text_block("OK" + (" – " + snap_note if snap_note else ""))], changed=True, kind=name)
+        text_ok = self._kontrola_textu(krok) if krok is not None and name == "type" and not screenshot_after else None
         if screenshot_after and self.policy.can_see:
             self.settle_wait()
             if pred is not None and pred == self._tiny():
                 out.content[0] = text_block("OK – " + SCROLL_STUCK_TEXT)
             out.content += self.screenshot_blocks()
+            if krok is not None:
+                if name == "type":
+                    text_ok = self._kontrola_textu(krok)
+                self._vysledek(*self._hodnoceni(name, text_ok, self.po_akci_beze_zmeny))
+        elif krok is not None and text_ok is not None:
+            self._vysledek(*self._hodnoceni(name, text_ok, None))
         return out
+
+    @staticmethod
+    def _hodnoceni(name, text_ok, beze_zmeny):
+        """Odezva + kontrola: (výsledek, důvod).  beze_zmeny = snímek po vstupu je identický se snímkem před ním."""
+        if text_ok is True:
+            return kontakt.SPLNENO, "text je v poli"
+        if text_ok is False:
+            return kontakt.NEJASNE, "napsaný text se v poli s fokusem neobjevil"
+        if beze_zmeny is True and name in ("left_click", "right_click", "middle_click", "double_click", "triple_click",
+                                           "left_click_drag", "scroll", "type", "key"):
+            return kontakt.NEJASNE, "obrazovka se po akci vůbec nezměnila (čekal jsem, až se ustálí)"
+        if beze_zmeny is False:
+            return kontakt.SPLNENO, "obrazovka se změnila"
+        return "vydano", ""
 
     def _tiny(self):
         """Otisk malého snímku obrazovky (pozná se, jestli se po posunu vůbec něco pohnulo); None = nejde."""
@@ -1135,6 +1442,7 @@ class Executor:
                                 f"(nebo zkus přesnější popisek).", kind=name)
                 g = self.geometry or self.refresh_geometry()
                 ax, ay = g.to_api(hit["x"], hit["y"])
+                self._cil_ax = {"role": hit.get("role"), "name": hit.get("label")}
                 out = self.execute({"action": "left_click", "coordinate": [ax, ay]}, screenshot_after)
                 if not out.is_error:
                     out.content.insert(0, text_block(f"Kliknuto na {hit['role'][2:].lower()} „{hit['label']}“ "
@@ -1184,7 +1492,7 @@ class Executor:
         """Provede tool_use bloky jedné odpovědi postupně (dle dokumentace): po první chybě zbytek
         „Not executed…“, a když dávka změnila obrazovku a nekončí snímkem, přidá aktuální snímek
         na konec posledního výsledku."""
-        results, failed, changed, last = [], False, False, None
+        results, failed, changed, last, vstup = [], False, False, None, None
         for b in uses:
             name = _ba(b, "name")
             inp = dict(_ba(b, "input") or {})
@@ -1213,6 +1521,8 @@ class Executor:
                 failed = True
             changed = changed or (out.changed and not out.is_error)
             last = member
+            if not out.is_error and member in kontakt.VSTUPNI:
+                vstup = member
             results.append(r)
         if results and changed and not failed and not self.stopped and last not in ("screenshot", "zoom") \
                 and self.policy.can_see:
@@ -1223,6 +1533,14 @@ class Executor:
                 shot = [text_block(f"(Snímek po akci se nepodařil: {str(e)[:200]})")]
             c = results[-1]["content"]
             results[-1]["content"] = (list(c) if isinstance(c, list) else [text_block(c)]) + shot
+            if vstup is not None and self.po_akci_beze_zmeny is not None:
+                # Odezva dávky: snímek po posledním vstupu vs. snímek, ze kterého model vycházel
+                v, duvod = self._hodnoceni(vstup, None, self.po_akci_beze_zmeny)
+                if v != "vydano":
+                    self._note({"action": "krok_odezva", "member": vstup, "vysledek": v, "duvod": duvod})
+                    results[-1]["content"].insert(len(results[-1]["content"]) - len(shot), text_block(
+                        NEJASNE_TEXT % duvod if v == kontakt.NEJASNE else "Výsledek: %s – %s." % (
+                            kontakt.POPIS.get(v, v), duvod)))
         return results
 
 

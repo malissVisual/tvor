@@ -2094,7 +2094,7 @@ class DenPanel(Panel):
         elif isinstance(m.get("policy"), dict):          # „Co smí“ v záložce Nastavení (místo velkého okna)
             k = str(m["policy"].get("key") or "")
             v = m["policy"].get("value")
-            if k in ("web", "apps_files", "control", "ask", "publish_own") or k in ("blocked_apps", "default_targets"):
+            if k in ("web", "apps_files", "control", "ask", "publish_own", "omezit_pohyb") or k in ("blocked_apps", "default_targets"):
                 import permissions
                 try:
                     if k in ("blocked_apps", "default_targets"):

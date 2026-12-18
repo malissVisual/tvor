@@ -663,6 +663,73 @@ class Prerusen(KontaktOdmitnut):
     """Stop / nový úkol mezi pohybem kurzoru a vstupem – vstup ze staré generace se nevydá."""
 
 
+class MajitelPrevzal(KontaktOdmitnut):
+    """Majitel sáhl do okna karty (klik, klávesa, kolečko, psaní, skrytí okna) – krok se zastavil, vstup se nevydal.
+    cas = kdy (time.time() s), druh = druh poslední majitelovy události ('pointerdown', 'keydown', 'skryto'…).
+    Další vstup půjde až po Karta.uvolni_prevzeti() nebo po klidu (Karta.KLID_S bez vstupu majitele)."""
+
+    def __init__(self, cas=None, druh="", zprava=None):
+        super().__init__(kontakt.PRERUSENO, zprava or MAJITEL_TEXT)
+        self.cas = cas
+        self.druh = druh
+
+
+MAJITEL_TEXT = ("Majitel sáhl do okna – krok jsem zastavil. Nic dalšího jsem nevydal; počkej, až majitel okno pustí "
+                "(chvíli bez jeho vstupu), udělej nový snímek a pokračuj podle toho, co v okně je.")
+
+# Hlídač převzetí: posluchače (capture) v každém dokumentu karty.  Ukládá JEN čas a druh poslední majitelovy události
+# (+ proč ji nebral jako vlastní: mimo okno vlastního vstupu / daleko od bodu / dokument okno nezná) – žádné klávesy,
+# žádný text, žádné souřadnice.  Vlastní vstup Tvora: Karta před Input.dispatch* nastaví window.__tvorVlastni =
+# {do: čas, druhy: [...], x, y}; událost v tom okně, stejného druhu a (u myši) do 40 px od bodu = vlastní.
+# Netrusted události (skripty stránky) se ignorují.  Záznam přežije přechod na stránku stejného původu (sessionStorage).
+_HLIDAC_JS = r"""(function(){
+  if (window.__tvorHlidac) return;
+  window.__tvorHlidac = 1;
+  var MYS = {pointerdown: 1, mousedown: 1, wheel: 1};
+  var top_ = function(){ try { return window.top.__tvorHlidac ? window.top : window; } catch (e) { return window; } };
+  var zapis = function(druh, z){ top_().__tvorMajitel = {t: Date.now(), druh: druh, z: z}; };
+  try {
+    var s = sessionStorage.getItem('__tvorM');
+    if (s) {
+      sessionStorage.removeItem('__tvorM');
+      var o = JSON.parse(s);
+      if (o && typeof o.t === 'number') window.__tvorMajitel = {t: o.t, druh: String(o.druh).slice(0, 16), z: String(o.z).slice(0, 8)};
+    }
+  } catch (e) {}
+  var udalost = function(e){
+    if (!e.isTrusted) return;
+    var druh = e.type;
+    if (druh === 'input' && !(typeof InputEvent !== 'undefined' && e instanceof InputEvent && e.inputType)) return;
+    var v = top_().__tvorVlastni;
+    if (!v) { zapis(druh, 'nevi'); return; }
+    if (Date.now() > v.do || v.druhy.indexOf(druh) < 0) { zapis(druh, 'mimo'); return; }
+    if (MYS[druh] && v.x !== null && v.x !== undefined && typeof e.clientX === 'number' && window === top_()
+        && Math.hypot(e.clientX - v.x, e.clientY - v.y) > 40) zapis(druh, 'daleko');
+  };
+  ['pointerdown', 'mousedown', 'keydown', 'wheel', 'input'].forEach(function(d){
+    window.addEventListener(d, udalost, {capture: true, passive: true});
+  });
+  document.addEventListener('visibilitychange', function(){
+    if (document.visibilityState !== 'hidden') return;
+    setTimeout(function(){ if (!window.__tvorOdchod && document.visibilityState === 'hidden') zapis('skryto', 'mimo'); }, 0);
+  }, true);
+  window.addEventListener('pagehide', function(){
+    window.__tvorOdchod = 1;
+    try { var m = window.__tvorMajitel; if (m) sessionStorage.setItem('__tvorM', JSON.stringify(m)); } catch (e) {}
+  }, true);
+  window.addEventListener('pageshow', function(){ window.__tvorOdchod = 0; }, true);
+})();"""
+# /*tvor-…*/ značky: podle nich stub CDP v testech pozná, o co jde
+_HLIDAC_CTI_JS = _HLIDAC_JS + "\n/*tvor-cti*/JSON.stringify(window.__tvorMajitel || null)"
+_HLIDAC_LEASE_JS = _HLIDAC_JS + """
+/*tvor-lease*/(function(a){
+  window.__tvorVlastni = a.ms > 0 ? {do: Date.now() + a.ms, druhy: a.druhy, x: a.x, y: a.y} : null;
+  return JSON.stringify(window.__tvorMajitel || null);
+})(%s)"""
+_DRUHY_MYS = ("pointerdown", "mousedown", "wheel", "input")
+_DRUHY_KLAV = ("keydown", "input")
+
+
 # prvek v bodě kliku: zapamatovat před pohybem kurzoru, těsně před stiskem ověřit, že je pořád tam
 _CIL_ZAPAMATUJ_JS = r"""(function(x, y, t){
   const e = document.elementFromPoint(x, y);
@@ -694,7 +761,11 @@ class Karta:
     js_ok = True
     vlastni_mys = True                    # klon s tímhle oknem nepotřebuje skutečnou myš (agent: žádné „ruce“)
 
-    def __init__(self, prohlizec, target_id, window_id, ws_url, rect=None, spojeni=None, sleep=time.sleep, rng=None):
+    KLID_S = 3.0          # po převzetí: tolik s bez vstupu majitele, než smí Tvor zase sáhnout (zadání, oddíl 8)
+    LEASE_S = 2.5         # okno „vlastní vstup“: událost do téhle doby po nastavení = Tvorova
+
+    def __init__(self, prohlizec, target_id, window_id, ws_url, rect=None, spojeni=None, sleep=time.sleep, rng=None,
+                 hodiny=time.time):
         self.p = prohlizec
         self.tid = target_id
         self.wid = window_id
@@ -707,6 +778,14 @@ class Karta:
         self.tlacitka = 0
         self.na_kurzor = None             # (x, y, ms, akce) v CSS px → overlay kreslí kurzor klona
         self._fresh = False
+        self.hodiny = hodiny              # time.time() – stejné hodiny jako Date.now() ve stránce (testy podstrčí)
+        self._uvolneno = hodiny()         # majitelovy události starší než tohle se nepočítají (převzetí uvolněno)
+        self._akce = None                 # (generace, začátek) běžícího vstupu – majitel sáhl během něj → stop hned
+        self._akce_od = None              # začátek vstupu, který právě prochází bránou
+        self._majitel = None              # (čas s, druh) poslední majitelovy události, jak ji Karta naposledy viděla
+        self._lease = None                # (druhy, x, y, do) – naposledy nastavené okno vlastního vstupu
+        self._vlastni_useky = []          # [(od, do)] – kdy Tvor vydával vstupy (pro dokumenty, které lease neznají)
+        self._nainstaluj_hlidac()
         try:   # okno bez fokusu se chová jako aktivní (kurzor v poli, focus události) – klony jsou vedle sebe
             self.s.call("Emulation.setFocusEmulationEnabled", {"enabled": True}, timeout=5)
         except CDPError:
@@ -876,6 +955,18 @@ class Karta:
         Výjimky samotného vstupu (Zavreno, CDPError) projdou beze změny.  Odmítnutí → KontaktOdmitnut;
         druhá událost se stejným kontaktem → None (nic se nevydá podruhé)."""
         chyba = []
+        prevzal = []
+        a, self._akce = self._akce, None
+        vnejsi = self._akce_od                          # vnořený vstup (Return uprostřed pis) drží začátek celé akce
+        self._akce_od = vnejsi if vnejsi is not None else (a[1] if a is not None and a[0] == k.gen else self.hodiny())
+
+        def kontrola():                 # těsně před vstupem: nesáhl mezitím majitel?  pak kontrola cíle
+            try:
+                self._hlidej()
+            except MajitelPrevzal as e:
+                prevzal.append(e)
+                return str(e)
+            return over() if over is not None else True
 
         def obal():
             try:
@@ -883,7 +974,12 @@ class Karta:
             except BaseException as e:      # noqa: BLE001 – předat volajícímu původní výjimku
                 chyba.append(e)
                 return None
-        vysl, hodnota = kontakt.provest(k, obal, potvrzeno=True, overlay_bezi=False, over=over)
+        try:
+            vysl, hodnota = kontakt.provest(k, obal, potvrzeno=True, overlay_bezi=False, over=kontrola)
+        finally:
+            self._akce_od = vnejsi
+        if prevzal:
+            raise prevzal[0]
         if chyba:
             raise chyba[0]
         if vysl == kontakt.SPLNENO:
@@ -897,6 +993,106 @@ class Karta:
     def _zivy(self, gen):
         if not kontakt.platna(gen):
             raise Prerusen(kontakt.PRERUSENO, PRERUSENO_TEXT)
+        self._akce = None
+        self._hlidej()
+        self._akce = (gen, self.hodiny())
+
+    # --- převzetí majitelem ---------------------------------------------------------------------------
+    def _nainstaluj_hlidac(self):
+        """Posluchače převzetí do každého nového dokumentu karty i do toho, který je teď otevřený."""
+        try:   # bez Page.enable Chrome skript do nových dokumentů nevloží (Page.enable stránka nepozná, Runtime.enable ano)
+            self.s.call("Page.enable", timeout=5)
+            self.s.call("Page.addScriptToEvaluateOnNewDocument", {"source": _HLIDAC_JS}, timeout=5)
+        except CDPError:
+            pass
+        try:
+            self.s.call("Runtime.evaluate", {"expression": _HLIDAC_JS, "returnByValue": True}, timeout=5)
+        except CDPError:
+            pass
+
+    def _zaznam(self, v):
+        """Výsledek hlídače ze stránky → (čas s, druh) majitelovy události, nebo None (žádná / byla Tvorova)."""
+        if isinstance(v, str):
+            try:
+                v = json.loads(v)
+            except ValueError:
+                return None
+        if not isinstance(v, dict) or not isinstance(v.get("t"), (int, float)):
+            return None
+        t, druh, z = float(v["t"]) / 1000.0, str(v.get("druh") or "")[:16], str(v.get("z") or "")
+        if z == "nevi" and any(od - 0.05 <= t <= do + 0.3 for od, do in self._vlastni_useky):
+            return None                   # dokument okno vlastního vstupu neznal, ale Tvor zrovna vydával vstup
+        if self._majitel is None or t > self._majitel[0]:
+            self._majitel = (t, druh)
+        return t, druh
+
+    def _cti_majitele(self):
+        try:
+            self._zaznam(self.eval(_HLIDAC_CTI_JS, timeout=5))
+        except Zavreno:
+            raise
+        except CDPError:
+            pass
+        return self._majitel
+
+    def majitel_prevzal(self, od=None):
+        """Sáhl majitel do okna (klik, klávesa, kolečko, psaní, skrytí okna) po `od` (time.time() s; výchozí =
+        poslední uvolnění)?  → čas jeho poslední události (s), nebo None.  Čte jen čas a druh, nikdy klávesy."""
+        m = self._cti_majitele()
+        hranice = max(self._uvolneno, od if od is not None else self._uvolneno)
+        return m[0] if m is not None and m[0] > hranice else None
+
+    def uvolni_prevzeti(self):
+        """Majitel okno pustil (Pokračovat v Doupěti / nový úkol) – události do teď se už nepočítají."""
+        self._uvolneno = self.hodiny()
+        self._majitel = None
+
+    def _hlidej(self, m=None):
+        """Před vstupem: sáhl majitel během běžící akce → stop hned; jinak čekat na klid (KLID_S bez jeho vstupu).
+        Vyhodí MajitelPrevzal, vstup se pak nevydá.  m = už přečtený záznam (False = žádný), None = přečíst."""
+        if m is None:
+            m = self._cti_majitele()
+        od = self._akce_od if self._akce_od is not None else (self._akce[1] if self._akce else None)
+        if not m or m[0] <= self._uvolneno:
+            return
+        t, druh = m
+        if (od is not None and t >= od) or self.hodiny() - t < self.KLID_S:
+            raise MajitelPrevzal(t, druh)
+
+    def _vlastni(self, druhy, x=None, y=None):
+        """Okno „vlastní vstup“ ve stránce (do teď + LEASE_S, jen tyhle druhy událostí, u myši bod) – nastaví se
+        jen když je potřeba (jiný druh / bod, nebo končí).  Zároveň přečte hlídač: sáhl-li majitel → MajitelPrevzal."""
+        ted = self.hodiny()
+        l = self._lease
+        if l is not None and l[0] == druhy and l[1] == x and l[2] == y and ted < l[3] - 0.8:
+            return
+        do = ted + self.LEASE_S
+        self._lease = (druhy, x, y, do)
+        if self._vlastni_useky and self._vlastni_useky[-1][1] >= ted:
+            self._vlastni_useky[-1] = (self._vlastni_useky[-1][0], do)
+        else:
+            self._vlastni_useky.append((ted, do))
+            del self._vlastni_useky[:-30]
+        a = {"ms": int(self.LEASE_S * 1000), "druhy": list(druhy), "x": x, "y": y}
+        try:
+            v = self.eval(_HLIDAC_LEASE_JS % json.dumps(a), timeout=5)
+        except Zavreno:
+            raise
+        except CDPError:
+            return
+        self._zaznam(v)
+        self._hlidej(self._majitel or False)
+
+    def _vstup(self, method, params, hlidat=True):
+        """Jediné místo, kudy jde Input.* do stránky.  hlidat=False jen pro uvolnění (mouseReleased, keyUp) –
+        to se pošle vždy, ať nic nezůstane držené."""
+        if hlidat:
+            if method == "Input.dispatchMouseEvent":
+                if params.get("type") in ("mousePressed", "mouseWheel"):
+                    self._vlastni(_DRUHY_MYS, params.get("x"), params.get("y"))
+            else:
+                self._vlastni(_DRUHY_KLAV)
+        return self.s.call(method, params, timeout=10)
 
     def _cil_zapamatuj(self, x, y, k):
         """Prvek v bodě (x, y) si stránka zapamatuje (pod klíčem kontaktu).  False = v bodě nic není nebo to nejde
@@ -916,9 +1112,10 @@ class Karta:
 
     # --- myš ------------------------------------------------------------------------------------------
     def _mouse(self, typ, x, y, **kw):
+        hlidat = kw.pop("hlidat", typ != "mouseReleased")
         p = {"type": typ, "x": round(float(x), 2), "y": round(float(y), 2), "modifiers": kw.pop("modifiers", 0)}
         p.update(kw)
-        self.s.call("Input.dispatchMouseEvent", p, timeout=10)
+        self._vstup("Input.dispatchMouseEvent", p, hlidat=hlidat)
 
     def _oznam(self, x, y, ms, akce):
         if self.na_kurzor is not None:
@@ -940,10 +1137,18 @@ class Karta:
         self._oznam(x, y, ms, akce)
         n = int(max(4, min(40, d / 18.0)))
         dt = ms / 1000.0 / n
+        hlidano = self.hodiny()
         for px, py in _krivka(self.mys, (x, y), n, self.rng):
             if gen is not None and not kontakt.platna(gen):
                 self.mys = (px, py)
                 raise Prerusen(kontakt.PRERUSENO, PRERUSENO_TEXT)
+            if gen is not None and self.hodiny() - hlidano >= 0.25:     # majitel sáhl, zatímco kurzor jede / táhne
+                hlidano = self.hodiny()
+                try:
+                    self._hlidej()
+                except MajitelPrevzal:
+                    self.mys = (px, py)
+                    raise
             self._mouse("mouseMoved", px, py, buttons=self.tlacitka, button="left" if self.tlacitka else "none")
             self.sleep(dt)
         self.mys = (x, y)
@@ -1038,11 +1243,11 @@ class Karta:
                     down.update(text=text, unmodifiedText=text)
                 if cmd:
                     down["commands"] = [cmd]
-                self.s.call("Input.dispatchKeyEvent", down, timeout=10)
+                self._vstup("Input.dispatchKeyEvent", down)
                 self.sleep(self.rng.uniform(0.03, 0.07))
-                self.s.call("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
+                self._vstup("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
                                                        "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk},
-                            timeout=10)
+                            hlidat=False)
                 self.sleep(self.rng.uniform(0.04, 0.09))
             return True
         return self._brana(k, uhozy)
@@ -1051,7 +1256,7 @@ class Karta:
         """Heslo do pole najednou (Input.insertText): stránka ho bere jako vstup, Tvor ho nikam nehlásí – ani
         kurzoru klona, ani do logu."""
         k = self._kontakt("type", kontakt_)
-        return self._brana(k, lambda: self.s.call("Input.insertText", {"text": str(text or "")}, timeout=10) or True)
+        return self._brana(k, lambda: self._vstup("Input.insertText", {"text": str(text or "")}) or True)
 
     def pis(self, text, stop=None, cps=None, kontakt_=None):
         """Píše po znacích lidským tempem.  Znaky z anglické klávesnice jako úhozy, ostatní (háčky, čárky,
@@ -1075,12 +1280,12 @@ class Karta:
                         d.update(code="Digit" + ch, windowsVirtualKeyCode=ord(ch))
                     elif ch == " ":
                         d.update(code="Space", windowsVirtualKeyCode=32)
-                    self.s.call("Input.dispatchKeyEvent", d, timeout=10)
+                    self._vstup("Input.dispatchKeyEvent", d)
                     up = {k2: v for k2, v in d.items() if k2 not in ("text", "unmodifiedText")}
                     up["type"] = "keyUp"
-                    self.s.call("Input.dispatchKeyEvent", up, timeout=10)
+                    self._vstup("Input.dispatchKeyEvent", up, hlidat=False)
                 else:
-                    self.s.call("Input.insertText", {"text": ch}, timeout=10)
+                    self._vstup("Input.insertText", {"text": ch})
                 pauza = 1.0 / cps * self.rng.uniform(0.6, 1.5)
                 if ch == " " and self.rng.random() < 0.12:
                     pauza += self.rng.uniform(0.15, 0.4)          # občas se zamyslí mezi slovy
@@ -1223,10 +1428,10 @@ class Karta:
                      "nativeVirtualKeyCode": vk}
                 if t:
                     d.update(text=t, unmodifiedText=t)
-                self.s.call("Input.dispatchKeyEvent", d, timeout=10)
-                self.s.call("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
+                self._vstup("Input.dispatchKeyEvent", d)
+                self._vstup("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
                                                        "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk},
-                            timeout=10)
+                            hlidat=False)
             elif len(text) == 1 and text.isascii() and (text.isalnum() or text in " .,-!?;:'\"()/@#&*+=_%"):
                 d = {"type": "keyDown", "key": text, "text": text, "unmodifiedText": text}
                 if text.isalpha():
@@ -1235,12 +1440,12 @@ class Karta:
                     d.update(code="Digit" + text, windowsVirtualKeyCode=ord(text))
                 elif text == " ":
                     d.update(code="Space", windowsVirtualKeyCode=32)
-                self.s.call("Input.dispatchKeyEvent", d, timeout=10)
+                self._vstup("Input.dispatchKeyEvent", d)
                 up = {k2: v for k2, v in d.items() if k2 not in ("text", "unmodifiedText")}
                 up["type"] = "keyUp"
-                self.s.call("Input.dispatchKeyEvent", up, timeout=10)
+                self._vstup("Input.dispatchKeyEvent", up, hlidat=False)
             else:
-                self.s.call("Input.insertText", {"text": text}, timeout=10)
+                self._vstup("Input.insertText", {"text": text})
             return True
         return self._brana(k, vstup, over=over)
 

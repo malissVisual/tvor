@@ -432,6 +432,8 @@ class AdapterKarta:
         try:
             return self.k.vyber_v_poli(prvek, a, b, over=over,
                                        kontakt_=kontakt.Kontakt("select", gen=gen)) is not None
+        except cdp.MajitelPrevzal:
+            raise                       # majitel sáhl do okna: nespolknout, krok končí
         except cdp.KontaktOdmitnut:
             return False
 
@@ -442,6 +444,8 @@ class AdapterKarta:
         import cdp
         try:
             return bool(self.k.vloz_text(text, over=over, kontakt_=kontakt.Kontakt("type", gen=gen)))
+        except cdp.MajitelPrevzal:
+            raise                       # majitel sáhl do okna: nespolknout, krok končí
         except cdp.KontaktOdmitnut:
             return False
 
