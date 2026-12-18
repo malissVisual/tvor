@@ -214,3 +214,16 @@ def test_a_tap_flashes_under_every_skin():
                                for op in ops), name
                     flashes += 1
         assert flashes > 5, name
+
+
+def test_swarm_is_one_creature_not_loose_beads():
+    """Swarm: a dense skin of beads over one body, and a face (two eyes) - not a handful of loose balls."""
+    core = skins.SWARM_PALETTES["swarm"]["core"]
+    for t, _sim, geo, _p, ops in _run("swarm", seconds=6.0):
+        if t < 1.0:
+            continue
+        beads = sum(len(op[1]) for op in ops if op[0] == "polys" and op[2][3] == 1.0)
+        assert beads > 100, beads
+        eyes = [op for op in ops if op[0] == "ellipse" and op[6][:3] == core]
+        if geo["face"]["happy"] < 0.5 and geo["face"]["sleep"] < 0.5:
+            assert len(eyes) == 2

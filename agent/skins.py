@@ -2336,8 +2336,11 @@ class Pendulum(_Aura):
 
 
 # ----------------------------------------------------------------- swarm --
-# A cloud of chrome beads with glowing cores, one will.  It flows after the walk; a working leg
-# is a chain of beads streaming to the tip and back.
+# A living drop of liquid metal whose skin is a swarm of tiny chrome beads with glowing cores, one
+# will: two eyes of light, a wave of light that runs through the beads, and a working leg that
+# pours out as an arm of liquid chrome with the beads streaming along it to the tip and back.
+# The beads are drawn in a few depth layers, each one batched (outline, body, sheen, glint, cores),
+# so a dense swarm costs fewer draw calls than a sparse one drawn bead by bead.
 
 SWARM_PALETTES = {
     "swarm":        {"chrome": (0.87, 0.89, 0.90), "core": (0.37, 0.95, 0.84)},
@@ -2345,7 +2348,20 @@ SWARM_PALETTES = {
     "swarm-ash":    {"chrome": (0.26, 0.26, 0.26), "core": (1.0, 0.29, 0.16)},
     "swarm-trigon": {"chrome": (0.66, 0.96, 0.91), "core": (0.48, 0.36, 1.0)},
 }
-SWARM_N = 46
+SWARM_N = 168          # beads on the skin
+SWARM_DUST = 14        # free motes drifting around it
+SWARM_LAYERS = 4
+
+
+_CIRC = {}
+
+
+def _circ(x, y, rx, ry, n):
+    """_ell_pts without the trig: an axis-aligned ellipse from a cached unit circle of n points."""
+    u = _CIRC.get(n)
+    if u is None:
+        u = _CIRC[n] = [(math.cos(TAU * j / n), math.sin(TAU * j / n)) for j in range(n)]
+    return [(x + c * rx, y + sn * ry) for c, sn in u]
 
 
 class Swarm(_Aura):
@@ -2354,15 +2370,53 @@ class Swarm(_Aura):
     def __init__(self, name="swarm"):
         super().__init__(name)
         ga = math.pi * (3.0 - math.sqrt(5.0))
-        self.slots = []                # unit sphere (Fibonacci)
+        r = _rng(41)
+        self.slots = []                # unit sphere (Fibonacci), a little jitter so it is not a lattice
         for k in range(SWARM_N):
             z = 1.0 - 2.0 * (k + 0.5) / SWARM_N
-            r = math.sqrt(1.0 - z * z)
-            self.slots.append((r * math.cos(ga * k), r * math.sin(ga * k), z))
-        r = _rng(41)
-        self.lag = [3.0 + 9.0 * r() for _ in range(SWARM_N)]
+            q = math.sqrt(1.0 - z * z)
+            a = ga * k + 0.25 * (r() - 0.5)
+            self.slots.append((q * math.cos(a), q * math.sin(a), z, 0.85 + 0.3 * r()))
+        self.lag = [4.0 + 10.0 * r() for _ in range(SWARM_N)]
+        self.dust = [(r() * TAU, 1.25 + 0.5 * r(), 0.4 + 0.9 * r(), r() * TAU) for _ in range(SWARM_DUST)]
         self.pos = None
         self.spin = 0.0
+
+    def beads(self, ops, beads, s, P, hap, sleep, t, R, cx, cy):
+        """beads: [(x, y, z, r, a)] -> depth-sorted layers, each a handful of batched multi-polygon fills."""
+        ch, core = P["chrome"], P["core"]
+        lx, ly = _norm_light()
+        dark = _mix(ch, (0.0, 0.0, 0.0), 0.62)
+        beads.sort(key=lambda b: b[2])
+        n = len(beads)
+        glow = (1.0 - 0.6 * sleep)
+        for L in range(SWARM_LAYERS):
+            part = beads[n * L // SWARM_LAYERS: n * (L + 1) // SWARM_LAYERS]
+            if not part:
+                continue
+            k = L / (SWARM_LAYERS - 1)                             # 0 = far, 1 = near
+            outl, body, sheen, shade, glint, hot, warm = [], [], [], [], [], [], []
+            for (x, y, z, r, a) in part:
+                outl.append(_circ(x, y, r + 0.6 * s, r + 0.6 * s, 14))
+                body.append(_circ(x, y, r, r, 14))
+                if k > 0.5:                                        # the near beads get a shadowed underside
+                    shade.append(_circ(x - lx * r * 0.32, y - ly * r * 0.32, r * 0.55, r * 0.55, 10))
+                sheen.append(_circ(x + lx * r * 0.22, y + ly * r * 0.22, r * 0.62, r * 0.62, 12))
+                glint.append(_circ(x + lx * r * 0.45, y + ly * r * 0.45, r * 0.22, r * 0.22, 6))
+                w = 0.5 + 0.5 * math.sin(t * 3.2 - (y - cy) / R * 3.0 + (x - cx) / R * 1.2)   # a wave of light runs up the swarm
+                if w > 0.55:
+                    (hot if w > 0.85 else warm).append(_circ(x - lx * r * 0.2, y - ly * r * 0.2, r * 0.34, r * 0.34, 7))
+                self.keep(x, y, r + 1.0 * s)
+            ops.append(("polys", outl, (0.0, 0.0, 0.0, _q(0.28 + 0.12 * k))))
+            ops.append(("polys", body, _mix(dark, ch, 0.30 + 0.35 * k) + (1.0,)))
+            if shade:
+                ops.append(("polys", shade, _mix(dark, (0.0, 0.0, 0.0), 0.35) + (_q(0.45),)))
+            ops.append(("polys", sheen, _mix(ch, (1.0, 1.0, 1.0), 0.10 + 0.25 * k) + (_q(0.55 + 0.25 * k),)))
+            if warm:
+                ops.append(("polys", warm, core + (_q((0.45 + 0.2 * hap) * glow),)))
+            if hot:
+                ops.append(("polys", hot, _mix(core, (1.0, 1.0, 1.0), 0.35) + (_q((0.85 + 0.15 * hap) * glow),)))
+            ops.append(("polys", glint, (1.0, 1.0, 1.0, _q(0.65 + 0.3 * k))))
 
     def __call__(self, geo):
         ops = self.begin(geo)
@@ -2371,17 +2425,19 @@ class Swarm(_Aura):
         hap, conf, sleep = face.get("happy", 0.0), face.get("confused", 0.0), face.get("sleep", 0.0)
         ce = geo["core_ellipse"]
         cx, cy = ce["x"], ce["y"] - 14 * s
-        R = 30 * s * (1 - 0.25 * sleep) * (1 + 0.08 * hap * abs(math.sin(t * 6)))
-        self.spin += self.dt * (0.5 + 1.2 * geo.get("glow", 0.5))
+        R = 30 * s * (1 - 0.18 * sleep) * (1 + 0.06 * hap * abs(math.sin(t * 6)))
+        self.spin += self.dt * (0.35 + 0.8 * geo.get("glow", 0.5))
         c1, s1 = math.cos(self.spin), math.sin(self.spin)
         c2, s2 = math.cos(0.5), math.sin(0.5)
+        breathe = 1.0 + 0.025 * math.sin(t * 2.1) * (1 - sleep)
         targets = []
-        for (x, y, z) in self.slots:
+        for (x, y, z, _sz) in self.slots:
             x, z = x * c1 - z * s1, x * s1 + z * c1                # spin round the vertical, tilt toward the viewer
             y, z = y * c2 - z * s2, y * s2 + z * c2
-            jit = 1.0 + 0.12 * conf * math.sin(t * 13 + x * 7)
+            jit = breathe * (1.0 + 0.12 * conf * math.sin(t * 13 + x * 7))
             targets.append([cx + x * R * jit, cy + y * R * jit, z])
         work = self.working(geo)
+        streaming = {}
         for i, td, a in work:                                      # beads stream along the working leg
             pts = td["center"]
             mine = [k for k in range(SWARM_N) if k % 8 == i]
@@ -2394,35 +2450,79 @@ class Swarm(_Aura):
                 fy = pts[q0][1] + (pts[q1][1] - pts[q0][1]) * (q - q0)
                 tg = targets[k]
                 targets[k] = [tg[0] + (fx - tg[0]) * a, tg[1] + (fy - tg[1]) * a, tg[2] * (1 - a) + 0.6 * a]
-            tx, ty = td["tip"]
-            self.tip_glow(tx, ty, P["core"], a, s)
+                streaming[k] = a
         if self.pos is None:
             self.pos = [list(p) for p in targets]
         for k, p in enumerate(self.pos):
             e = min(1.0, self.dt * self.lag[k])
             for j in range(3):
                 p[j] += (targets[k][j] - p[j]) * e
-        ground_ops(ops, geo, P["core"], self.keep)
-        self.shadow(ce["x"] + SV[0] * 30 * s, ce["y"] + SV[1] * 30 * s, R * 1.3, R * 1.0, 0.0, 0.25)
-        ops.append(("radial_ellipse", cx, cy, R * 1.9, R * 1.9, 0.0, ((0.0, P["core"] + (_q(0.18 + 0.15 * hap),)), (1.0, P["core"] + (0.0,)))))
-        self.keep(cx, cy, R * 2)
-        ch = P["chrome"]
+        ch, core = P["chrome"], P["core"]
         lx, ly = _norm_light()
-        dark = _mix(ch, (0.0, 0.0, 0.0), 0.6)
-        for (x, y, z) in sorted(self.pos, key=lambda p: p[2]):
-            r = (3.6 + 1.4 * z) * s
-            dk = 0.55 + 0.45 * (z + 1) / 2
-            ops.append(("circle", x, y, r + 0.7 * s, (0.0, 0.0, 0.0, 0.6)))
-            ops.append(("radial", _ell_pts(x, y, r, r, 0.0, 12), (x + lx * r * 0.45, y + ly * r * 0.45, 0.0), (x, y, r * 1.1),
-                        ((0.0, (1.0, 1.0, 1.0, 1.0)), (0.35, _mix(ch, (1.0, 1.0, 1.0), 0.2 * dk) + (1.0,)), (0.75, _mix(dark, ch, dk) + (1.0,)),
-                         (1.0, dark + (1.0,)))))
-            ops.append(("circle", x - lx * r * 0.25, y - ly * r * 0.25, r * 0.32, P["core"] + (_q((0.6 + 0.4 * hap) * (1 - 0.6 * sleep)),)))
+        ground_ops(ops, geo, core, self.keep)
+        self.shadow(ce["x"] + SV[0] * 30 * s, ce["y"] + SV[1] * 30 * s, R * 1.3, R * 1.0, 0.0, 0.28)
+        ops.append(("radial_ellipse", cx, cy, R * 1.9, R * 1.9, 0.0, ((0.0, core + (_q(0.16 + 0.15 * hap),)), (1.0, core + (0.0,)))))
+        self.keep(cx, cy, R * 2)
+        # the beads hold together as a drop of liquid metal: its centre follows the beads, it sags a little
+        mx = sum(p[0] for k, p in enumerate(self.pos) if k not in streaming) / max(1, SWARM_N - len(streaming))
+        my = sum(p[1] for k, p in enumerate(self.pos) if k not in streaming) / max(1, SWARM_N - len(streaming))
+        bead_r = lambda k, z: (2.2 + 1.1 * z) * s * self.slots[k][3]          # noqa: E731
+        self.beads(ops, [(p[0], p[1], p[2], bead_r(k, p[2]), 1.0) for k, p in enumerate(self.pos)
+                         if p[2] < -0.05 and k not in streaming and (p[0] - mx) ** 2 + (p[1] - my) ** 2 > (0.78 * R) ** 2],
+                   s, P, hap, sleep, t, R, cx, cy)                 # only the rim of the far side peeks out
+        dk = _mix(ch, (0.0, 0.0, 0.0), 0.55)
+        for i, td, a in work:                                      # the working leg pours out as an arm of liquid chrome
+            pts = td["center"]
+            ops.append(("polys", [_ribbon(pts, 13 * s, 5.2 * s)], (0.0, 0.0, 0.0, _q(0.55 * a))))
+            ops.append(("polys", [_ribbon(pts, 11 * s, 3.8 * s)], dk + (_q(a),)))
+            ops.append(("polys", [_ribbon([(x + lx * 1.6 * s, y + ly * 1.6 * s) for x, y in pts], 5.5 * s, 1.6 * s)],
+                        _mix(ch, (1.0, 1.0, 1.0), 0.25) + (_q(0.75 * a),)))
+            ops.append(("line", [(x + lx * 2.4 * s, y + ly * 2.4 * s) for x, y in pts[2:-2]], 1.0 * s, (1.0, 1.0, 1.0, _q(0.7 * a))))
+            for x, y in pts[::3]:
+                self.keep(x, y, 8 * s)
+        self.ball(mx, my, R * 0.9, R * 0.88, _mix(ch, (0.0, 0.0, 0.0), 0.42), gloss=0.75)
+        ops.append(("radial_ellipse", mx, my + R * 0.25, R * 0.75, R * 0.5, 0.0,                  # light from the cores inside
+                    ((0.0, core + (_q(0.28 * (1 - 0.6 * sleep)),)), (1.0, core + (0.0,)))))
+        self.beads(ops, [(p[0], p[1], p[2], bead_r(k, p[2]), 1.0) for k, p in enumerate(self.pos)
+                         if p[2] >= -0.05 or k in streaming], s, P, hap, sleep, t, R, cx, cy)
+        # motes: loose beads orbiting the drop, catching the light
+        dust = []
+        for (ph, rr, sp, wob) in self.dust:
+            u = ph + t * sp
+            x = mx + math.cos(u) * R * rr
+            y = my + math.sin(u) * R * rr * 0.55 + 4 * s * math.sin(t * 1.7 + wob)
+            r = (1.1 + 0.6 * math.sin(u)) * s
+            dust.append(_circ(x, y, r, r, 8))
             self.keep(x, y, r + 1 * s)
+        ops.append(("polys", dust, _mix(ch, (1.0, 1.0, 1.0), 0.4) + (_q(0.75),)))
+        # the face: two eyes of light, looking where it looks, blinking, ^ ^ when happy
+        lu, lv = geo.get("look", (0.0, 0.0))
+        eyes = geo.get("eyes") or []
+        blink = min(1.0, eyes[0][3]) if eyes else 1.0
+        blink *= 1.0 - sleep
+        fx, fy = mx + lu * 7 * s, my - 2 * s + lv * 5 * s
+        for sd in (-1, 1):
+            ex, ey = fx + sd * 9.5 * s, fy
+            ops.append(("radial_ellipse", ex, ey, 11 * s, 12 * s, 0.0, ((0.0, core + (_q(0.55 * (1 - 0.7 * sleep)),)), (1.0, core + (0.0,)))))
+            if hap > 0.5:
+                arc = [(ex + math.cos(th) * 4.5 * s, ey + 2 * s - math.sin(th) * 4.5 * s) for th in (0.2 + 2.74 * j / 8 for j in range(9))]
+                ops.append(("line", arc, 3.6 * s, (0.0, 0.0, 0.0, 0.8)))
+                ops.append(("line", arc, 2.0 * s, _mix(core, (1.0, 1.0, 1.0), 0.4) + (1.0,)))
+            else:
+                ry = max(0.7 * s, 6.2 * s * blink)
+                ops.append(("ellipse", ex, ey, 5.2 * s, ry + 1.2 * s, 0.0, (0.0, 0.0, 0.0, 0.85)))
+                ops.append(("ellipse", ex, ey, 3.8 * s, ry, 0.0, core + (1.0,)))
+                if blink > 0.3:
+                    ops.append(("ellipse", ex + lu * 0.8 * s, ey + lv * 0.8 * s, 1.6 * s, ry * 0.5, 0.0, _mix(core, (1.0, 1.0, 1.0), 0.75) + (0.95,)))
+                    ops.append(("circle", ex - 1.3 * s, ey - ry * 0.45, 0.9 * s, (1.0, 1.0, 1.0, 0.9)))
+            self.keep(ex, ey, 12 * s)
         for i, td, a in work:                                      # the beads at the tip gather into a claw
             tx, ty = td["tip"]
+            self.tip_glow(tx, ty, core, a, s)
             ux, uy = _tip_dir(td)
             nx, ny = -uy, ux
             sp = 0.45 + 0.35 * self.press(td, s)
+            claw = []
             for m in (-2, -1, 0, 1, 2):
                 for j, (d, r) in enumerate(((3.5, 2.6), (7.5, 2.1), (10.5, 1.6))):
                     q = m * sp * (0.6 + 0.4 * j)
@@ -2430,13 +2530,10 @@ class Swarm(_Aura):
                     dx, dy = ux * c - nx * sn, uy * c - ny * sn
                     x = tx - ux * 6 * s + dx * d * s + nx * m * 1.5 * s * (1 - j / 3)
                     y = ty - uy * 6 * s + dy * d * s + ny * m * 1.5 * s * (1 - j / 3)
-                    rr = r * s * (0.7 + 0.3 * a)
-                    ops.append(("circle", x, y, rr + 0.6 * s, (0.0, 0.0, 0.0, _q(0.6 * a))))
-                    ops.append(("radial", _ell_pts(x, y, rr, rr, 0.0, 10), (x + lx * rr * 0.45, y + ly * rr * 0.45, 0.0), (x, y, rr * 1.1),
-                                ((0.0, (1.0, 1.0, 1.0, _q(a))), (0.45, ch + (_q(a),)), (1.0, dark + (_q(a),)))))
-                    self.keep(x, y, rr + 1 * s)
-            ops.append(("circle", tx, ty, 2.2 * s, P["core"] + (_q(0.9 * a),)))
-        return self.finish(geo, P["core"])
+                    claw.append((x, y, 0.9, r * s * (0.7 + 0.3 * a), a))
+            self.beads(ops, claw, s, P, hap, sleep, t, R, cx, cy)
+            ops.append(("circle", tx, ty, 2.2 * s, core + (_q(0.9 * a),)))
+        return self.finish(geo, core)
 
 
 def s_(geo):
