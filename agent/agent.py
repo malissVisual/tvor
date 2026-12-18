@@ -4111,6 +4111,7 @@ class Spider:
                 ex.bez_tazeni = True                   # trénink je jen čtení: nic nepřetahovat (soubory, okna)
                 ex.jen_ax = True                       # majitelovu myš v tréninku nikdy: co nejde přes AX, nejde
                 _bez_mysi(True)
+                self._hlidej_zonu_aplikace(ov)         # pavouk pracuje u okna aplikace, ne u Docku a Koše
             else:
                 _bez_mysi(vlastni_okno)                # vlastní okno: myš majitele zůstává jemu; plocha: smí ji vzít
             if vlastni_okno and D.IS_MAC:
@@ -4140,8 +4141,47 @@ class Spider:
                 self._uklid_oken(karta)                # karty z odkazů (target=_blank) nenechávat otevřené
                 self._vrat_popredi(getattr(self, "_pred_okno", None))
             ov.send("computer", on=False)
+            zs = getattr(self, "_zona_app_stop", None)
+            if zs is not None:                         # konec kola v aplikaci: zóna aplikace pryč
+                zs.set()
+                self._zona_app_stop = None
+                ov.send("zone", rect=None)
             if CA.STOP.is_set():
                 ov.send("stop")                      # zrušit rozběhnuté animace chapadel
+
+    def _hlidej_zonu_aplikace(self, ov):
+        """Trénink v aplikaci Macu: zóna pavouka = okno aplikace vepředu (Kalkulačka…), každou sekundu znovu."""
+        ov.send("zone", rect=None)                     # zóna Tvorova Chrome z webového kola sem nepatří
+        if not D.IS_MAC:
+            return
+        stop = threading.Event()
+        self._zona_app_stop = stop
+        try:
+            vlastni = set(getattr(D.get_desktop(), "own_pids", ()) or ()) | {os.getpid()}
+        except Exception:
+            vlastni = {os.getpid()}
+
+        def smycka():
+            posledni = None
+            while not stop.is_set():
+                try:
+                    d = D.get_desktop()
+                    fa = d.frontmost_app() or {}
+                    pid = fa.get("pid")
+                    rect = None
+                    if pid and pid not in vlastni:
+                        okna = [w for w in d.windows() if w.get("pid") == pid and w.get("layer") == 0
+                                and w.get("bounds") and w["bounds"][2] > 120 and w["bounds"][3] > 80]
+                        if okna:
+                            rect = [round(float(v), 1) for v in okna[0]["bounds"]]   # nejpřednější okno aplikace
+                    klic = (tuple(rect) if rect else None, fa.get("bundle_id"))
+                    if rect and klic != posledni:
+                        ov.send("zone", rect=rect, app=fa.get("bundle_id") or "")
+                        posledni = klic
+                except Exception as e:
+                    dlog("zóna aplikace:", e)
+                stop.wait(1.0)
+        threading.Thread(target=smycka, daemon=True, name="zona-aplikace").start()
 
     def _pc_run(self, client, ex, pc_task, skills, biz, soc, karta):
         if karta is not None and getattr(self, "klon", None) is None:

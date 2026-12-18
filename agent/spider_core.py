@@ -604,6 +604,7 @@ class SpiderSim:
             r = m.get("rect")
             self.zone = (tuple(float(_num(v)) for v in r[:4]) if isinstance(r, (list, tuple)) and len(r) >= 4
                          else None)
+            self.zone_app = str(m.get("app") or "com.google.Chrome")   # čí okno to je (pauza, když je vepředu jiné)
         elif c == "trophies":
             self.trophies = int(clamp(_num(m.get("n", 0)), 0, 999))
         elif c == "think":

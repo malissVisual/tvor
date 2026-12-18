@@ -415,6 +415,32 @@ except Exception as e:
     _stop = "prošel" in str(e)
 ok(_n_ok == _PK.PlochaKarty.SKROLU_NA_STRANKU and _stop, "vlastní okno: po stejné stránce neskroluje donekonečna")
 
+class _KK2:
+    def info(s): return ("https://www.yr.no/en/details/table/2-3078610", "Brno")
+    def klik(s, *a, **k): pass
+    def kolecko(s, *a, **k): pass
+_pk2 = _PK.PlochaKarty.__new__(_PK.PlochaKarty); _pk2.k = _KK2(); _pk2.limit_skrolu = True
+_n2 = 0
+try:
+    for _ in range(10):
+        _pk2.click(500, 300); _n2 += 1
+    _st2 = False
+except Exception as e:
+    _st2 = "klikl" in str(e)
+ok(_st2 and _n2 == _PK.PlochaKarty.STEJNY_KLIK, "vlastní okno: neklikne pořád na stejný bod grafu")
+_pk3 = _PK.PlochaKarty.__new__(_PK.PlochaKarty); _pk3.k = _KK2(); _pk3.limit_skrolu = True
+_n3 = 0
+try:
+    for i in range(200):
+        _pk3.click(30 * (i % 40), 30 * (i // 40)); _n3 += 1
+    _st3 = False
+except Exception as e:
+    _st3 = "dokonči" in str(e)
+ok(_st3 and _n3 == _PK.PlochaKarty.AKCI_NA_WEB, "vlastní okno: na jednom webu se netočí donekonečna")
+_pk4 = _PK.PlochaKarty.__new__(_PK.PlochaKarty); _pk4.k = _KK2(); _pk4.limit_skrolu = False
+for _ in range(60): _pk4.click(500, 300)
+ok(True, "mimo trénink (sítě) bez limitu kliků")
+
 _sim2 = _SC.SpiderSim(1440, 900)
 _sim2.handle({"cmd": "zone", "rect": [260, 40, 920, 760]})
 _sim2.zone_pauza = True

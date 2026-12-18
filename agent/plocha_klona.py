@@ -141,7 +141,39 @@ class PlochaKarty:
     def move(self, x, y, glide=True, flags=0):
         self.k.presun(x, y)
 
+    AKCI_NA_WEB = 45                      # kliky+posuny na jedné doméně; pak se jen točí (yr.no: 7 min Details/Graph/Table)
+    STEJNY_KLIK = 3                       # tolikrát smí kliknout na stejné místo stejné stránky
+
+    def _rozpocet(self, url, x=None, y=None):
+        """Trénink: hlídá točení dokola i bez skrolování (přepínání pohledů, klik na stejný bod grafu)."""
+        if not (self.limit_skrolu and url):
+            return
+        d = self.k.__dict__
+        try:
+            host = (url.split("//", 1)[-1].split("/", 1)[0] or "").lower()
+        except Exception:
+            host = ""
+        weby = d.setdefault("_skroly", {}).setdefault("#weby", {})
+        weby[host] = weby.get(host, 0) + 1
+        if weby[host] > self.AKCI_NA_WEB:
+            raise CA.D.DesktopError("Na %s už jsi udělal %d kroků. Co tu je, už máš – další klikání nic nového nepřinese. "
+                                    "Úkol hned dokonči s tím, co víš, a poctivě napiš, co web nenabízí "
+                                    "(např. jen 6h bloky místo hodin)." % (host, weby[host] - 1))
+        if x is None:
+            return
+        kliky = d["_skroly"].setdefault("#kliky", {})
+        klic = (url, int(x) // 25, int(y) // 25)
+        kliky[klic] = kliky.get(klic, 0) + 1
+        if kliky[klic] > self.STEJNY_KLIK:
+            raise CA.D.DesktopError("Na tohle místo jsi už klikl %d× a nic nového se neukázalo. Neopakuj to – "
+                                    "zkus jiný prvek, jiný zdroj, nebo úkol dokonči s tím, co máš." % (kliky[klic] - 1))
+
     def click(self, x, y, button="left", count=1, mods=()):
+        try:
+            url = self.k.info()[0]
+        except Exception:
+            url = ""
+        self._rozpocet(url, x, y)
         self.k.klik(x, y, button=button, count=count, mods=_mods(mods))
 
     def mouse_down(self, mods=()):
@@ -165,6 +197,7 @@ class PlochaKarty:
             url = ""
         pocty = self.k.__dict__.setdefault("_skroly", {})   # na kartě: platí přes všechna use_computer kola
         pocty[url] = pocty.get(url, 0) + 1
+        self._rozpocet(url)
         if self.limit_skrolu and url and pocty[url] > self.SKROLU_NA_STRANKU:
             raise CA.D.DesktopError("Tuhle stránku už jsi prošel (%d× posun). Další skrolování nic nového nepřinese – "
                                     "vezmi z ní, co máš, a jdi na další zdroj, nebo úkol dokonči." % (pocty[url] - 1))

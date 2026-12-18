@@ -3563,7 +3563,7 @@ class Overlay:
             try:
                 from AppKit import NSWorkspace
                 fa = NSWorkspace.sharedWorkspace().frontmostApplication()
-                sim.zone_pauza = str(fa.bundleIdentifier() or "") != "com.google.Chrome"
+                sim.zone_pauza = str(fa.bundleIdentifier() or "") != getattr(sim, "zone_app", "com.google.Chrome")
             except Exception:
                 sim.zone_pauza = False
         # majitel hýbe myší?
