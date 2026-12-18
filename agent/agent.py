@@ -42,6 +42,7 @@ from rich.tree import Tree
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, HERE)
 import computer_agent as CA  # noqa: E402
+import kontakt  # noqa: E402
 import pomocnici  # noqa: E402
 import uceni  # noqa: E402
 import dovednosti  # noqa: E402
@@ -319,15 +320,27 @@ _TRENINK_ZAKAZ_APP = re.compile(r"nastaven[ií]|system settings|system preferenc
                                 r"sn[ií]mek obrazovky|screenshot|termin[aá]l|activity monitor|monitor aktivity", re.I)
 
 
+def _nacti_instrukce_tvora():
+    """Stabilní pravidla Tvora (docs/TVOR-JEDNO-ZADANI.md, oddíl 11) – načtou se jednou při importu."""
+    try:
+        with open(os.path.join(HERE, "INSTRUKCE_TVORA.md"), encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
+
+
+INSTRUKCE_TVORA = _nacti_instrukce_tvora()
+
+
 def system_for(policy=None):
-    """Systémový prompt podle povolení majitele."""
+    """Systémový prompt podle povolení majitele: nejdřív stabilní pravidla (kvůli cache promptu), pak stav."""
     pol = policy or POLICY
     names = [t["name"] for t in tools_for(pol)]
-    s = ["Jsi pavouk – malý černý lesklý pavouk se zelenýma očima a osmi nožičkami, který žije na obrazovce "
-         "uživatelova Macu (na snímcích se tak vidíš) a pomáhá mu "
-         "jako člověk u počítače. " + CA.dnes_cs(),
-         "Nástroje: " + ", ".join(TOOL_NAMES_CS[n] for n in names) + ".",
-         "Majitel tě chce VIDĚT pracovat na obrazovce – nestůj a jen nevypisuj text."]
+    s = [INSTRUKCE_TVORA, "### Nástroje a aktuální nastavení"] if INSTRUKCE_TVORA else []
+    s += ["Na snímcích obrazovky se vidíš jako Tvor (vzhled podle Šatny), pomáháš majiteli jako člověk "
+          "u počítače. " + CA.dnes_cs(),
+          "Nástroje: " + ", ".join(TOOL_NAMES_CS[n] for n in names) + ".",
+          "Majitel tě chce VIDĚT pracovat na obrazovce – nestůj a jen nevypisuj text."]
     if "zapis_poznamku" in names:
         s.append("Sbírej a uklízej: co majitel bude chtít najít později (rešerše, kontakty, odkazy, nápady), na konci "
                  "uspořádej do pár bodů a ulož nástrojem zapis_poznamku – otevře Poznámky, zapíše, připne odkazy a okna "
@@ -386,8 +399,9 @@ def system_for(policy=None):
                  "požádá, slušně vysvětli, že to jde povolit v Nastavení.")
     if permissions.PLNE_SCHOPNOSTI:
         s.append("Umíš na Macu všechno, co člověk: Terminál a příkazy, Nastavení systému, soubory (i přesun do koše), "
-                 "přihlašování, formuláře, platby. Nic z toho neodmítej předem – prostě to udělej. U hesel, plateb, "
-                 "trvalého mazání a zabezpečení macOS se majitele ukáže okno Ano/Ne samo, ty se neptej zvlášť.")
+                 "přihlašování a formuláře. Před hesly, bankovnictvím, zabezpečením macOS, rizikovým příkazem "
+                 "v Terminálu a trvalým mazáním se zastav – majiteli se ukáže okno Ano/Ne s dopadem; bez odpovědi "
+                 "to znamená Ne. Platby, finální bankovní operace a fakturaci provádí vždy majitel osobně.")
     else:
         s.append("Nikdy nemažeš soubory, nespouštíš příkazy v Terminálu, nezadáváš hesla ani platební údaje a nic "
                  "neodesíláš ani nekupuješ bez výslovného souhlasu majitele.")
@@ -406,7 +420,8 @@ def system_for(policy=None):
              "Když jedna cesta nejde, zvol jinou: AI nástroj, který majitel má, nebo to udělej ručně úplně bez AI.")
     s.append("Jen když bez majitele opravdu nejde pokračovat (chybí údaj, který nikde nezjistíš), zavolej ask_user: "
              "krátká otázka + 2–4 možnosti, které sis sám zjistil. Tvor na majitele zamává; když neodpoví nebo zvolí "
-             "„Najdi sám“, vyber nejlepší možnost sám a pokračuj. Cookie lišty, souhlasová a vyskakovací okna zavírej "
+             "„Najdi sám“, vyber nejlepší bezpečnou vratnou možnost sám a pokračuj (povinné potvrzení bez odpovědi "
+             "je vždy Ne). Cookie lišty, souhlasová a vyskakovací okna zavírej "
              "sám a nikdy se na ně neptej. Navazující zprávy ber jako pokračování předchozího rozhovoru. Odpověď není výčet "
              "nalezených webů: z každého přečteného zdroje vezmi to podstatné a udělej z toho hotový výsledek (shrnutí, "
              "porovnání, doporučení) s odkazy u tvrzení. Nehledej nic, co úkol nepotřebuje.")
@@ -1551,15 +1566,24 @@ class Overlay:
         return ok
 
     def click(self, x, y, on_tap=None, cmd="click"):
-        """Pavouk ťukne nohou do (x, y). on_tap() se zavolá v okamžiku dotyku (nebo po timeoutu) – vždy."""
+        """Pavouk ťukne nohou do (x, y). on_tap() se zavolá v okamžiku dotyku – a jen tehdy (kontaktní brána):
+        když overlay běží a dotyk nepotvrdí, skutečný klik se naslepo nevydá; po Stop / v nové generaci taky ne.
+        Bez overlaye (neběží / spadl) není co synchronizovat a on_tap() proběhne hned."""
         self.last_pt = (float(x), float(y), time.monotonic())
+        k = kontakt.Kontakt(cmd)
         i = self.send(cmd, ack=True, x=round(x, 1), y=round(y, 1))
         t0 = time.monotonic()
         limit = self.T_CLICK * self.scale
-        if i is not None:
-            self._wait(i, "tap", limit)
+        tap = self._wait(i, "tap", limit) if i is not None else None
         try:
-            return on_tap() if on_tap and not _stopping() else None     # po Stop už nic skutečně neklikat
+            if not on_tap:
+                return None
+            vysl, hodnota = kontakt.provest(k, on_tap, potvrzeno=tap is not None,
+                                            overlay_bezi=i is not None and self.on, stop=_stopping)
+            if vysl != kontakt.SPLNENO:
+                dlog("kontakt", k.klic, vysl)
+                return None
+            return hodnota
         finally:
             if i is not None:
                 self._wait(i, "done", max(0.5 * min(1.0, self.scale), limit - (time.monotonic() - t0)))
@@ -4427,13 +4451,19 @@ def make_visual_cb(ov, state=None):
                 ddx = ddy = 0.0
             i = ov.send("drag", ack=True, x=round(x, 1), y=round(y, 1), dx=round(ddx, 1), dy=round(ddy, 1), ms=600)
             if i is not None:
-                ov._wait(i, "start", ov.T_WALK * ov.scale)
+                ok = ov._wait(i, "start", ov.T_WALK * ov.scale) is not None
                 ov.forget(i)
+                if not ok and ov.on and not _stopping():
+                    return False        # úchop nepotvrzen → Executor tažení naslepo nevydá
+                return True
         elif kind in ("click", "drag"):
             i = ov.send("click", ack=True, x=round(x, 1), y=round(y, 1))      # chapadlo ťukne přesně do (x, y)
             if i is not None:
-                ov._wait(i, "tap", ov.T_CLICK * ov.scale)                     # v okamžiku dotyku → skutečný klik
+                ok = ov._wait(i, "tap", ov.T_CLICK * ov.scale) is not None    # v okamžiku dotyku → skutečný klik
                 ov.forget(i)
+                if not ok and ov.on and not _stopping():
+                    return False        # dotyk nepotvrzen → Executor klik naslepo nevydá
+                return True
         elif kind == "scroll":
             try:
                 clicks = max(1, int(amount or 3))

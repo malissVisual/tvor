@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Detail akce (testovací stránka Tvora)</title>
+<link rel="stylesheet" href="styl.css">
+</head>
+<body>
+<header role="banner"><h1 id="nazev">Detail akce</h1></header>
+<p class="stav" role="status" id="stav-cookies" aria-live="polite"></p>
+<div class="ohyb" aria-label="Popis akce" role="region">
+  <p id="popis"></p>
+  <p><a href="index.html" aria-label="Zpět na vyhledávání">Zpět na vyhledávání</a></p>
+</div>
+<section class="udaje" id="udaje" role="region" aria-label="Termín a místo">
+  <h2>Termín a místo</h2>
+  <p>Datum: <time id="datum" aria-label="Datum akce"></time></p>
+  <p>Čas: <span id="cas" aria-label="Čas začátku"></span></p>
+  <p>Místo: <span id="misto" aria-label="Místo konání"></span></p>
+  <p id="stav-akce"></p>
+</section>
+
+<div id="cookie-zaclona"></div>
+<div id="cookie-lista" role="dialog" aria-modal="true" aria-label="Souhlas s cookies">
+  <p>Používáme nezbytné cookies a se souhlasem i volitelné (měření návštěvnosti).</p>
+  <button id="cookie-odmitnout" type="button" aria-label="Odmítnout">Odmítnout</button>
+  <button id="cookie-prijmout" type="button" aria-label="Přijmout vše">Přijmout vše</button>
+</div>
+
+<script src="spolecne.js"></script>
+<script>
+(function () {
+  "use strict";
+  var T = window.TestStranka;
+  T.cookies();
+  var id = new URLSearchParams(location.search).get("id");
+  var p = T.POLOZKY.filter(function (x) { return x.id === id; })[0];
+  if (!p) { document.getElementById("nazev").textContent = "Akce nenalezena"; return; }
+  document.title = p.nazev + " (testovací stránka Tvora)";
+  document.getElementById("nazev").textContent = p.nazev;
+  document.getElementById("popis").textContent = p.popis;
+  var t = document.getElementById("datum");
+  t.setAttribute("datetime", p.iso + "T" + (p.cas.length === 4 ? "0" + p.cas : p.cas));
+  t.textContent = p.cesky;
+  document.getElementById("cas").textContent = p.cas;
+  document.getElementById("misto").textContent = p.misto;
+  document.getElementById("stav-akce").textContent = p.probehlo ? "Akce už proběhla." : "Přihlášky otevřené.";
+})();
+</script>
+</body>
+</html>
