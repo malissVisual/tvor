@@ -33,6 +33,8 @@ import time
 import urllib.parse
 import urllib.request
 
+import kontakt
+
 IS_MAC = sys.platform == "darwin"
 ARGS = ["--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling",
         "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
@@ -648,6 +650,42 @@ class KartaError(CDPError):
     pass
 
 
+class KontaktOdmitnut(KartaError):
+    """Kontaktní brána vstup nevydala (prvek se pod kurzorem vyměnil, Stop, stará generace).  Nic se nekliklo –
+    volající (Executor, přihlášení klona) dostane chybu s českou větou a může udělat nový snímek."""
+
+    def __init__(self, vysledek, zprava):
+        super().__init__(zprava)
+        self.vysledek = vysledek
+
+
+class Prerusen(KontaktOdmitnut):
+    """Stop / nový úkol mezi pohybem kurzoru a vstupem – vstup ze staré generace se nevydá."""
+
+
+# prvek v bodě kliku: zapamatovat před pohybem kurzoru, těsně před stiskem ověřit, že je pořád tam
+_CIL_ZAPAMATUJ_JS = r"""(function(x, y, t){
+  const e = document.elementFromPoint(x, y);
+  window.__tvorCil = e ? {e: e, t: t} : null;
+  return e ? 1 : 0;
+})(%s, %s, %s)"""
+_CIL_OVER_JS = r"""(function(x, y, t){
+  const c = window.__tvorCil;
+  if (!c || c.t !== t) return 'pryc';
+  const a = c.e;
+  if (!a.isConnected) return 'pryc';
+  const e = document.elementFromPoint(x, y);
+  if (!e) return 'pryc';
+  if (e === a || a.contains(e)) return 'ok';
+  const sel = 'a,button,[role=button],[role=link],[role=textbox],[role=checkbox],[role=menuitem],[role=tab],input,textarea,select,label,[contenteditable=true]';
+  const ka = a.closest(sel), ke = e.closest(sel);
+  return ka && ka === ke ? 'ok' : 'jiny';
+})(%s, %s, %s)"""
+ODMITNUTO_TEXT = ("Prvek pod kurzorem se mezitím změnil (stránka se posunula, překreslila nebo ho něco zakrylo) – "
+                  "klik jsem nevydal. Udělej nový snímek a zkus to znovu.")
+PRERUSENO_TEXT = "Stop – vstup ze zastavené práce jsem nevydal."
+
+
 class Karta:
     """Okno klona: čte jako safari.Safari (open, wait, info, text, source, js, rect, scroll) a navíc má vlastní
     myš a klávesnici (klik, pis, klavesa, kolecko, tah) a snímky jen svého okna.  Souřadnice myši jsou v CSS px
@@ -824,6 +862,58 @@ class Karta:
         self.kolecko(w / 2.0, h / 2.0, 0, dy)
         return True
 
+    # --- kontaktní brána ---------------------------------------------------------------------------
+    gen = None          # generace úkolu (kontakt.generace() na začátku úkolu); None = zachytit na začátku akce
+
+    def _kontakt(self, druh, kontakt_=None):
+        """Identita vstupu zachycená na ZAČÁTKU akce (před pohybem kurzoru) – Stop během pohybu ji zneplatní."""
+        if kontakt_ is not None:
+            return kontakt_
+        return kontakt.Kontakt(druh, gen=getattr(self, "gen", None))
+
+    def _brana(self, k, vstup, over=None):
+        """Vydá vstup přes kontakt.provest (právě jednou, jen v platné generaci, po kontrole cíle).
+        Výjimky samotného vstupu (Zavreno, CDPError) projdou beze změny.  Odmítnutí → KontaktOdmitnut;
+        druhá událost se stejným kontaktem → None (nic se nevydá podruhé)."""
+        chyba = []
+
+        def obal():
+            try:
+                return vstup()
+            except BaseException as e:      # noqa: BLE001 – předat volajícímu původní výjimku
+                chyba.append(e)
+                return None
+        vysl, hodnota = kontakt.provest(k, obal, potvrzeno=True, overlay_bezi=False, over=over)
+        if chyba:
+            raise chyba[0]
+        if vysl == kontakt.SPLNENO:
+            return hodnota
+        if vysl == kontakt.DUPLICITA:
+            return None
+        if vysl == kontakt.PRERUSENO:
+            raise Prerusen(vysl, PRERUSENO_TEXT)
+        raise KontaktOdmitnut(vysl, hodnota if isinstance(hodnota, str) and hodnota else ODMITNUTO_TEXT)
+
+    def _zivy(self, gen):
+        if not kontakt.platna(gen):
+            raise Prerusen(kontakt.PRERUSENO, PRERUSENO_TEXT)
+
+    def _cil_zapamatuj(self, x, y, k):
+        """Prvek v bodě (x, y) si stránka zapamatuje (pod klíčem kontaktu).  False = v bodě nic není nebo to nejde
+        ověřit – pak se kontrola vynechá (stejně jako dřív)."""
+        try:
+            return self.eval(_CIL_ZAPAMATUJ_JS % (float(x), float(y), json.dumps(k.klic)), timeout=5) == 1
+        except Zavreno:
+            raise
+        except CDPError:
+            return False
+
+    def _cil_over(self, x, y, k):
+        """Těsně před stiskem: je v bodě pořád tentýž prvek (nebo jeho potomek / stejné tlačítko)?  Stránka se
+        mezitím přenačetla nebo prvek zmizel → ne."""
+        v = self.eval(_CIL_OVER_JS % (float(x), float(y), json.dumps(k.klic)), timeout=5)
+        return True if v == "ok" else ODMITNUTO_TEXT
+
     # --- myš ------------------------------------------------------------------------------------------
     def _mouse(self, typ, x, y, **kw):
         p = {"type": typ, "x": round(float(x), 2), "y": round(float(y), 2), "modifiers": kw.pop("modifiers", 0)}
@@ -837,8 +927,9 @@ class Karta:
             except Exception:
                 pass
 
-    def presun(self, x, y, ms=None, akce="move"):
-        """Kurzor klona dojede lidským obloukem (mouseMoved po cestě – stránka vidí opravdový pohyb)."""
+    def presun(self, x, y, ms=None, akce="move", gen=None):
+        """Kurzor klona dojede lidským obloukem (mouseMoved po cestě – stránka vidí opravdový pohyb).
+        gen = generace akce: po Stop se pohyb zastaví (Prerusen) a nic dalšího se nevydá."""
         x, y = float(x), float(y)
         if self.mys is None:
             w, h = self.viewport()
@@ -850,108 +941,155 @@ class Karta:
         n = int(max(4, min(40, d / 18.0)))
         dt = ms / 1000.0 / n
         for px, py in _krivka(self.mys, (x, y), n, self.rng):
+            if gen is not None and not kontakt.platna(gen):
+                self.mys = (px, py)
+                raise Prerusen(kontakt.PRERUSENO, PRERUSENO_TEXT)
             self._mouse("mouseMoved", px, py, buttons=self.tlacitka, button="left" if self.tlacitka else "none")
             self.sleep(dt)
         self.mys = (x, y)
 
-    def klik(self, x, y, button="left", count=1, mods=0):
-        self.presun(x, y, akce="click")
+    def klik(self, x, y, button="left", count=1, mods=0, kontakt_=None):
+        """Klik přes kontaktní bránu: generace se zachytí PŘED pohybem kurzoru a prvek v bodě kliku se zapamatuje;
+        těsně před stiskem se ověří, že je pořád na místě.  Jinak se nic nestiskne (KontaktOdmitnut / Prerusen)."""
+        k = self._kontakt("click", kontakt_)
+        self._zivy(k.gen)
+        hlidat = self._cil_zapamatuj(x, y, k)
+        self.presun(x, y, akce="click", gen=k.gen)
         self.sleep(self.rng.uniform(0.04, 0.12))
         bit = {"left": 1, "right": 2, "middle": 4}.get(button, 1)
-        for c in range(1, int(count) + 1):
-            self._mouse("mousePressed", x, y, button=button, buttons=bit, clickCount=c, modifiers=mods)
-            self.sleep(self.rng.uniform(0.05, 0.11))
-            self._mouse("mouseReleased", x, y, button=button, buttons=0, clickCount=c, modifiers=mods)
-            if c < count:
-                self.sleep(self.rng.uniform(0.06, 0.1))
 
-    def mys_dolu(self, mods=0):
+        def stisk():
+            for c in range(1, int(count) + 1):
+                self._mouse("mousePressed", x, y, button=button, buttons=bit, clickCount=c, modifiers=mods)
+                self.sleep(self.rng.uniform(0.05, 0.11))
+                self._mouse("mouseReleased", x, y, button=button, buttons=0, clickCount=c, modifiers=mods)
+                if c < count:
+                    self.sleep(self.rng.uniform(0.06, 0.1))
+            return True
+        return self._brana(k, stisk, over=(lambda: self._cil_over(x, y, k)) if hlidat else None)
+
+    def mys_dolu(self, mods=0, kontakt_=None):
         x, y = self.mys or (10.0, 10.0)
-        self.tlacitka = 1
-        self._mouse("mousePressed", x, y, button="left", buttons=1, clickCount=1, modifiers=mods)
+        k = self._kontakt("mouse_down", kontakt_)
+
+        def dolu():
+            self.tlacitka = 1
+            self._mouse("mousePressed", x, y, button="left", buttons=1, clickCount=1, modifiers=mods)
+            return True
+        return self._brana(k, dolu)
 
     def mys_nahoru(self, mods=0):
+        """Uvolnění tlačítka bránou nejde: držené tlačítko se pustí vždy (i po Stop), jinak by zůstalo viset."""
         x, y = self.mys or (10.0, 10.0)
         self.tlacitka = 0
         self._mouse("mouseReleased", x, y, button="left", buttons=0, clickCount=1, modifiers=mods)
 
-    def tah(self, x0, y0, x1, y1, mods=0, ms=500.0):
-        self.presun(x0, y0)
-        self.mys_dolu(mods)
-        try:
-            self.presun(x1, y1, ms=ms, akce="drag")
-        finally:
-            self.mys_nahoru(mods)
+    def tah(self, x0, y0, x1, y1, mods=0, ms=500.0, kontakt_=None):
+        k = self._kontakt("drag", kontakt_)
+        self._zivy(k.gen)
+        hlidat = self._cil_zapamatuj(x0, y0, k)
+        self.presun(x0, y0, gen=k.gen)
 
-    def kolecko(self, x, y, dx=0.0, dy=0.0, stop=None):
+        def tahni():
+            self.tlacitka = 1
+            self._mouse("mousePressed", x0, y0, button="left", buttons=1, clickCount=1, modifiers=mods)
+            try:
+                self.presun(x1, y1, ms=ms, akce="drag", gen=k.gen)
+            finally:
+                self.mys_nahoru(mods)
+            return True
+        return self._brana(k, tahni, over=(lambda: self._cil_over(x0, y0, k)) if hlidat else None)
+
+    def kolecko(self, x, y, dx=0.0, dy=0.0, stop=None, kontakt_=None):
         """Posun kolečkem po kouscích (jako prst na trackpadu)."""
-        self.presun(x, y, akce="scroll")
-        zbyva_x, zbyva_y = float(dx), float(dy)
-        while abs(zbyva_x) > 0.5 or abs(zbyva_y) > 0.5:
-            if stop is not None and stop.is_set():
-                break
-            kx = max(-120.0, min(120.0, zbyva_x))
-            ky = max(-120.0, min(120.0, zbyva_y))
-            self._mouse("mouseWheel", x, y, deltaX=kx, deltaY=ky)
-            zbyva_x -= kx
-            zbyva_y -= ky
-            self.sleep(self.rng.uniform(0.025, 0.05))
+        k = self._kontakt("scroll", kontakt_)
+        self._zivy(k.gen)
+        self.presun(x, y, akce="scroll", gen=k.gen)
+
+        def tocit():
+            zbyva_x, zbyva_y = float(dx), float(dy)
+            while abs(zbyva_x) > 0.5 or abs(zbyva_y) > 0.5:
+                if (stop is not None and stop.is_set()) or not kontakt.platna(k.gen):
+                    break
+                kx = max(-120.0, min(120.0, zbyva_x))
+                ky = max(-120.0, min(120.0, zbyva_y))
+                self._mouse("mouseWheel", x, y, deltaX=kx, deltaY=ky)
+                zbyva_x -= kx
+                zbyva_y -= ky
+                self.sleep(self.rng.uniform(0.025, 0.05))
+            return True
+        return self._brana(k, tocit)
 
     # --- klávesnice -----------------------------------------------------------------------------------
-    def klavesa(self, combo, repeat=1, stop=None):
+    def klavesa(self, combo, repeat=1, stop=None, kontakt_=None):
         mods, key, code, vk, text = rozloz_klavesu(combo)
         cmd = None
         if IS_MAC:
             cmd = _MAC_CMD.get("%d+%s" % (mods, code)) or (_MAC_CMD.get(key) if not (mods & ~8) else None)
-        for _ in range(max(1, int(repeat or 1))):
-            if stop is not None and stop.is_set():
-                break
-            down = {"type": "keyDown" if text else "rawKeyDown", "modifiers": mods, "key": key, "code": code,
-                    "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
-            if text:
-                down.update(text=text, unmodifiedText=text)
-            if cmd:
-                down["commands"] = [cmd]
-            self.s.call("Input.dispatchKeyEvent", down, timeout=10)
-            self.sleep(self.rng.uniform(0.03, 0.07))
-            self.s.call("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
-                                                   "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}, timeout=10)
-            self.sleep(self.rng.uniform(0.04, 0.09))
+        k = self._kontakt("key", kontakt_)
 
-    def vloz_tajne(self, text):
+        def uhozy():
+            for _ in range(max(1, int(repeat or 1))):
+                if (stop is not None and stop.is_set()) or not kontakt.platna(k.gen):
+                    break
+                down = {"type": "keyDown" if text else "rawKeyDown", "modifiers": mods, "key": key, "code": code,
+                        "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk}
+                if text:
+                    down.update(text=text, unmodifiedText=text)
+                if cmd:
+                    down["commands"] = [cmd]
+                self.s.call("Input.dispatchKeyEvent", down, timeout=10)
+                self.sleep(self.rng.uniform(0.03, 0.07))
+                self.s.call("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
+                                                       "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk},
+                            timeout=10)
+                self.sleep(self.rng.uniform(0.04, 0.09))
+            return True
+        return self._brana(k, uhozy)
+
+    def vloz_tajne(self, text, kontakt_=None):
         """Heslo do pole najednou (Input.insertText): stránka ho bere jako vstup, Tvor ho nikam nehlásí – ani
         kurzoru klona, ani do logu."""
-        self.s.call("Input.insertText", {"text": str(text or "")}, timeout=10)
+        k = self._kontakt("type", kontakt_)
+        return self._brana(k, lambda: self.s.call("Input.insertText", {"text": str(text or "")}, timeout=10) or True)
 
-    def pis(self, text, stop=None, cps=None):
+    def pis(self, text, stop=None, cps=None, kontakt_=None):
         """Píše po znacích lidským tempem.  Znaky z anglické klávesnice jako úhozy, ostatní (háčky, čárky,
-        emoji) jako vložený text – obojí stránka bere jako opravdový vstup."""
+        emoji) jako vložený text – obojí stránka bere jako opravdový vstup.  Celé psaní je jeden kontakt;
+        po Stop (nová generace) se další znak už nenapíše."""
         cps = cps or self.rng.uniform(9.0, 14.0)
-        for ch in str(text or ""):
-            if stop is not None and stop.is_set():
-                return False
-            if ch in "\r\n":
-                self.klavesa("Return")
-                continue
-            if ch.isascii() and (ch.isalnum() or ch in " .,-!?;:'\"()/@#&*+=_%"):
-                k = {"type": "keyDown", "key": ch, "text": ch, "unmodifiedText": ch}
-                if ch.isalpha():
-                    k.update(code="Key" + ch.upper(), windowsVirtualKeyCode=ord(ch.upper()))
-                elif ch.isdigit():
-                    k.update(code="Digit" + ch, windowsVirtualKeyCode=ord(ch))
-                elif ch == " ":
-                    k.update(code="Space", windowsVirtualKeyCode=32)
-                self.s.call("Input.dispatchKeyEvent", k, timeout=10)
-                up = {k2: v for k2, v in k.items() if k2 not in ("text", "unmodifiedText")}
-                up["type"] = "keyUp"
-                self.s.call("Input.dispatchKeyEvent", up, timeout=10)
-            else:
-                self.s.call("Input.insertText", {"text": ch}, timeout=10)
-            pauza = 1.0 / cps * self.rng.uniform(0.6, 1.5)
-            if ch == " " and self.rng.random() < 0.12:
-                pauza += self.rng.uniform(0.15, 0.4)          # občas se zamyslí mezi slovy
-            self.sleep(pauza)
-        return True
+        k = self._kontakt("type", kontakt_)
+
+        def znaky():
+            for ch in str(text or ""):
+                if (stop is not None and stop.is_set()) or not kontakt.platna(k.gen):
+                    return False
+                if ch in "\r\n":
+                    self.klavesa("Return", kontakt_=kontakt.Kontakt("key", gen=k.gen))
+                    continue
+                if ch.isascii() and (ch.isalnum() or ch in " .,-!?;:'\"()/@#&*+=_%"):
+                    d = {"type": "keyDown", "key": ch, "text": ch, "unmodifiedText": ch}
+                    if ch.isalpha():
+                        d.update(code="Key" + ch.upper(), windowsVirtualKeyCode=ord(ch.upper()))
+                    elif ch.isdigit():
+                        d.update(code="Digit" + ch, windowsVirtualKeyCode=ord(ch))
+                    elif ch == " ":
+                        d.update(code="Space", windowsVirtualKeyCode=32)
+                    self.s.call("Input.dispatchKeyEvent", d, timeout=10)
+                    up = {k2: v for k2, v in d.items() if k2 not in ("text", "unmodifiedText")}
+                    up["type"] = "keyUp"
+                    self.s.call("Input.dispatchKeyEvent", up, timeout=10)
+                else:
+                    self.s.call("Input.insertText", {"text": ch}, timeout=10)
+                pauza = 1.0 / cps * self.rng.uniform(0.6, 1.5)
+                if ch == " " and self.rng.random() < 0.12:
+                    pauza += self.rng.uniform(0.15, 0.4)          # občas se zamyslí mezi slovy
+                self.sleep(pauza)
+            return True
+        r = self._brana(k, znaky)
+        if r is False and (stop is None or not stop.is_set()):
+            raise Prerusen(kontakt.PRERUSENO, PRERUSENO_TEXT)
+        return r
 
     # --- snímky a prvky -------------------------------------------------------------------------------
     def snimek(self, w=None, h=None, clip=None):

@@ -24,7 +24,19 @@ Protocol (one JSON object per line, see SPEC.md):
                                              wrote) is torn off the screen at (x, y) and sucked into the core;
                                              n = how many trophies the stack shows once it has landed (no ack)
   {"cmd":"trophies","n":N}                   the stack of today's work next to the creature (0 = hidden)
-  {"cmd":"stop"}  {"cmd":"quit"}
+  {"cmd":"retarget","id":<id of a queued/running click|tap|drag>,"x":..,"y":..}
+                                                              -> retargeted   (the element moved: the task
+                                             goes on to the new point; while approaching/aiming/reaching the
+                                             tendril bends smoothly - no jump of the tip position or speed;
+                                             a new point out of reach = the tip comes back and it walks again.
+                                             After the touch (hold/retract, drag/release) it is too late:
+                                             -> ignored.  Unknown id = no ack.  Bad x/y -> error and the task
+                                             is cancelled - no tap.)
+  {"cmd":"abort"|"cancel","id":..}                            -> cancelled   (the element was replaced:
+                                             a queued/running task ends without 'tap'/'start' if it has not
+                                             touched yet, the tendril withdraws smoothly.  Unknown id = no ack.)
+  Bad coordinates in any task command (NaN, inf, None, missing) -> error, nothing happens.
+  {"cmd":"stop"}  {"cmd":"quit"}                              (stop: every task -> cancelled)
 Legacy v1 messages ({"x","y"}, {"say":..}, {"mode":..}, {"quit":true}) work too.
 The renderer also calls sim.set_cursor(x, y) every frame (mouse pointer, screen coords).
 
@@ -586,6 +598,10 @@ class SpiderSim:
                 self._start_act("wave", dur=_num(m.get("dur", 30)))
             elif self.gest is not None and self.gest["kind"] == "wave":
                 self._abort_act()
+        elif c == "retarget":
+            self._retarget(aid, m)
+        elif c in ("abort", "cancel"):
+            self._abort(aid)
         elif c == "stop":
             self._cancel_all()
             self.highlights = []
@@ -875,6 +891,77 @@ class SpiderSim:
         self.goal = None
         self.face = None
 
+    def _find_task(self, aid):
+        """The queued or running task with this id (None = finished / never was)."""
+        if aid is None:
+            return None
+        if self.task is not None and self.task.get("id") == aid:
+            return self.task
+        for q in self.queue:
+            if q.get("id") == aid:
+                return q
+        return None
+
+    def _tip_vel(self, l, t):
+        """Current tip velocity of a task tendril (from its last substep)."""
+        pp = t.get("_pp")
+        if not pp:
+            return 0.0, 0.0
+        return (l.fx - pp[0]) / SUBSTEP, (l.fy - pp[1]) / SUBSTEP
+
+    def _retarget(self, aid, m):
+        """The element moved: the click/tap/drag task `aid` goes on to the new point (zadání 3/3, 5/5)."""
+        t = self._find_task(aid)
+        if t is None:
+            return
+        try:
+            nx, ny = _num(m["x"]), _num(m["y"])
+        except (KeyError, TypeError, ValueError) as e:
+            self._abort(aid, event="error", msg="retarget: %s" % (str(e)[:160] or "bad x/y"))
+            return
+        if t["kind"] not in ("click", "drag"):
+            self._ack(aid, "ignored", cmd="retarget", ph=t.get("ph"))
+            return
+        ph = t.get("ph", "start")
+        if ph in ("start", "approach", "aim"):
+            t["x"], t["y"] = nx, ny
+            if t is self.task:
+                t["ph"] = "start"                  # plans the walk anew; the body keeps its momentum
+        elif ph in ("reach", "unreach"):
+            l = self._task_leg(t["side"])
+            vx, vy = self._tip_vel(l, t)
+            t["x"], t["y"] = nx, ny
+            t["sx"], t["sy"] = l.fx, l.fy          # a new arc from where the tip is right now...
+            t["v0"] = (vx, vy)                     # ...leaving with the speed it has (no kink)
+            t["z0"] = l.z
+            t["tt"] = 0.0
+            hx, hy = self.hip_world(l)
+            if math.hypot(nx - hx, ny - hy) > 0.95 * MAX_STRETCH * l.reach:
+                t["ph"] = "unreach"                # too far for this pose: back home, then walk there
+                t["rdur"] = 0.24
+            else:
+                t["ph"] = "reach"
+                t["rdur"] = clamp(0.16 + math.hypot(nx - l.fx, ny - l.fy) / (1500.0 * self.s), 0.2, 0.4)
+        else:                                      # touched already (hold / retract / drag / release)
+            self._ack(aid, "ignored", cmd="retarget", ph=ph)
+            return
+        self._ack(aid, "retargeted", x=round(nx, 1), y=round(ny, 1), ph=ph)
+
+    def _abort(self, aid, event="cancelled", **extra):
+        """The element was replaced: drop the task `aid` - no tap if it has not touched yet."""
+        t = self._find_task(aid)
+        if t is None:
+            return
+        if t is not self.task:
+            self.queue.remove(t)
+            self._ack(aid, event, **extra)
+            return
+        self._ack(aid, event, ph=t.get("ph"), **extra)
+        if self.grip is not None:
+            self.grip[3] = 0.0                     # a held grip lets go (the mark fades)
+        self.goal = None
+        self._end_task()                           # locked tendrils swing home smoothly
+
     def _end_task(self):
         self.task = None
         self.face = None
@@ -1067,14 +1154,23 @@ class SpiderSim:
         t["tt"] += h
         p = clamp(t["tt"] / dur, 0.0, 1.0)
         e = smooth(p) if not strike else 1 - (1 - smooth(p)) ** 1.6
+        t["_pp"] = (l.fx, l.fy)
         l.fx = t["sx"] + (tx - t["sx"]) * e
         l.fy = t["sy"] + (ty - t["sy"]) * e
+        v0 = t.get("v0")
+        if v0:                                     # retargeted mid-arc: the old speed fades out by the end
+            k = dur * p * (1.0 - p) ** 2
+            l.fx += v0[0] * k
+            l.fy += v0[1] * k
         if p < 1.0:
             self._keep_out(l)
         zz = math.sin(math.pi * (p ** 0.75 if strike else p))
-        l.z = max(0.0, zz) * lift
+        l.z = max(0.0, zz) * lift + t.get("z0", 0.0) * (1.0 - smooth(p))
         if p >= 1.0:
             l.fx, l.fy, l.z = tx, ty, 0.0
+            t.pop("v0", None)
+            t.pop("z0", None)
+            t.pop("_pp", None)
             return True
         return False
 
@@ -1128,11 +1224,21 @@ class SpiderSim:
         elif ph == "reach":
             l = self._task_leg(t["side"])
             self._need_stretch(l, tx, ty)
-            if self._anim_leg(l, t, 0.26, tx, ty, 34 * s, h, strike=True):
+            if self._anim_leg(l, t, t.get("rdur", 0.26), tx, ty, 34 * s, h, strike=True):
                 self._ack(t["id"], "tap", x=tx, y=ty)
                 self.ripples.append([tx, ty, 0.0])
                 t["ph"] = "hold"
                 t["tt"] = 0.0
+        elif ph == "unreach":                      # retargeted out of reach: tendril home, then walk again
+            l = self._task_leg(t["side"])
+            rx, ry = self.to_world(*self._rest_local(l))
+            l.stretch = max(1.0, l.stretch - h * 3)
+            if self._anim_leg(l, t, t.get("rdur", 0.24), rx, ry, 14 * s, h):
+                l.locked = False
+                l.stretch = 1.0
+                t.pop("rdur", None)
+                t["ph"] = "start"
+                t["age"] = 0.0
         elif ph == "hold":
             t["tt"] += h
             if t["tt"] >= 0.13:
@@ -1199,13 +1305,23 @@ class SpiderSim:
         elif ph == "reach":
             l = self._task_leg(t["side"])
             self._need_stretch(l, tx, ty)
-            if self._anim_leg(l, t, 0.24, tx, ty, 30 * s, h, strike=True):
+            if self._anim_leg(l, t, t.get("rdur", 0.24), tx, ty, 30 * s, h, strike=True):
                 self.ripples.append([tx, ty, RIPPLE_LIFE * 0.35])
                 self.grip = [tx, ty, 1.0, 1.0, 0.0]
                 t["off"] = (self.x - tx, self.y - ty)
                 self._ack(t["id"], "start", ms=t["ms"], dx=t["dx"], dy=t["dy"], x=round(tx, 1), y=round(ty, 1))
                 t["ph"] = "drag"
                 t["tt"] = 0.0
+        elif ph == "unreach":                      # retargeted out of reach: tendril home, then walk again
+            l = self._task_leg(t["side"])
+            rx, ry = self.to_world(*self._rest_local(l))
+            l.stretch = max(1.0, l.stretch - h * 3)
+            if self._anim_leg(l, t, t.get("rdur", 0.24), rx, ry, 14 * s, h):
+                l.locked = False
+                l.stretch = 1.0
+                t.pop("rdur", None)
+                t["ph"] = "start"
+                t["age"] = 0.0
         elif ph == "drag":
             l = self._task_leg(t["side"])
             t["tt"] += h

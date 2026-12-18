@@ -318,3 +318,16 @@ je dostane **Terminál**.
 | 12 | Učení bez verzí, proměnných a vypnutí dovednosti, lekce obsahuje text zadání | V `dovednosti.add` ukládat verzi a příznak `zapnuto` a místo textu zadání ukládat zobecněný účel. |
 | 13 | PREDLOHA.md nemá oddíly o těle, pohybu a hodnocení (oddíl 14.3) | Doplnit kompatibilní sekci a autorské požadavky zachovat. |
 | 14 | Všechno označené MAC | Na Macu spustit `desktop_selftest.py` a `tests/live/run_live.sh` pro průchody A, C, D a F a výsledky zapsat sem. |
+
+## Etapa 2 (18. 12. 2026) – co se změnilo proti tabulkám výše
+
+| Oblast | Nový stav | Důkaz |
+|---|---|---|
+| Web vstupy přes kontaktní bránu (`cdp.Karta.klik/tah/kolecko/klavesa/pis`, `Spider._real_click/_mouse_click/_sf_click_link/_sf_cookie`) | OVĚŘENO v místním testu (stub CDP) | `tests/test_brana_web.py` 15 passed |
+| Kontrola prvku těsně před klikem (`elementFromPoint` = tentýž prvek) | OVĚŘENO v místním testu | `tests/test_brana_web.py` |
+| Výchozí zákaz Klíčenka / Terminál / Nastavení systému / Hesla (nová instalace; uložený seznam majitele se nemění; Ano zákaz neruší) | OVĚŘENO v místním testu | `tests/test_zakazy.py`. Pozor: `agent/settings.json` je v gitu s prázdným seznamem, čistý `git clone` zákaz nedostane. |
+| Přeplánování: `retarget` (plynule, bez skoku polohy i rychlosti), `abort`/`cancel` bez dotyku, neplatné souřadnice → `error` | OVĚŘENO v místním testu (simulace); agent.py `retarget` zatím neposílá | `tests/test_preplanovani.py` 12 passed |
+| Měřítka oddílu 13 na simulaci | Přesnost 0 px, opory 0 px, 114/114 dotyků v cíli ve 20 bězích, Stop v simulaci 4–17 ms, v bráně < 25 µs | `tests/test_meritka.py` 10 passed, 3 xfail |
+| Výchozí hodnoty pohybu (oddíl 6) | ODCHYLKA: kontakt 137 ms (cíl 60–110), krok 2,7 průměru těla (cíl 0,4–0,8), psaní 12 dotyků/s (cíl 4–7) | `tests/test_meritka.py` xfail |
+| Aktualizace: integrita (SHA, úplnost archivu, kompilace), záloha, `navrat()` / `python3 agent/aktualizace.py --navrat` | OVĚŘENO v místním testu | `tests/test_aktualizace_navrat.py` 39 ok |
+| Restart po aktualizaci „bez neuložené práce a čekajících vstupů“ | CHYBÍ (kontroluje se jen nečinnost 60 s) | – |
