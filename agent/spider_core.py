@@ -363,6 +363,7 @@ class SpiderSim:
         self._think_wait = 0.0
         self._think_home = None
         self.zone = None                    # (x, y, w, h) okno, ve kterém tvor pracuje – drží se u něj
+        self.zone_pauza = False             # vepředu je majitelova aplikace: pavouk uhne k okraji, nesedí mu na ní
         self.mode = mode if mode in ("wander", "follow", "rest") else "follow"
         self.perch = None
         self.curl = 1.0 if self.mode == "rest" else 0.0
@@ -1718,15 +1719,31 @@ class SpiderSim:
         z = getattr(self, "zone", None)
         if not z:
             return x, y
+        if getattr(self, "zone_pauza", False):
+            return self._parkoviste()
         zx, zy, zw, zh = z
         m = 20 * self.s
         return clamp(x, zx - m, zx + zw + m), clamp(y, zy + m, zy + zh - m)
+
+    def _parkoviste(self):
+        """Kam uhnout, když majitel pracuje nad Tvorovým oknem: k pravému okraji obrazovky, mimo kurzor."""
+        s = self.s
+        y = self.h * 0.55
+        if self.cursor is not None and abs(self.cursor[1] - y) < 160 * s and self.cursor[0] > self.w - 300 * s:
+            y = self.h * 0.25
+        return self.w - 70 * s, y
 
     def _wander_goal(self):
         s = self.s
         m = 110 * s
         avoid = self.cursor if self._cursor_recent(8.0) else None
         z = getattr(self, "zone", None)
+        if z and getattr(self, "zone_pauza", False):
+            self.goal = self._parkoviste()
+            self.goal_speed = WANDER_SPEED * s
+            self.face = None
+            self._wander_walking = True
+            return
         x0, y0, x1, y1 = (m, m, max(m + 1, self.w - m), max(m + 1, self.h - m)) if not z else \
             (z[0] + 30 * s, z[1] + 40 * s, max(z[0] + 31 * s, z[0] + z[2] - 30 * s), max(z[1] + 41 * s, z[1] + z[3] - 40 * s))
         for _ in range(12):

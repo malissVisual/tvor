@@ -22,7 +22,7 @@ PID_FILE = "/tmp/tvor-kontrola.pid"
 REC_DIR = "/tmp/tvor-rec"
 PLOCHA = os.path.expanduser("~/Desktop/tvor-kontrola")
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPORTY = os.path.join(HERE, "..", "doupe", "uceni", "kontrola.jsonl")
+REPORTY = os.path.join(HERE, "doupe", "uceni", "kontrola.jsonl")      # vedle deníku učení (uceni.BASE)
 KROK_S = float(os.getenv("TVOR_KONTROLA_KROK_S", "2"))
 NECHAT_NAHRAVEK = 5
 NECHAT_NA_PLOSE = 12
@@ -103,12 +103,23 @@ def kurzor():
 
 
 def vepredu():
+    """(bundle id, název) aplikace vepředu.  Přes lsappinfo – NSWorkspace v procesu bez run loopu stav
+    neobnovuje a vracel pořád to samé."""
     try:
-        from AppKit import NSWorkspace
-        a = NSWorkspace.sharedWorkspace().frontmostApplication()
-        return str(a.bundleIdentifier() or ""), str(a.localizedName() or "")
+        asn = subprocess.run(["/usr/bin/lsappinfo", "front"], capture_output=True, text=True, timeout=3).stdout.strip()
+        if not asn:
+            return "", ""
+        out = subprocess.run(["/usr/bin/lsappinfo", "info", "-only", "bundleid", "-only", "name", asn],
+                             capture_output=True, text=True, timeout=3).stdout
+        return _lsappinfo_pole(out, "CFBundleIdentifier"), _lsappinfo_pole(out, "LSDisplayName")
     except Exception:
         return "", ""
+
+
+def _lsappinfo_pole(out, klic):
+    import re
+    m = re.search(r'"%s"\s*=\s*"([^"]*)"' % re.escape(klic), out or "")
+    return m.group(1) if m else ""
 
 
 def pavouk_v_okne(px, py, zone, okraj=60.0):
@@ -124,6 +135,8 @@ def vyhodnot(snimky, web):
     k0 = next((s["kurzor"] for s in snimky if s.get("kurzor")), None)
     for s in snimky:
         v = pavouk_v_okne(s.get("px"), s.get("py"), s.get("zone"))
+        if v is True and web and s.get("front") and s["front"] != TVOR_APP:
+            v = False                        # Tvorovo okno je pod cizím: pavouk sedí majiteli na jeho okně
         if v is False:
             rep["pavouk_mimo"].append(s["i"])
         if web and s.get("front") and s["front"] != TVOR_APP:
