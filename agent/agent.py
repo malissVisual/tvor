@@ -312,6 +312,7 @@ def bez_mysi_web(task):
 
 
 JEN_OBRAZOVKA = [False]                              # učení: úkol jen přes obrazovku (use_computer)
+MAJITEL_PRITOMEN_S = float(os.getenv("TVOR_MAJITEL_PRITOMEN_S", "30"))   # majitel sáhl na Mac před méně než N s
 JEN_WEB = [False]                                    # učení, webové kolo: všechno jen ve Tvorově okně Chromu
 _TRENINK_ZAKAZ_APP = re.compile(r"nastaven[ií]|system settings|system preferences|p[rř]edvolby|"
                                 r"sn[ií]mek obrazovky|screenshot|termin[aá]l|activity monitor|monitor aktivity", re.I)
@@ -3927,6 +3928,8 @@ class Spider:
         """Po práci ve vlastním okně Chromu vrátit dopředu aplikaci majitele.  Vepředu zůstalo Tvorovo okno
         (Chrome s jeho profilem) → dopředu aplikace, kterou měl majitel naposled (jinak Finder)."""
         try:
+            if time.time() - float(D.OWNER_INPUT[0] or 0.0) > MAJITEL_PRITOMEN_S:
+                return False                       # majitel u Macu není: Tvorovo okno nechat vepředu, ať je vidět
             fa = D.get_desktop().frontmost_app() or {}
             if fa.get("bundle_id") != "com.google.Chrome":
                 return False
@@ -3939,9 +3942,9 @@ class Spider:
                 if bid and bid != "com.google.Chrome":
                     cil = bid
                     break
-            if not moje and not cil:
-                return False                       # nejde poznat, čí Chrome to je
-            subprocess.run(["/usr/bin/open", "-b", cil or "com.apple.finder"], timeout=5, check=False)
+            if not cil:
+                return False                       # nevíme, co měl majitel vepředu – nic nepřepínat (ne Finder)
+            subprocess.run(["/usr/bin/open", "-b", cil], timeout=5, check=False)
             return True
         except Exception:
             pass
@@ -4016,6 +4019,11 @@ class Spider:
                      or (bez_mysi_web(task) and getattr(self, "sf", None) is None))):   # rozdělaná stránka v Safari zůstává v Safari
             karta = self._moje_okno()                # web bez majitelovy myši: Tvorovo vlastní okno Chromu
             vlastni_okno = karta is not None
+            if vlastni_okno and time.time() - float(D.OWNER_INPUT[0] or 0.0) > MAJITEL_PRITOMEN_S:
+                try:                                 # majitel nepracuje → okno nahoru, ať je vidět, co Tvor dělá
+                    karta.dopredu()
+                except Exception:
+                    pass
             if karta is None and JEN_OBRAZOVKA[0]:   # trénink NIKDY nesmí spadnout na majitelovu plochu a Safari
                 self.mood("confused")
                 return ("Chyba: Tvorovo vlastní okno Chromu teď nejde otevřít – v tréninku nepracuju na tvé ploše "
