@@ -159,10 +159,33 @@ class PlochaKarty:
         dy = {"up": -n, "down": n}.get(direction, 0.0)
         self.k.kolecko(x, y, dx, dy, stop=stop)
 
+    # zkratky s Cmd/Ctrl/Alt, které Chrome nezpracuje uvnitř stránky, umí propadnout do menu aplikace a systému
+    # (v tréninku se tak otevřely Informace o systému) → ve vlastním okně jen bezpečné úpravy textu a hledání
+    POVOLENE_ZKRATKY = {"a", "c", "v", "x", "z", "f", "g", "plus", "minus", "equal", "0", "=", "-"}
+
+    @classmethod
+    def zkratka_ok(cls, combo):
+        parts = [p.lower() for p in str(combo or "").replace(" ", "").split("+") if p]
+        if len(parts) < 2:
+            return True
+        mods, key = set(parts[:-1]), parts[-1]
+        mods.discard("shift")
+        if not mods:
+            return True
+        return mods <= {"cmd", "super", "meta", "command"} and key in cls.POVOLENE_ZKRATKY and "shift" not in parts[:-1]
+
+    def _hlidej(self, combo):
+        if not self.zkratka_ok(combo):
+            raise CA.D.DesktopError("Zkratku %s ve svém okně nepoužívej (propadla by do systému). Na jinou stránku "
+                                 "jdi otevri_adresu, posouvej scroll, zpět = otevri_adresu s předchozí adresou."
+                                 % combo)
+
     def key(self, combo, repeat=1, stop=None):
+        self._hlidej(combo)
         self.k.klavesa(combo, repeat=repeat, stop=stop)
 
     def hold_key(self, combo, duration, stop=None):
+        self._hlidej(combo)
         self.k.klavesa(combo, stop=stop)
 
     def type_text(self, text, stop=None):
