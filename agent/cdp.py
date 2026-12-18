@@ -36,7 +36,7 @@ import urllib.request
 IS_MAC = sys.platform == "darwin"
 ARGS = ["--no-first-run", "--no-default-browser-check", "--disable-background-timer-throttling",
         "--disable-backgrounding-occluded-windows", "--disable-renderer-backgrounding",
-        "--disable-features=CalculateNativeWinOcclusion", "--hide-crash-restore-bubble", "--lang=cs-CZ"]
+        "--disable-features=CalculateNativeWinOcclusion,Translate,TranslateUI", "--hide-crash-restore-bubble", "--lang=cs-CZ"]
 SETTLE = (0.3, 0.15)
 
 

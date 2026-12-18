@@ -1722,8 +1722,8 @@ class SpiderSim:
         if getattr(self, "zone_pauza", False):
             return self._parkoviste()
         zx, zy, zw, zh = z
-        m = 20 * self.s
-        return clamp(x, zx - m, zx + zw + m), clamp(y, zy + m, zy + zh - m)
+        m = 45 * self.s                          # celé tělo uvnitř okna, ne napůl venku na cizí aplikaci
+        return clamp(x, zx + m, zx + zw - m), clamp(y, zy + m, zy + zh - m)
 
     def _parkoviste(self):
         """Kam uhnout, když majitel pracuje nad Tvorovým oknem: k pravému okraji obrazovky, mimo kurzor."""
@@ -1745,7 +1745,7 @@ class SpiderSim:
             self._wander_walking = True
             return
         x0, y0, x1, y1 = (m, m, max(m + 1, self.w - m), max(m + 1, self.h - m)) if not z else \
-            (z[0] + 30 * s, z[1] + 40 * s, max(z[0] + 31 * s, z[0] + z[2] - 30 * s), max(z[1] + 41 * s, z[1] + z[3] - 40 * s))
+            (z[0] + 50 * s, z[1] + 50 * s, max(z[0] + 51 * s, z[0] + z[2] - 50 * s), max(z[1] + 51 * s, z[1] + z[3] - 50 * s))
         for _ in range(12):
             gx = self.rng.uniform(x0, x1)
             gy = self.rng.uniform(y0, y1)
@@ -1819,7 +1819,7 @@ class SpiderSim:
             hx, hy = self._think_home
             a = self.rng.uniform(0, TAU)
             d = self.rng.uniform(40, 95) * s
-            self.goal = self._clamp_screen(hx + math.cos(a) * d, hy + math.sin(a) * d, -40 * s)
+            self.goal = self._clamp_screen(*self._zone_point(hx + math.cos(a) * d, hy + math.sin(a) * d), -40 * s)
             self.goal_speed = 170.0 * s
             self.face = None
 

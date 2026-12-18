@@ -122,7 +122,7 @@ def _lsappinfo_pole(out, klic):
     return m.group(1) if m else ""
 
 
-def pavouk_v_okne(px, py, zone, okraj=60.0):
+def pavouk_v_okne(px, py, zone, okraj=15.0):
     if not zone or px is None or py is None or px < 0:
         return None                                    # zóna není (aplikace Macu) – nehodnotí se
     x, y, w, h = zone
