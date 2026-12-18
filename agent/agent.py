@@ -5567,16 +5567,11 @@ class App:
         if pv is None:
             return
         pv["note"] = None
-        if a == "pozdeji":
-            self.setup_zavri(hotovo=False)
-            self.overlay.status("Průvodce kdykoli vrátíš úkolem „průvodce“.")
-            return
-        if a == "hotovo":
-            if PV.zbyva(PV.stav(self.setup_detekce())):
-                self.setup_posli(force=True)
-                return
+        if a in ("pozdeji", "hotovo"):         # průvodce nikdy neblokuje: zavřít, příště se sám neukáže
             self.setup_zavri(hotovo=True)
-            self.spider.say("Hotovo, můžeme začít!", nahlas=True)
+            self.overlay.status("Zbytek kdykoli v Nastavení → Nastavit Mac (nebo úkol „průvodce“).")
+            if a == "hotovo":
+                self.spider.say("Můžeme začít!", nahlas=True)
             return
         if a == "preskocit":
             PV.preskoc(krok)
@@ -5640,7 +5635,8 @@ class App:
             self._pv["schovany"] = True
             self.overlay.send("setup", close=True)
             self.overlay.send("ucty", otevri=True)
-            self.overlay.status("Ulož účty – průvodce se pak vrátí sám (nebo napiš „průvodce“).")
+            PV.oznac_hotovo()                  # účty jsou dobrovolné: průvodce se při startu už sám nevnucuje
+            self.overlay.status("Účty jsou dobrovolné. Po uložení se průvodce vrátí, jinak ho najdeš v Nastavení → Nastavit Mac.")
             return
         ch = getattr(self, "chrome", None)
         sus = KL.susenky_chromu(ch) if ch is not None else []

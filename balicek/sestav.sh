@@ -89,8 +89,9 @@ SIGN=(codesign --force --timestamp --options runtime -s "$IDENT")
 [ "$IDENT" = "-" ] && SIGN=(codesign --force -s -)
 # zevnitř ven: knihovny, pak spustitelné soubory Pythonu, nakonec aplikace s oprávněními
 find "$RES" -type f \( -name "*.so" -o -name "*.dylib" \) -print0 | xargs -0 -n 50 "${SIGN[@]}"
-find "$RES" -type f -perm -u+x ! -name "*.py" ! -name "*.sh" ! -name "*.command" -print0 \
-  | xargs -0 file | awk -F: '/Mach-O/{print $1}' | while read -r f; do "${SIGN[@]}" --entitlements "$ROOT/balicek/Tvor.entitlements" "$f"; done
+# (univerzální binárky vypíše `file` i po architekturách: „cesta (for architecture x86_64)“ → jen cesta, jednou)
+find "$RES" -type f -perm -u+x ! -name "*.py" ! -name "*.sh" ! -name "*.command" ! -name "*.so" ! -name "*.dylib" -print0 \
+  | xargs -0 file | awk -F: '/Mach-O/{print $1}' | sed 's/ (for architecture [^)]*)$//' | sort -u | while read -r f; do "${SIGN[@]}" --entitlements "$ROOT/balicek/Tvor.entitlements" "$f"; done
 "${SIGN[@]}" --entitlements "$ROOT/balicek/Tvor.entitlements" "$APP"
 codesign --verify --deep --strict "$APP"
 
