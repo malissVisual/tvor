@@ -341,3 +341,13 @@ je dostane **Terminál**.
 | Plánovač: obchod, Sítě a aktualizace s evidencí běhů a zámkem | OVĚŘENO v místním testu | `tests/test_planovac.py` |
 | Soukromí: heslo z pole ani zaregistrované tajemství se nedostane k modelu, do karet, nálezů ani logů | OVĚŘENO v místním testu (snímky MAC) | `tests/test_soukromi_hranice.py` |
 | Hranice: vypnutý Internet, zakázaná aplikace i po Ano, odebrané oprávnění během úkolu, injekce ze stránky (cizí adresa s daty → dotaz, vlastní nastavení nejde přesunout), denní stropy a dvojí odeslání souběhem klonů | OVĚŘENO v místním testu | `tests/test_soukromi_hranice.py` |
+
+### Etapa 6 (18. 12. 2026)
+
+| Oblast | Nový stav | Důkaz |
+|---|---|---|
+| Strukturovaný krok (task, step, generation, surface revision, target, precondition, expected, onUncertain) a nové ověření po změně prostředí | OVĚŘENO v místním testu / MAC | `kontakt.Krok`, `computer_agent.Executor`; `tests/test_krok.py` |
+| Živý náhled v Doupěti (snímek, okno, URL, čas, bod kontaktu), zastaralý → „Pozastaveno“ a žádný vstup, hesla zamaskovaná | OVĚŘENO v místním testu | `tests/test_nahled.py` |
+| Z okna do okna: cesta přes body (`walk via` / `path`), přechod displejů `hop_edge`, vstupy až po ukotvení | OVĚŘENO v simulaci; agent.py cestu zatím neplánuje | `tests/test_okno_do_okna.py` |
+| Převzetí pracovní karty majitelem → krok zastaven (`cdp.MajitelPrevzal`), znovu po 3 s klidu | OVĚŘENO v místním testu (Chromium) | `tests/test_prevzeti.py` |
+| Omezení pohybu (přepínač v Doupěti, `omezit_pohyb`) | OVĚŘENO v místním testu | `tests/test_okno_do_okna.py`, `tests/test_nahled.py` |

@@ -72,11 +72,12 @@ DEFAULTS = {
     "blocked_apps": list(DEFAULT_BLOCKED),
     "publish_own": False,        # zveřejnit příspěvek na majitelově účtu bez ptaní (jen když o příspěvek žádá jeho úkol)
     "default_targets": [],       # kam dávat příspěvky, když úkol neřekne kam (např. „Facebook – můj profil“)
+    "omezit_pohyb": False,       # omezit pohyb tvora (zadání, odd. 9): žádné toulání, hry ani ozdobné akce
 }
 # Tovární nastavení (nový settings.json a přechod ze starší verze): VŠECHNO zapnuté, majitel si vypíná,
 # co nechce. DEFAULTS výš jsou jen nouzové hodnoty pro poškozený soubor / chybějící klíč (opatrné).
 FACTORY = {"web": True, "open_apps": True, "files": True, "see_screen": True, "computer_control": True,
-           "typing": True, "confirm": "never", "publish_own": True}
+           "typing": True, "confirm": "never", "publish_own": True, "omezit_pohyb": False}
 # Pozor: FACTORY záměrně NEobsahuje blocked_apps – přechod ze starší verze (raw.update(FACTORY)) tak seznam
 # majitele nechá být; nový soubor dostane DEFAULT_BLOCKED přes DEFAULTS v sanitize().
 SETTINGS_VERSION = 3
@@ -91,6 +92,7 @@ SIMPLE_LABELS_CS = {
     "control": "Ovládání Macu – vidí obrazovku, kliká a píše jako člověk",
     "ask": "Ptát se mě před každou akcí",
     "publish_own": "Příspěvky na mých účtech zveřejňuj bez ptaní (když o ně požádám)",
+    "omezit_pohyb": "Omezit pohyb – Tvor se netoulá a nehraje si, pracuje klidně",
     "default_targets": "Kam dávat příspěvky, když neřeknu kam (např. Facebook – můj profil)",
     "blocked_apps": "Sem nikdy nesahej (aplikace oddělené čárkou)",
 }
@@ -99,7 +101,8 @@ HARD_SHORT_CS = (("Umí skoro všechno jako ty. Klíčenka, Terminál, Nastaven�
                   "trvalého mazání a zabezpečení macOS se tě napřed krátce zeptá. Stop nebo Esc ho hned zastaví.") if PLNE_SCHOPNOSTI else
                  ("Vždy platí: nezadává hesla ani platební údaje, nemaže soubory, nemění zabezpečení macOS; "
                   "odeslat zprávu nebo něco koupit smí jen s tvým výslovným Ano. Stop nebo Esc ho hned zastaví."))
-BOOL_FIELDS = ("web", "open_apps", "files", "see_screen", "computer_control", "typing", "publish_own")
+BOOL_FIELDS = ("web", "open_apps", "files", "see_screen", "computer_control", "typing", "publish_own",
+               "omezit_pohyb")
 LIST_FIELDS = ("allowed_apps", "blocked_apps", "default_targets")
 
 LABELS_CS = {
@@ -114,6 +117,7 @@ LABELS_CS = {
     "blocked_apps": "Nikdy v těchto aplikacích",
     "publish_own": "Zveřejnit příspěvek na mých účtech bez ptaní, když o příspěvek žádá můj úkol",
     "default_targets": "Kam dávat příspěvky, když úkol neřekne kam",
+    "omezit_pohyb": "Omezit pohyb tvora (žádné toulání, hry ani ozdobné akce; práce zůstane vidět)",
 }
 CONFIRM_LABELS_CS = {
     "always": "Vždy (před každou akcí)",
@@ -631,6 +635,7 @@ class Policy:
             {"key": "control", "label": L["control"], "type": "bool", "value": bool(d["computer_control"])},
             {"key": "ask", "label": L["ask"], "type": "bool", "value": d["confirm"] == "always"},
             {"key": "publish_own", "label": L["publish_own"], "type": "bool", "value": d["publish_own"]},
+            {"key": "omezit_pohyb", "label": L["omezit_pohyb"], "type": "bool", "value": bool(d.get("omezit_pohyb"))},
             {"key": "default_targets", "label": L["default_targets"], "type": "list", "value": d["default_targets"]},
             {"key": "blocked_apps", "label": L["blocked_apps"], "type": "list", "value": d["blocked_apps"]},
         ]
