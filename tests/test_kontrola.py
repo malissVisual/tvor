@@ -16,7 +16,7 @@ def s(i, px, py, front="com.google.Chrome", kurzor=(594, 792), user=0.0, t=None,
 
 sn = [s(1, 500, 300), s(2, 1300, 880), s(3, 600, 400, front="com.apple.finder"), s(4, 600, 400, kurzor=(700, 700))]
 r = K.vyhodnot(sn, True)
-ok(r["pavouk_mimo"] == [2] and r["pavouk_mimo_podil"] == 0.25, "pavouk mimo okno se pozná (Dock, Koš)")
+ok(r["pavouk_mimo"] == [2, 3] and r["pavouk_mimo_podil"] == 0.5, "pavouk mimo okno se pozná (Dock, Koš)")
 ok([i for i, _ in r["cizi_vepredu"]] == [3] and r["kurzor_pohyb"] == [4], "cizí aplikace vepředu a pohyb kurzoru")
 ok(K.vyhodnot([s(1, 500, 300, zone=None), s(2, 1400, 890, zone=None)], False)["pavouk_mimo_podil"] is None,
    "aplikace Macu (bez zóny): poloha pavouka se nehodnotí")
@@ -26,6 +26,11 @@ ok(K.poruseni(s(6, 1, 1, kurzor=(800, 600)), True, (594, 792)).startswith("pohnu
 ok(K.poruseni(s(7, 1, 1, kurzor=(800, 600), user=1006.0), True, (594, 792)) is None,
    "kurzorem hýbe majitel sám = žádný stop")
 ok(K.poruseni(s(8, 1, 1, front="com.apple.Safari"), False, None) is None, "kolo v aplikaci Macu: Safari nevadí")
+
+r2 = K.vyhodnot([s(1, 500, 300, front="com.anthropic.claudefordesktop")], True)
+ok(r2["pavouk_mimo"] == [1], "pavouk na majitelově okně (Tvorovo je pod ním) = mimo")
+ok(K._lsappinfo_pole('"CFBundleIdentifier"="com.apple.Safari"\n"LSDisplayName"="Safari"', "CFBundleIdentifier")
+   == "com.apple.Safari", "aplikace vepředu přes lsappinfo")
 
 d = tempfile.mkdtemp()
 K.PLOCHA, K.REC_DIR, K.REPORTY = os.path.join(d, "plocha"), os.path.join(d, "rec"), os.path.join(d, "r.jsonl")

@@ -415,5 +415,11 @@ except Exception as e:
     _stop = "prošel" in str(e)
 ok(_n_ok == _PK.PlochaKarty.SKROLU_NA_STRANKU and _stop, "vlastní okno: po stejné stránce neskroluje donekonečna")
 
+_sim2 = _SC.SpiderSim(1440, 900)
+_sim2.handle({"cmd": "zone", "rect": [260, 40, 920, 760]})
+_sim2.zone_pauza = True
+_sim2._wander_goal()
+ok(_sim2.goal[0] > 1300, "majitel pracuje nad Tvorovým oknem: pavouk uhne k okraji, nesedí mu na okně")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)

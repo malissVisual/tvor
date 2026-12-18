@@ -3558,6 +3558,14 @@ class Overlay:
         if now - self._torcka_chk > 2.0:
             self._torcka_chk = now
             self._torcka_on = drzi_kurzor()
+        if getattr(sim, "zone", None) and now - getattr(self, "_zona_chk", 0.0) > 1.0:
+            self._zona_chk = now                   # Tvorovo okno je pod majitelovým → pavouk mu na něm nesedí
+            try:
+                from AppKit import NSWorkspace
+                fa = NSWorkspace.sharedWorkspace().frontmostApplication()
+                sim.zone_pauza = str(fa.bundleIdentifier() or "") != "com.google.Chrome"
+            except Exception:
+                sim.zone_pauza = False
         # majitel hýbe myší?
         if self._warp is not None:
             # posunutí se projeví o snímek později: porovnat s několika posledními body, kam ho tvor dal
