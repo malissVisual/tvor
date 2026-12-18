@@ -4035,6 +4035,11 @@ class Spider:
                      or (bez_mysi_web(task) and getattr(self, "sf", None) is None))):   # rozdělaná stránka v Safari zůstává v Safari
             karta = self._moje_okno()                # web bez majitelovy myši: Tvorovo vlastní okno Chromu
             vlastni_okno = karta is not None
+            if vlastni_okno:
+                try:                                 # pavouk se drží u okna, kde pracuje (ne v Docku, u Koše…)
+                    ov.send("zone", rect=[round(v, 1) for v in karta.obsah()])
+                except Exception:
+                    pass
             if vlastni_okno and time.time() - float(D.OWNER_INPUT[0] or 0.0) > MAJITEL_PRITOMEN_S:
                 try:                                 # majitel nepracuje → okno nahoru, ať je vidět, co Tvor dělá
                     karta.dopredu()
@@ -6362,6 +6367,10 @@ class App:
                                 lambda t: self.spider.say(t), lambda: _stopping() or CA.STOP_STICKY.is_set())
         finally:
             _bez_mysi(False)
+            try:
+                self.overlay.send("zone", rect=None)   # po učení se zase smí toulat po celé obrazovce
+            except Exception:
+                pass
 
     def _remember_unfinished(self, msg, why):
         """Úkol se přerušil → zapamatovat si ho (i s tím, co už je přečtené) a dát ho do paměti rozhovoru."""
