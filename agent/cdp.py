@@ -759,8 +759,27 @@ class Karta:
         """Okno klona dopředu (Chrome ho zvedne nad ostatní okna), ať je na monitoru vidět, co klon dělá."""
         try:
             self.s.call("Page.bringToFront", timeout=10)
-            return True
         except CDPError:
+            return False
+        self._aktivuj_aplikaci()                # bringToFront nezvedne Chrome nad jinou aktivní aplikaci (Kalkulačka)
+        return True
+
+    def _aktivuj_aplikaci(self):
+        """macOS: Tvorův Chrome jako aktivní aplikace (podle pid procesu prohlížeče z CDP)."""
+        if sys.platform != "darwin" or self.p is None or self.p.br is None:
+            return False
+        try:
+            pid = getattr(self.p, "_pid_prohlizece", None)
+            if not pid:
+                info = self.p.br.call("SystemInfo.getProcessInfo", timeout=5) or {}
+                pid = next((int(x.get("id")) for x in info.get("processInfo", []) if x.get("type") == "browser"), None)
+                self.p._pid_prohlizece = pid
+            if not pid:
+                return False
+            from AppKit import NSRunningApplication
+            app = NSRunningApplication.runningApplicationWithProcessIdentifier_(pid)
+            return bool(app is not None and app.activateWithOptions_(2))   # 2 = IgnoringOtherApps
+        except Exception:
             return False
 
     def posad(self, rect):
