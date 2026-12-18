@@ -88,10 +88,14 @@ SKIN_INFO = {
     "pendulum-crystal":      {"name": "Pendulum Crystal",      "tag": "Křišťálové kyvadlo",                          "accent": "#5ef2d6", "zoom": 1.2},
     "pendulum-lead":         {"name": "Pendulum Lead",         "tag": "Olověné kyvadlo",                             "accent": "#ffc857", "zoom": 1.2},
     "pendulum-amethyst":     {"name": "Pendulum Amethyst",     "tag": "Ametystové kyvadlo",                          "accent": "#b06aff", "zoom": 1.2},
-    "swarm":                 {"name": "Swarm",                 "tag": "Stovky kuliček, jedna vůle",                  "accent": "#5ef2d6", "zoom": 1.4},
+    "swarm":                 {"name": "Swarm",                 "tag": "Koule z tisíce destiček, rozloží se do nohou", "accent": "#5ef2d6", "zoom": 1.4},
     "swarm-honey":           {"name": "Swarm Honey",           "tag": "Medově zlatý roj",                            "accent": "#ffb43a", "zoom": 1.4},
     "swarm-ash":             {"name": "Swarm Ash",             "tag": "Popelavý roj s rudými jádry",                 "accent": "#ff3a1a", "zoom": 1.4},
     "swarm-trigon":          {"name": "Swarm Trigon",          "tag": "Roj v barvách Trigonu",                       "accent": "#7a5cff", "zoom": 1.4},
+    "mech":                  {"name": "Mech",                  "tag": "Kostka z destiček, obličej ze světel",        "accent": "#ff9e2e", "zoom": 1.4},
+    "mech-hazard":           {"name": "Mech Hazard",           "tag": "Výstražně žlutočerná kostka",                 "accent": "#ffc21a", "zoom": 1.4},
+    "mech-ember":            {"name": "Mech Ember",            "tag": "Černá kostka se žhavými švy",                 "accent": "#ff6a1f", "zoom": 1.4},
+    "mech-arctic":           {"name": "Mech Arctic",           "tag": "Ledově bílá kostka",                          "accent": "#4cb8ff", "zoom": 1.4},
 }
 
 

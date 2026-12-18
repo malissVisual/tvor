@@ -217,13 +217,68 @@ def test_a_tap_flashes_under_every_skin():
 
 
 def test_swarm_is_one_creature_not_loose_beads():
-    """Swarm: a dense skin of beads over one body, and a face (two eyes) - not a handful of loose balls."""
+    """Swarm: hundreds of plates over one body, and a face (two eyes) - not a handful of loose balls."""
     core = skins.SWARM_PALETTES["swarm"]["core"]
     for t, _sim, geo, _p, ops in _run("swarm", seconds=6.0):
         if t < 1.0:
             continue
-        beads = sum(len(op[1]) for op in ops if op[0] == "polys" and op[2][3] == 1.0)
-        assert beads > 100, beads
-        eyes = [op for op in ops if op[0] == "ellipse" and op[6][:3] == core]
-        if geo["face"]["happy"] < 0.5 and geo["face"]["sleep"] < 0.5:
+        units = sum(len(op[1]) for op in ops if op[0] == "polys" and op[2][3] == 1.0)
+        assert units > 300, units
+        eyes = [op for op in ops if op[0] == "poly" and op[2][:3] == core]
+        if geo["face"]["happy"] < 0.5 and geo["face"]["sleep"] < 0.5 and _p.fz < 0.3:
             assert len(eyes) == 2
+
+
+def test_unit_robots_unfold_legs_when_walking_and_fold_back_at_rest():
+    for name in ("swarm", "mech"):
+        walked = rested = 0
+        for _t, _sim, geo, paint, _ops in _run(name, seconds=30.0):
+            mv = paint.speed / (110 * geo["size"])
+            if mv > 0.9 and min(paint.limb) > 0.8:
+                walked += 1
+            if mv < 0.01 and not any(td["work"] > 0.02 for td in geo["tendrils"]) and max(paint.limb) < 0.05:
+                rested += 1
+        assert walked > 20 and rested > 20, (name, walked, rested)
+
+
+def test_every_skin_has_a_crazy_moment(monkeypatch):
+    """Every skin does its crazy thing for a few seconds now and then - drawn inside its bbox."""
+    monkeypatch.setattr(skins, "FREAK_FIRST", (1.0, 1.5))
+    monkeypatch.setattr(skins, "FREAK_GAP", (4.0, 4.5))
+    names = ["pavouk", "widow", "crystal", "trigon", "mask"] + [next(iter(cls.PALETTES)) for cls in skins.AURA_SKINS]
+    for name in names:
+        crazy = calm = 0
+        plain = None
+        for _t, _sim, geo, paint, ops in _run(name, seconds=8.0):
+            loose = name in ("pavouk", "mask") or name in skins.SPIDER_PALETTES
+            _inside(name, ops, geo, pad=28.0 * geo["size"] if loose else 0.0)
+            if paint.fz > 0.95:
+                crazy += 1
+            elif paint.fz == 0.0:
+                calm += 1
+                plain = len(ops)
+        assert crazy > 60 and calm > 60 and plain, (name, crazy, calm)
+
+
+def test_crazy_moment_comes_when_a_task_is_done_and_now_and_then_when_idle():
+    class Obj:
+        name = "sunny"
+    o, dt = Obj(), 1 / 60
+
+    def geo(t, happy=0.0, work=0.0):
+        return {"t": t, "face": {"happy": happy, "sleep": 0.0}, "tendrils": [{"work": work}]}
+    t = 0.0
+    while t < 40.0:                                                # busy the whole time: never
+        assert skins._freak(o, geo(t, work=1.0), dt) == 0.0
+        t += dt
+    seen = []
+    while t < 40.0 + skins.FREAK_LEN + 1.0:                        # a task is done: at once, for FREAK_LEN
+        seen.append(skins._freak(o, geo(t, happy=1.0, work=1.0), dt))
+        t += dt
+    assert max(seen[:5]) < 0.2 and min(seen[60:150]) > 0.99 and seen[-1] == 0.0
+    start = None
+    while t < 40.0 + skins.FREAK_LEN + 1.0 + skins.FREAK_GAP[1] + 6.0:
+        if skins._freak(o, geo(t), dt) > 0.0 and start is None:   # idle: on its own within the gap
+            start = t
+        t += dt
+    assert start is not None
