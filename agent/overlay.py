@@ -88,6 +88,8 @@ KEY_DOWN_MASK = getattr(AK, "NSEventMaskKeyDown", 1 << 10)
 ESC_KEYCODE = 53
 SETTINGS_W, SETTINGS_H = 500.0, 392.0
 BUBBLE_W, BUBBLE_H = 340.0, 150.0             # talk bubble next to the creature
+SHIFT_NA_PAVOUKA = os.getenv("TVOR_SHIFT_NA_PAVOUKA", "1") != "0"   # myš na pavouka jen se Shiftem (Pavel)
+HIT_SHIFT_X = 2.2                             # se Shiftem tolikrát větší klikací místo
 HIT_R = 24.0                                  # half size (pt, before scale) of the clickable spot on the creature
 CONFIRM_W, CONFIRM_H = 440.0, 178.0
 PERM_W, PERM_H = 480.0, 330.0
@@ -1347,7 +1349,8 @@ class Panel:
 
     def creature_clicked(self):
         o = self.owner
-        if (self.busy or getattr(self, "computer", False)) and hasattr(o, "mys_svol"):
+        if ((self.busy or getattr(self, "computer", False)) and hasattr(o, "mys_svol")
+                and not getattr(o, "_bez_mysi", False)):   # učení bez myši: Shift+klik otevře menu, myš nebere
             o.mys_svol()                         # při práci: klik = „vezmi si myš“ (za 3 s), Doupě se neotvírá
             return
         if getattr(o, "status_item", None) is not None:
@@ -3754,9 +3757,16 @@ class Overlay:
     def move_hit(self):
         # při práci tvor kliká tam, kde stojí – klikací místo na jeho těle by mu klik „ukradlo“ (cookie tlačítko
         # pod pavoukem by nešlo zmáčknout), takže během úkolu je propustné
+        try:                                   # Shift = „chci na pavouka“: jen tehdy ho myš chytí (i při práci/učení)
+            shift = bool(AK.NSEvent.modifierFlags() & SHIFT_KEY)
+        except Exception:
+            shift = False
+        self.sim.shift = shift
         busy = bool(getattr(self.panel, "busy", False) or getattr(self.panel, "computer", False))
         if busy and getattr(self, "_mys_pref", True) and not getattr(self, "_mys_ok", True):
             busy = False                       # Tvor čeká na svolení k myši: klik na něj = „vezmi si ji“
+        if SHIFT_NA_PAVOUKA:
+            busy = not shift                   # bez Shiftu je pavouk vždy propustný, klik jde tomu, co je pod ním
         # majitel táhne myší (přesouvá složku, označuje text): klikací místo na pavoukovi nesmí chytit puštění
         busy = busy or getattr(self, "_press_at", None) is not None or self.sim.sel is not None
         # tvor přišel sám pod kurzor (majitel míří na tlačítko pod ním): klik propustit, dokud myš z tvora neodjede;
@@ -3767,9 +3777,18 @@ class Overlay:
         if busy != getattr(self, "_hit_busy", None):
             self.hit.setIgnoresMouseEvents_(busy)
             self._hit_busy = busy
+        velky = shift and SHIFT_NA_PAVOUKA     # se Shiftem větší terč: trefí se i do běžícího pavouka
+        if velky != getattr(self, "_hit_velky", False):
+            self._hit_velky, self._hit_at = velky, None
+            d = 2.0 * HIT_R * self.s * (HIT_SHIFT_X if velky else 1.0)
+            try:
+                self.hit.setContentSize_((d, d))
+                self.hit.contentView().setFrame_(NSMakeRect(0, 0, d, d))
+            except Exception:
+                report("hitSize")
         x, y = float(self.sim.x), float(self.sh) - float(self.sim.y)      # AppKit: origin bottom-left
         if self._hit_at is None or abs(x - self._hit_at[0]) + abs(y - self._hit_at[1]) > 3.0:
-            r = HIT_R * self.s
+            r = HIT_R * self.s * (HIT_SHIFT_X if velky else 1.0)
             self.hit.setFrameOrigin_((x - r, y - r))
             self._hit_at = (x, y)
 

@@ -2622,6 +2622,8 @@ class SpiderSim:
 
     def _look_target(self):
         t = self.task
+        if getattr(self, "shift", False) and self.cursor is not None and t is None:
+            return self.cursor                  # Shift = majitel na mě míří: koukám na jeho myš
         if t is not None:
             k = t["kind"]
             if k == "click":
