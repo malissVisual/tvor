@@ -76,9 +76,13 @@ nasadí tvorovi na ploše. Volba se uloží do `vzhled.json` a má přednost př
 `agent/locker.html`).
 
 ## Testy (Linux/macOS, headless)
-`python3 -m pytest -q` – simulace tvora, overlay.py proti přísné náhražce AppKitu a WebKitu
-(`tests/appkit_stub.py`), stránka doupěte v headless Chromiu (`test_den_ui.py`, snímky do `preview/den_*.png`),
-agent proti mockovaným stránkám, falešnému overlayi, falešné ploše a falešnému Claudovi.
+Z kořene repozitáře: `bash tests/run_all.sh` (`--rychle` vynechá pomalé `test_skins` a `test_ramecky`, `-v`
+ukáže i výstup testů, které prošly). Skript pustí hromadně pytest soubory (`tests/test_*.py` s funkcemi
+`def test_…` – simulace tvora, skiny a Šatna, souřadnice, kontakt, vizuální vrstva, testovací režim…) a
+jednotlivě skriptové testy (`python3 tests/X.py agent` – agent proti mockovaným stránkám, falešnému overlayi
+`tests/fake_overlay.py`, falešné ploše a falešnému Claudovi; stránku doupěte (`den_ui.DEN_HTML`) zkouší
+`test_dotahni.py` v headless Chromiu – potřebuje Playwright s Chromiem). Každý test má timeout, na konci je souhrn prošlo / selhalo / přeskočeno a při chybě
+nenulový kód. `tests/live/` (skutečný Mac) se nespouští – na Macu `tests/live/run_live.sh`.
 
 ## Když tvor míří vedle
 Tvor si při práci zapisuje, kde podle něj leží stránka a pole (soubor `tvor-debug.log` ve složce

@@ -25,6 +25,8 @@ import threading
 import time
 import unicodedata
 
+import dovednosti as _dov          # zakrytí tajných údajů a zobecnění zadání (soukromí)
+
 BASE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "doupe", "uceni")
 DENNI_TOKENY = int(os.getenv("TVOR_UCENI_TOKENY", "40000000") or 0)
 DENNI_KOLA = int(os.getenv("TVOR_UCENI_KOL", "0") or 0)          # 0 = kola nehlídat, hlídá se jen limit tokenů
@@ -183,8 +185,14 @@ def je_o_poloze(t):
     return bool(_POLOHA_RX.search(str(t or "")))
 
 
+def _lekce_bez_soukromi(x):
+    """Lekce bez tajných údajů a bez textu zadání (starší lekce měly „ukol“ = doslovné zadání → při čtení se
+    zahodí; lekce platí obecně, zadání k ní není potřeba)."""
+    return {"text": _dov.zakryj_tajne(x.get("text")), "at": x.get("at", "")}
+
+
 def lekce():
-    return [x for x in _load("lekce.json", []) if isinstance(x, dict) and x.get("text")
+    return [_lekce_bez_soukromi(x) for x in _load("lekce.json", []) if isinstance(x, dict) and x.get("text")
             and not je_o_poloze(x.get("text"))]
 
 
@@ -195,10 +203,10 @@ def pridej_lekce(texty, ukol=""):
         have = {_norm(x["text"]) for x in items}
         nove = 0
         for t in texty or []:
-            t = " ".join(str(t or "").split())[:300]
+            t = _dov.zakryj_tajne(" ".join(str(t or "").split()))[:300]
             if len(t) < 10 or _norm(t) in have or je_o_poloze(t):
                 continue
-            items.append({"text": t, "ukol": str(ukol)[:200], "at": time.strftime("%Y-%m-%d %H:%M")})
+            items.append({"text": t, "at": time.strftime("%Y-%m-%d %H:%M")})     # bez textu zadání (soukromí)
             have.add(_norm(t))
             nove += 1
         _save("lekce.json", items[-MAX_LEKCI:])
@@ -215,17 +223,41 @@ def prompt_text():
 
 
 # --------------------------------------------------------------------------------------------- záznam úkolu
+_PSANI_NASTROJE = ("nastav_hodnotu", "zapis_poznamku", "type_text", "napis")
+_PSANI_KLICE = ("text", "value", "hodnota", "obsah", "content")
+_TAJNE_KLICE = ("password", "heslo", "secret", "token", "pin", "api_key", "klic", "klíč")
+
+
+def _vstup_bez_soukromi(name, args):
+    """Vstup nástroje pro trenéra a deník: psaný text jen jako délka, tajné klíče pryč, tajné hodnoty zakryté."""
+    if not isinstance(args, dict):
+        return _dov.zakryj_tajne(_short(args, 300))
+    out = {}
+    psani = name in _PSANI_NASTROJE or str(args.get("action") or "").lower() in ("type", "napis", "napsat")
+    for k, v in args.items():
+        kl = str(k).lower()
+        if any(x in kl for x in _TAJNE_KLICE):
+            out[k] = "[tajný údaj]"
+        elif psani and kl in _PSANI_KLICE and isinstance(v, str):
+            out[k] = "(text, %d znaků)" % len(v)
+        else:
+            out[k] = v
+    return _dov.zakryj_tajne(_short(out, 300))
+
+
 def zaznam(task, trace, answer="", duvod="", sekundy=0.0):
-    """Záznam jednoho běhu pro trenéra (a do deníku)."""
+    """Záznam jednoho běhu pro trenéra (a do deníku).  Soukromí: tajné údaje zakryté, psaný text jen jako délka."""
     kroky = []
     for i, t in enumerate(trace or [], 1):
-        kroky.append({"krok": i, "nastroj": t.get("name"), "vstup": _short(t.get("args"), 300),
-                      "vysledek": _short(t.get("out"), 500), "chyba": bool(t.get("err")),
+        kroky.append({"krok": i, "nastroj": t.get("name"), "vstup": _vstup_bez_soukromi(t.get("name"), t.get("args")),
+                      "vysledek": _dov.zakryj_tajne(_short(t.get("out"), 500)), "chyba": bool(t.get("err")),
                       "s": round(float(t.get("s") or 0), 1)})
-    return {"at": time.strftime("%Y-%m-%d %H:%M"), "ukol": str(task)[:500], "kroky": kroky[-40:],
-            "prectene_stranky": prectene(trace)[:20],
+    ctene = [dict(x, zacatek=_dov.zakryj_tajne(x.get("zacatek"))) for x in prectene(trace)[:20]]
+    return {"at": time.strftime("%Y-%m-%d %H:%M"), "ukol": _dov.zakryj_tajne(str(task)[:500]), "kroky": kroky[-40:],
+            "prectene_stranky": ctene,
             "kontrola_kodem": overeni(answer, trace),
-            "odpoved": str(answer or "")[:2000], "konec": duvod or "", "s": round(float(sekundy or 0), 1)}
+            "odpoved": _dov.zakryj_tajne(str(answer or "")[:2000]), "konec": duvod or "",
+            "s": round(float(sekundy or 0), 1)}
 
 
 _NUM_RX = re.compile(r"(?<![\w.,])\d{1,3}(?:[ \u00a0]\d{3})+(?:[.,]\d+)?|(?<![\w.,])\d+[.,]\d+|(?<![\w.,])\d{3,}")
@@ -283,10 +315,21 @@ def _short(v, n):
     return s if len(s) <= n else s[:n] + "…"
 
 
+def _zakryj_vse(v):
+    if isinstance(v, str):
+        return _dov.zakryj_tajne(v)
+    if isinstance(v, dict):
+        return {k: _zakryj_vse(x) for k, x in v.items()}
+    if isinstance(v, (list, tuple)):
+        return [_zakryj_vse(x) for x in v]
+    return v
+
+
 def do_deniku(z, hodnoceni=None):
     rec = dict(z)
+    rec["ukol"] = _dov.zobecni(rec.get("ukol", ""))      # deník: zobecněný účel, ne doslovné zadání
     if hodnoceni is not None:
-        rec["trener"] = hodnoceni
+        rec["trener"] = _zakryj_vse(hodnoceni)
     try:
         with open(P("denik.jsonl"), "a", encoding="utf-8") as f:
             f.write(json.dumps(rec, ensure_ascii=False) + "\n")
@@ -343,7 +386,8 @@ def uloz_vysledek(z, h):
     if h and h.get("navrh_kodu"):
         try:
             with open(P("navrhy.md"), "a", encoding="utf-8") as f:
-                f.write("\n## %s – %s\n%s\n" % (z.get("at"), z.get("ukol", "")[:120], h["navrh_kodu"]))
+                f.write("\n## %s – %s\n%s\n" % (z.get("at"), _dov.zobecni(z.get("ukol", ""))[:120],
+                                                 _dov.zakryj_tajne(h["navrh_kodu"])))
         except OSError:
             pass
     do_deniku(z, h)

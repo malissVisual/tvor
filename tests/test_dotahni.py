@@ -89,7 +89,11 @@ class Ov:
     def ask(s, *a, **k): return None
 calls = []
 def spider_use(client, task):
-    calls.append(task); return "Na obrazovce vidím zveřejněný příspěvek na profilu, odkaz https://facebook.com/p/42"
+    # Krátký výstup (< 40 znaků): finish_problem bere poslední delší popis obrazovky z use_computer jako
+    # automatický důkaz (agent/agent.py, finish_problem: „důkaz = poslední popis obrazovky“). S dlouhým
+    # popisem by tak „hotovo“ bez proof prošlo už ve 3. kroku a test by nezkoušel, že bez důkazu nekončí.
+    # Odkaz ve výstupu zůstává, aby ho finish s proof mohl doložit (prošel nástroji).
+    calls.append(task); return "Odkaz: https://facebook.com/p/42"
 sp = NS(tree=None, _last_search=None, busy=False, overlay=Ov(), mood=lambda m: None, note=lambda t: None,
         thinking=lambda on: None, my_browser=lambda: None, say=lambda t: said.append(t), use_computer=spider_use)
 said = []
@@ -130,7 +134,10 @@ s2.handle({"cmd": "walk", "id": 9, "x": 2100, "y": 300}); tt = 0.0
 while tt < 10:
     evs = s2.update(1 / 60); tt += 1 / 60
     if any(e.get("event") == "done" for e in evs): break
-ok(tt < 2.0, "pavouk přeskočí přes obrazovku rychle (%.2f s, dřív 3,4 s)" % tt)
+# Práh 3,0 s (dřív 2,0 s): zadání (docs/TVOR-JEDNO-ZADANI.md, oddíl 6 a 11 „Přelez … Nepřeskakuj mezi body.
+# Na delší vzdálenost udělej několik kroků.“) zakazuje skoky – přes celou obrazovku jde pavouk po krocích
+# (zrychlí uprostřed, před cílem zpomalí), což trvá ~2,5 s. Test hlídá, že nezpomalil zpátky na staré 3,4 s.
+ok(tt < 3.0, "pavouk přejde přes obrazovku rychle, po krocích (%.2f s, dřív 3,4 s)" % tt)
 
 # --- přesné klikání: přepočet souřadnic, dorovnání na prvek, klik podle popisku ----------------------------
 import desktop as Dk

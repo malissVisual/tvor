@@ -189,6 +189,22 @@ class Crawler:
                 "stored": os.path.join(self.store_dir or "",
                                        hashlib.sha1(doc["url"].encode()).hexdigest()[:16] + ".txt")}
 
+    def prefer_rendered(self, url, text):
+        """Stránka vykreslená JavaScriptem (výsledky hledání, detail doplněný skriptem): když prohlížeč ukazuje
+        výrazně víc textu, než dalo syrové HTML, platí text z prohlížeče. Vrací True, když se text vyměnil."""
+        doc = self.docs.get(norm(url))
+        text = (text or "").strip()
+        if not doc or doc.get("kind") != "html" or not text:
+            return False
+        if len(text) < len(doc["text"]) * 1.2 + 100:
+            return False
+        doc["text"] = text[:400000]
+        if self.store_dir:
+            name = hashlib.sha1(doc["url"].encode()).hexdigest()[:16] + ".txt"
+            with open(os.path.join(self.store_dir, name), "w") as f:
+                f.write("%s\n%s\n\n%s" % (doc["title"], doc["url"], doc["text"]))
+        return True
+
     @staticmethod
     def _chunks(text):
         out, cur = [], ""
