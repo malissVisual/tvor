@@ -846,6 +846,7 @@ details.grp .site-ur:first-of-type{border-top:0}
     <div class="pref" role="switch" tabindex="0" data-key="uklid_po_startu" aria-checked="false"><span>Nabídnout úklid po spuštění<small>ukáže plán a zeptá se</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="mys_po_kliku" aria-checked="true"><span>Myš jen po kliknutí na Tvora<small>klikneš na něj → za 3 s si ji vezme · pohneš myší → pustí ji</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="packa" aria-checked="true"><span>Ťuká packou, kurzor schová<small>při práci je vidět jen Tvor · pak ti kurzor vrátí, kde byl</small></span><i class="sw"></i></div>
+    <div class="pref link" role="button" tabindex="0" data-link="pruvodce"><span>Nastavit Mac…<small>oprávnění, Chrome, účty, spouštění s Macem</small></span><i class="go">›</i></div>
     <div class="pref link" role="button" tabindex="0" data-link="locker"><span>Šatna – vzhled hlavního Tvora…<small>klony mají panáčky v Sítích a klonech</small></span><i class="go">›</i></div>
     <details class="pokr"><summary>Pokročilé</summary>
     <div class="pref" role="switch" tabindex="0" data-key="drzi_kurzor" aria-checked="true"><span>Drží kurzor při práci<small>visí na něm, když hýbeš myší</small></span><i class="sw"></i></div>
@@ -1522,7 +1523,7 @@ details.grp .site-ur:first-of-type{border-top:0}
       b.go = el('button', 'pv-go', 'Hotovo – začít'); b.go.type = 'button';
       // průvodce jde zavřít VŽDY, hned (i když agent zrovna pracuje nebo něco selže); agent ho případně vrátí
       b.later.addEventListener('click', function () { post({ setup: { action: 'pozdeji' } }); setupCard({ close: true }); });
-      b.go.addEventListener('click', function () { if (!b.go.disabled) { post({ setup: { action: 'hotovo' } }); setupCard({ close: true }); } });
+      b.go.addEventListener('click', function () { post({ setup: { action: 'hotovo' } }); setupCard({ close: true }); });
       foot.appendChild(b.later); foot.appendChild(b.go);
       b.box.appendChild(top); b.box.appendChild(b.list); b.box.appendChild(foot);
       document.body.appendChild(b.box);
@@ -1556,11 +1557,11 @@ details.grp .site-ur:first-of-type{border-top:0}
       }
       b.list.appendChild(row);
     }
-    b.sub.textContent = oneLine(m.note || (zbyva ? 'Apple chce, abys oprávnění zapnul sám. Tvor otevře správné místo a sám pozná, že je hotovo.' :
+    b.sub.textContent = oneLine(m.note || (zbyva ? 'Nic tu není povinné. Co přeskočíš, doděláš kdykoli v Nastavení → Nastavit Mac.' :
       'Všechno důležité je hotové.'), 240);
     b.fill.style.width = (kroky.length ? Math.round(100 * hot / kroky.length) : 0) + '%';
-    b.go.disabled = zbyva > 0;
-    b.go.textContent = zbyva ? 'Zbývá ' + zbyva + ' ' + plural(zbyva, 'krok', 'kroky', 'kroků') : 'Hotovo – začít';
+    b.go.disabled = false;               // nikdy neblokuje: chybějící věci se dají dodělat později v Nastavení
+    b.go.textContent = zbyva ? 'Pokračovat' : 'Hotovo – začít';
   }
 
   function socialCard(m) {
@@ -2079,7 +2080,7 @@ details.grp .site-ur:first-of-type{border-top:0}
   });
   setTimeout(function () { post({ action: 'settings' }); post({ ucty: { action: 'nacti' } }); }, 300);
   Array.prototype.forEach.call(document.querySelectorAll('[data-link]'), function (b) {
-    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'locker') post({ locker: true }); else if (l === 'shop') $('shop').click(); else if (l === 'site') openPart('site', true); }
+    function go() { var l = b.getAttribute('data-link'); if (l === 'settings') post({ settings: true }); else if (l === 'locker') post({ locker: true }); else if (l === 'pruvodce') post({ task: 'průvodce' }); else if (l === 'shop') $('shop').click(); else if (l === 'site') openPart('site', true); }
     b.addEventListener('click', go);
     b.addEventListener('keydown', function (e) { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); go(); } });
   });
