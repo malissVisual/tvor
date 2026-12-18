@@ -362,6 +362,7 @@ class SpiderSim:
         self._think_t = 0.0
         self._think_wait = 0.0
         self._think_home = None
+        self.zone = None                    # (x, y, w, h) okno, ve kterém tvor pracuje – drží se u něj
         self.mode = mode if mode in ("wander", "follow", "rest") else "follow"
         self.perch = None
         self.curl = 1.0 if self.mode == "rest" else 0.0
@@ -598,6 +599,10 @@ class SpiderSim:
             if x is not None and y is not None:    # no source = nothing to suck in (overlay.py fills it in)
                 n = m.get("n")
                 self._absorb(_num(x), _num(y), bool(m.get("big")), None if n is None else int(_num(n)))
+        elif c == "zone":                          # pracuje v jednom okně: toulá se a čeká jen u něj
+            r = m.get("rect")
+            self.zone = (tuple(float(_num(v)) for v in r[:4]) if isinstance(r, (list, tuple)) and len(r) >= 4
+                         else None)
         elif c == "trophies":
             self.trophies = int(clamp(_num(m.get("n", 0)), 0, 999))
         elif c == "think":
@@ -1708,13 +1713,25 @@ class SpiderSim:
             self._grab(self._sel_act, l)
             self._tip_to(l, px, py, 0.0, h, 22.0)
 
+    def _zone_point(self, x, y):
+        """Bod přitažený k pracovnímu oknu (zone): sedí na jeho okraji / uvnitř, ne v Docku ani u Koše."""
+        z = getattr(self, "zone", None)
+        if not z:
+            return x, y
+        zx, zy, zw, zh = z
+        m = 20 * self.s
+        return clamp(x, zx - m, zx + zw + m), clamp(y, zy + m, zy + zh - m)
+
     def _wander_goal(self):
         s = self.s
         m = 110 * s
         avoid = self.cursor if self._cursor_recent(8.0) else None
+        z = getattr(self, "zone", None)
+        x0, y0, x1, y1 = (m, m, max(m + 1, self.w - m), max(m + 1, self.h - m)) if not z else \
+            (z[0] + 30 * s, z[1] + 40 * s, max(z[0] + 31 * s, z[0] + z[2] - 30 * s), max(z[1] + 41 * s, z[1] + z[3] - 40 * s))
         for _ in range(12):
-            gx = self.rng.uniform(m, max(m + 1, self.w - m))
-            gy = self.rng.uniform(m, max(m + 1, self.h - m))
+            gx = self.rng.uniform(x0, x1)
+            gy = self.rng.uniform(y0, y1)
             if math.hypot(gx - self.x, gy - self.y) > 160 * s and \
                     (avoid is None or math.hypot(gx - avoid[0], gy - avoid[1]) > 190 * s):
                 break
@@ -1724,6 +1741,8 @@ class SpiderSim:
         self._wander_walking = True
 
     def _pick_wander_act(self):
+        if getattr(self, "zone", None):          # pracuje v okně: žádné výlety k okrajům obrazovky ani za kurzorem
+            return False
         c = self.cursor
         if (CHASE_CURSOR and c is not None and not self._cursor_recent(1.5) and self.t >= self._next_curious
                 and 170 * self.s < math.hypot(c[0] - self.x, c[1] - self.y) < 520 * self.s
@@ -1759,7 +1778,7 @@ class SpiderSim:
             if STRANOU_PRI_CTENI:
                 # než si přečte obrazovku, ustoupí z textu k okraji – nesedí majiteli přes obsah stránky
                 dx = (-1 if self.x < self.w / 2 else 1) * 190.0 * s
-                gx, gy = self._clamp_screen(self.x + dx, self.y + 30.0 * s, -30 * s)
+                gx, gy = self._clamp_screen(*self._zone_point(self.x + dx, self.y + 30.0 * s), -30 * s)
                 self._think_home = (gx, gy)
                 self.goal, self.goal_speed, self.face = (gx, gy), 260.0 * s, None
         if self.goal is not None:

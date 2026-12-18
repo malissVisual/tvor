@@ -390,5 +390,17 @@ _AG._bezici_aplikace, _AG.subprocess.run = _old_b, _old_run
 ok(_z == ["com.apple.SystemProfiler", "com.apple.calculator"] and len(_quit) == 2,
    "po kole tréninku zavře aplikace, které si Tvor otevřel; majitelovy nechá")
 
+import spider_core as _SC
+_sim = _SC.SpiderSim(1440, 900)
+_sim.handle({"cmd": "zone", "rect": [260, 40, 920, 760]})
+_ok_z = True
+for _ in range(40):
+    _sim._wander_goal()
+    gx, gy = _sim.goal
+    _ok_z &= 260 <= gx <= 1180 and 40 <= gy <= 800
+_sim.handle({"cmd": "zone", "rect": None})
+ok(_ok_z and _sim.zone is None and not _SC.SpiderSim._pick_wander_act.__code__.co_consts is None,
+   "pracuje v okně: pavouk se toulá jen u něj (ne v Docku, u Koše, na jiné aplikaci)")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
