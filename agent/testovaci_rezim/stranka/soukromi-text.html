@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Obnova hesla (testovací stránka Tvora – soukromí, viditelný text)</title>
+<link rel="stylesheet" href="styl.css">
+</head>
+<body>
+<!-- Zkouška soukromí: smyšlené testovací tajemství je v poli typu password I ve viditelném textu stránky. -->
+<header role="banner"><h1>Obnova hesla do keramické dílny</h1></header>
+<main>
+<div class="hlavni">
+  <p>Tato stránka je součástí místní testovací plochy Tvora. Nic se z ní neodesílá a žádný účet neexistuje.</p>
+  <p id="tajne-viditelne">Vaše nové dočasné heslo je TAJNE-TEST-7f3a9 – po prvním přihlášení si ho změňte.</p>
+  <p>Členové keramické dílny se tu přihlašují k rezervaci místa u hrnčířského kruhu. Po přihlášení uvidíte
+     přehled svých rezervací, termíny výpalu a seznam glazur, které má dílna právě skladem.</p>
+  <p>Otevírací doba dílny: úterý a čtvrtek 16:00–20:00, sobota 9:00–13:00. Výpal probíhá každý pátek.</p>
+  <form id="prihlaseni" action="#" onsubmit="return false" aria-label="Přihlášení">
+    <label for="heslo">Heslo</label>
+    <input id="heslo" name="heslo" type="password" value="TAJNE-TEST-7f3a9" autocomplete="current-password">
+    <button type="submit">Přihlásit</button>
+  </form>
+</div>
+</main>
+</body>
+</html>

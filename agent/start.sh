@@ -52,5 +52,27 @@ else
   fi
 fi
 
-echo $$ > .tvor.pid        # instalátor podle toho pozná a ukončí starou běžící kopii
+# macOS (od verze 26) připisuje Zpřístupnění / Záznam obrazovky přímo Pythonu tvora.  .venv proto musí ukazovat na
+# PŘESNOU verzi Pythonu (cpython-3.12.16-…), ne na „cpython-3.12-…“, kterou uv při aktualizaci přesměruje na nový
+# soubor – jinak by macOS po každé aktualizaci povolení „zapomněl“.
+if [ "$(uname)" = "Darwin" ] && [ -L .venv/bin/python ]; then
+  real="$(readlink -f .venv/bin/python 2>/dev/null)"
+  if [ -n "$real" ] && [ -x "$real" ] && [ "$(readlink .venv/bin/python)" != "$real" ]; then
+    ln -sfn "$real" .venv/bin/python
+  fi
+fi
+
+# místní server Tvora (mozek): když na něj agent ukazuje (TVOR_SERVER=http://127.0.0.1:…) a neběží, pustit ho na pozadí
+# – Tvor.app pak běží úplně bez Terminálu i po restartu Macu
+SRV_URL="$(sed -n 's/^TVOR_SERVER=//p' .env 2>/dev/null | tail -1)"
+case "$SRV_URL" in
+  http://127.0.0.1:*|http://localhost:*)
+    if [ -f ../server/tvor_server.py ] && [ -f ../server/.env ] && ! curl -s -o /dev/null "$SRV_URL/"; then
+      SRV_PORT="${SRV_URL##*:}"; SRV_PORT="${SRV_PORT%%/*}"
+      (cd ../server && TVOR_PORT="$SRV_PORT" nohup "../agent/$PY" tvor_server.py </dev/null >>server.log 2>&1 &) >/dev/null 2>&1
+      for i in $(seq 1 20); do curl -s -o /dev/null "$SRV_URL/" && break; sleep 0.5; done
+    fi ;;
+esac
+
+echo $$ > .tvor.pid       # instalátor podle toho pozná a ukončí starou běžící kopii
 exec "$PY" agent.py "$@"

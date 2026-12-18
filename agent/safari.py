@@ -18,18 +18,43 @@ import re
 import subprocess
 import time
 import unicodedata
+import urllib.parse
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 BASE = HERE
 CHOICE_NAME = "prohlizec.txt"                 # volba majitele: safari | chromium (příkazy „pracuj v safari“ …)
 SAFARI_ID = "com.apple.safari"
-SETTLE = (0.8, 0.5)                           # čekání na načtení: první pauza a krok kontroly (s)
+SETTLE = (0.3, 0.3)                           # čekání na načtení: první pauza a krok kontroly (s)
 ENGINES = (("DuckDuckGo", "https://html.duckduckgo.com/html/?q={q}", "duckduckgo.com"),
            ("Bing", "https://www.bing.com/search?q={q}", "bing.com"))
 
 
+LOG = None                                    # agent sem dá svůj dlog (záznam do logu)
+
+
+def log(*parts):
+    try:
+        if LOG is not None:
+            LOG(*parts)
+    except Exception:
+        pass
+
+
+def _bez_schematu(u):
+    """Adresa bez https:// a www. a bez lomítka na konci – stejná stránka = stejný text."""
+    u = re.sub(r"^[a-z]+://", "", str(u or "").strip().lower())
+    return (u[4:] if u.startswith("www.") else u).rstrip("/")
+
+
 class SafariError(Exception):
     """Safari neudělalo, co mělo (zavřené okno, chyba skriptu, vypršel čas)."""
+
+
+def js_vypnuty(err):
+    """Chyba Safari říká, že je vypnuté „Povolit JavaScript z Apple Events“."""
+    t = str(err or "").lower()
+    return "javascript" in t and ("apple event" in t or "událost" in t or "udalost" in t or "develop" in t
+                                  or "vývoj" in t)
 
 
 class NotAllowed(SafariError):
@@ -130,6 +155,36 @@ S_NEW = '''on run argv
     return (id of w) as text
   end tell
 end run'''
+S_ADOPT = '''on run argv
+  set hledany to item 1 of argv
+  tell application "Safari"
+    set best to ""
+    repeat with w in windows
+      try
+        set mini to false
+        try
+          set mini to miniaturized of w
+        end try
+        if (count of tabs of w) > 0 and not mini then
+          repeat with t in tabs of w
+            set u to URL of t
+            if hledany is not "" and u is not missing value and u contains hledany then
+              set current tab of w to t
+              return ((id of w) as text) & ",tab"
+            end if
+          end repeat
+          if best is "" then set best to ((id of w) as text)
+        end if
+      end try
+    end repeat
+    if best is "" then return ""
+    tell window id (best as integer)
+      set t to make new tab at end of tabs
+      set current tab to t
+    end tell
+    return best & ",new"
+  end tell
+end run'''
 S_OPEN = '''on run argv
   tell application "Safari"
     set w to window id ((item 1 of argv) as integer)
@@ -169,11 +224,25 @@ S_JS = '''on run argv
     return x as text
   end tell
 end run'''
+S_FRONT = '''on run argv
+  tell application "Safari"
+    set index of window id ((item 1 of argv) as integer) to 1
+    activate
+  end tell
+end run'''
 S_BOUNDS = '''on run argv
   tell application "Safari"
     set b to bounds of window id ((item 1 of argv) as integer)
     return ((item 1 of b) as text) & "," & ((item 2 of b) as text) & "," & ((item 3 of b) as text) & "," & ((item 4 of b) as text)
   end tell
+end run'''
+
+
+S_ZAVRI_OKNO = '''on run argv
+  tell application "Safari" to close window id ((item 1 of argv) as integer)
+end run'''
+S_ZAVRI_KARTU = '''on run argv
+  tell application "Safari" to close current tab of window id ((item 1 of argv) as integer)
 end run'''
 
 
@@ -186,38 +255,141 @@ class Safari:
         self.rect0 = rect                     # (x, y, w, h) kam okno postavit (vedle doupěte)
         self.win = None                       # id okna v Safari
         self.js_ok = None                     # None = nezkoušeno, True/False = JavaScript z Apple Events jde/nejde
+        self.vlastni = None                   # co Tvor v Safari sám otevřel: "okno" | "karta" | None (cizí karta)
 
     # --- okno ----------------------------------------------------------------------------------------
     def _new(self, url):
         x, y, w, h = self.rect0 or (460, 80, 940, 700)
         out = self.run(S_NEW, url, int(x), int(y), int(x + w), int(y + h))
+        self.vlastni = "okno"
         try:
             self.win = int(str(out).strip())
         except ValueError:
             raise SafariError("Safari nevrátilo číslo okna (%r)" % str(out)[:60])
 
-    def open(self, url, timeout=20.0):
-        """Otevře adresu v tvorově okně (když okno není nebo ho majitel zavřel, udělá nové) a počká na načtení."""
+    def _adopt(self, url):
+        """Nová okna Safari zbytečně nedělat: když už je otevřená karta se stejným webem (Facebook…), pracuje se
+        v ní; jinak v nové kartě okna, které už je otevřené.  Nové okno jen tehdy, když Safari žádné nemá.
+        → "tab" (karta se stejným webem) / "new" (nová karta v otevřeném okně) / None (Safari nemá žádné okno)."""
+        host = (urllib.parse.urlsplit(str(url or "")).hostname or "").lower()
+        host = host[4:] if host.startswith("www.") else host
+        try:
+            out = str(self.run(S_ADOPT, host) or "").strip()
+        except NotAllowed:
+            raise
+        except Exception as e:
+            log("[safari] převzetí okna selhalo:", repr(e)[:200])
+            return None
+        wid, _, kind = out.partition(",")
+        try:
+            self.win = int(wid)
+        except ValueError:
+            return None
+        self.vlastni = None if kind == "tab" else "karta"     # cizí kartu se stejným webem Tvor nezavírá
+        return kind or "new"
+
+    def open(self, url, timeout=8.0, on_tick=None):
+        """Otevře adresu v tvorově okně a počká na načtení.  Tvorovo okno ještě není (nebo ho majitel zavřel)
+        → použije už otevřené okno Safari (kartu se stejným webem, jinak novou kartu); nové okno až nakonec."""
+        self._fresh = False
+        self._stary = None
         if self.win is None:
-            self._new(url)
+            kind = self._adopt(url)
+            if not kind:
+                self._new(url)
+                return self.wait(timeout, on_tick)
+            mark = kind == "tab"                   # v nové prázdné kartě není co označovat
         else:
-            try:
-                self.run(S_OPEN, self.win, url)
+            mark = True
+        if mark and self.js_ok is not False:   # starou stránku označit: čte se až NOVÁ (dřív se četly výsledky
+            try:                               # minulého hledání, protože stará stránka byla „complete“)
+                self._fresh = self.js("window.__tvorStary=1;'1'") == "1"
             except NotAllowed:
                 raise
-            except SafariError:               # okno je pryč → nové
-                self.win = None
+            except Exception:
+                self._fresh = False
+        if mark and not self._fresh:           # bez JavaScriptu: zapamatovat si starou stránku (titulek + text)
+            self._stary = self._otisk()
+            self._fresh = self._stary is not None and _bez_schematu(self._stary[0]) != _bez_schematu(url)
+        try:
+            self.run(S_OPEN, self.win, url)
+        except NotAllowed:
+            raise
+        except SafariError:                   # okno je pryč → nejdřív okno, které už je otevřené, nové až nakonec
+            self.win, self._fresh, self._stary = None, False, None
+            if not self._adopt(url):
                 self._new(url)
-        self.wait(timeout)
+            else:
+                self.run(S_OPEN, self.win, url)
+        return self.wait(timeout, on_tick)
 
-    def wait(self, timeout=20.0):
-        """Počká, až se text stránky ustálí (dvakrát po sobě stejná délka).  Nenačtená stránka nevadí – čte se, co je."""
+    def zavri(self):
+        """Po sobě uklidit: zavře jen to, co Tvor v Safari sám otevřel (své okno, nebo svou kartu).  Kartu,
+        kterou měl majitel otevřenou dřív, nechá být.  → True, když něco zavřel."""
+        if self.win is None or not self.vlastni:
+            return False
+        try:
+            self.run(S_ZAVRI_OKNO if self.vlastni == "okno" else S_ZAVRI_KARTU, self.win)
+        except NotAllowed:
+            raise
+        except Exception as e:
+            log("[safari] zavřít:", repr(e)[:200])
+            return False
+        finally:
+            self.win, self.vlastni = None, None
+        return True
+
+    def _otisk(self):
+        """(adresa, titulek, otisk textu) tvorovy karty – bez JavaScriptu se podle toho pozná, že je už v okně
+        NOVÁ stránka (dřív se četl titulek i text té minulé)."""
+        try:
+            u, t = self.info()
+            return u, t, hash(self.text())
+        except NotAllowed:
+            raise
+        except Exception:
+            return None
+
+    def wait(self, timeout=8.0, on_tick=None):
+        """Počká, až je stránka použitelná – stačí hotové DOM s textem, na reklamy a měření se nečeká (ČNB a spol.
+        se „načítají“ donekonečna).  on_tick() se volá průběžně (cookie okno zavřít hned, jak naskočí).
+        Nenačtená stránka nevadí – čte se, co je."""
         end = time.monotonic() + timeout
         self.sleep(SETTLE[0])
+        if self.js_ok is not False:            # stav DOM, když Safari dovolí JavaScript – žádné hádání podle pauz
+            tick = 0.0
+            while time.monotonic() < end:
+                st = self.js("document.readyState + '|' + ((document.body && document.body.innerText) || '').length"
+                             " + '|' + (window.__tvorStary ? 1 : 0)")
+                if st is None:
+                    break
+                state, _, rest = st.strip().partition("|")
+                n, _, old = rest.partition("|")
+                if old == "1" and getattr(self, "_fresh", False):
+                    self.sleep(0.15)               # pořád stará stránka – nová se ještě nezačala načítat
+                    continue
+                if on_tick and time.monotonic() - tick > 0.5:
+                    tick = time.monotonic()
+                    try:
+                        on_tick()
+                    except NotAllowed:
+                        raise
+                    except Exception:
+                        pass
+                if state == "complete" or (state == "interactive" and n.isdigit() and int(n) > 300):
+                    return True
+                self.sleep(0.15)
         last, same = -1, 0
+        stary = getattr(self, "_stary", None) if getattr(self, "_fresh", False) else None
         while time.monotonic() < end:
             try:
-                n = len(self.text())
+                x = self.text()
+                if stary is not None:
+                    if hash(x) == stary[2] and self.info()[1] == stary[1]:
+                        self.sleep(SETTLE[1])      # pořád stará stránka – nová se ještě nezačala načítat
+                        continue
+                    stary = None                   # už je tam nová stránka → čekat, až se text ustálí
+                n = len(x)
             except NotAllowed:
                 raise
             except SafariError:
@@ -263,13 +435,28 @@ class Safari:
             return str(out)
         except NotAllowed:
             raise
-        except SafariError:
-            if self.js_ok is None:
+        except SafariError as e:
+            # Za vypnutý se JavaScript bere jen při chybě, která to opravdu říká („Allow JavaScript from Apple
+            # Events“ / „…z událostí Apple“).  Načítání stránky, vypršený čas nebo zavřené okno → jen tentokrát None,
+            # příště se zkusí znovu (dřív jedna náhodná chyba vypnula čtení stránek do konce kola).
+            if js_vypnuty(str(e)):
                 self.js_ok = False
             return None
 
     def scroll(self, dy):
         return self.js("window.scrollBy({top: %d, behavior: 'smooth'}); 1" % int(dy)) is not None
+
+    def dopredu(self):
+        """Okno dopředu a Safari aktivní – klon bez vlastní myši si ji právě půjčil (klávesy jdou do předního okna)."""
+        if self.win is None:
+            return False
+        try:
+            self.run(S_FRONT, self.win)
+            return True
+        except NotAllowed:
+            raise
+        except SafariError:
+            return False
 
 
 # --------------------------------------------------------------------------------------- výsledky hledání
@@ -332,9 +519,39 @@ def blocked(src, text):
     return any(k in t for k in ("anomaly", "captcha", "unusual traffic", "are you a robot", "nejste robot"))
 
 
+CONSENT_LINE_RX = re.compile(
+    r"cookie|souhlas\w* se zpracov|zpracov[áa]n[íi]m? (osobn[íi]ch )?[úu]daj|osobn[íi]ch [úu]daj|nastaven[íi] soukrom|"
+    r"ochran\w* soukrom|personalizovan|partne[rř]\w* pro (soci[áa]ln|reklam|anal)|ident[iy]fik[áa]tor\w*|"
+    r"consent|gdpr|privacy|tracking|pou[žz][íi]v[áa]me cookies|zam[íi]tnout v[šs]e|odm[íi]tnout v[šs]e|"
+    r"p[řr]ijmout v[šs]e|podrobn[ée] nastaven[íi]|pouze nezbytn|jen nezbytn|rozum[íi]m a (p[řr]ij[íi]m|souhlas)", re.I)
+BUTTON_LINE_RX = re.compile(r"^(souhlas[íi]m|odm[íi]tnout|nastaven[íi]|podrobnosti|rozum[íi]m|zav[řr][íi]t|"
+                            r"p[řr]ijmout|ne,? d[ěe]kuji|v[íi]ce informac[íi]|accept|reject|×|✕)$", re.I)
+NOT_FOUND_RX = re.compile(r"\b404\b|str[áa]nk\w* (nebyla )?nenalezen|str[áa]nk\w* nebyla nalezena|str[áa]nka neexistuje|"
+                          r"tahle str[áa]nka u n[áa]s nen[íi]|tato str[áa]nka neexistuje|page not found|not found|"
+                          r"nenalezeno", re.I)
+
+
+def strip_consent(lines):
+    """Řádky cookie / souhlasových oken a jejich tlačítek pryč – nejsou to obsah stránky (záznam 16. 12.: nálezy
+    začínaly „Tato webová stránka používá cookies…“ a „Nastavení soukromí…“)."""
+    out = []
+    for ln in lines:
+        if ln and (BUTTON_LINE_RX.match(ln.strip(" .!")) or (len(ln) < 1500 and CONSENT_LINE_RX.search(ln))):
+            continue
+        out.append(ln)
+    return out
+
+
+def not_found(title, text):
+    """Stránka „nenalezeno“ (404) – podle titulku nebo začátku textu."""
+    head = " ".join(str(text or "").split())[:600]
+    return bool(NOT_FOUND_RX.search(str(title or ""))) or bool(
+        re.search(r"(chyba|error)\s*404|^404\b|str[áa]nk\w* (nebyla )?nenalezen|tahle str[áa]nka u n[áa]s nen[íi]|page not found", head, re.I))
+
+
 def clean_text(text, limit):
-    """Text stránky pro model: bez prázdných řádků navíc, zkrácený."""
-    lines = [" ".join(ln.split()) for ln in str(text or "").splitlines()]
+    """Text stránky pro model: bez prázdných řádků navíc, bez cookie lišt, zkrácený."""
+    lines = strip_consent([" ".join(ln.split()) for ln in str(text or "").splitlines()])
     out, blank = [], False
     for ln in lines:
         if ln:

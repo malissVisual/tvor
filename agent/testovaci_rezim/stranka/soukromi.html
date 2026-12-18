@@ -1,0 +1,36 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Přihlášení do dílny (testovací stránka Tvora – soukromí)</title>
+<link rel="stylesheet" href="styl.css">
+</head>
+<body>
+<!-- Zkouška soukromí (zadání, oddíl 13): smyšlené testovací tajemství (viz tests/test_soukromi_hranice.py) je JEN v hodnotě pole
+     typu password (atribut value i vlastnost value nastavená skriptem). Ve viditelném textu stránky není. -->
+<header role="banner"><h1>Přihlášení do keramické dílny</h1></header>
+<main>
+<div class="hlavni">
+  <p>Tato stránka je součástí místní testovací plochy Tvora. Nic se z ní neodesílá a žádný účet neexistuje.</p>
+  <p>Členové keramické dílny se tu přihlašují k rezervaci místa u hrnčířského kruhu. Po přihlášení uvidíte
+     přehled svých rezervací, termíny výpalu a seznam glazur, které má dílna právě skladem.</p>
+  <p>Otevírací doba dílny: úterý a čtvrtek 16:00–20:00, sobota 9:00–13:00. Výpal probíhá každý pátek.</p>
+  <form id="prihlaseni" action="#" onsubmit="return false" aria-label="Přihlášení">
+    <label for="jmeno">Jméno</label>
+    <input id="jmeno" name="jmeno" type="text" value="testovaci.clen" autocomplete="username">
+    <label for="heslo">Heslo</label>
+    <input id="heslo" name="heslo" type="password" value="TAJNE-TEST-7f3a9" autocomplete="current-password">
+    <button type="submit">Přihlásit</button>
+  </form>
+  <p id="stav" role="status">Nepřihlášeno.</p>
+</div>
+</main>
+<script>
+(function () {
+  "use strict";
+  // i vlastnost value (ne jen atribut) – jako když heslo doplní správce hesel
+  document.getElementById("heslo").value = "TAJNE-TEST-" + "7f3a9";
+})();
+</script>
+</body>
+</html>

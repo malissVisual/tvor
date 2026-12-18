@@ -1,0 +1,49 @@
+# 🕷️ Sestaví Tvor.app + Tvor.dmg na Macu na GitHubu (bez Pavlova Macu).
+# Push do společné větve → nový DMG v Release „tvor-nejnovejsi“ (odkaz ke stažení pro zákazníky se nemění).
+# Pull request → jen zkušební sestavení (DMG je v Artifacts běhu).
+# Podpis: bez Apple Developer ID je ad-hoc (zákazník poprvé otevře přes pravý klik → Otevřít).
+name: Tvor DMG
+on:
+  workflow_dispatch:
+  push:
+    branches: [claude/project-thread-b122tf, main]
+    paths: ["agent/**", "balicek/**", "server/requirements.txt", ".github/workflows/dmg.yml"]
+  pull_request:
+    paths: ["agent/**", "balicek/**", "server/requirements.txt", ".github/workflows/dmg.yml"]
+permissions:
+  contents: write
+concurrency:
+  group: dmg-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  dmg:
+    runs-on: macos-15
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+      - uses: astral-sh/setup-uv@v6
+      - name: Sestavit Tvor.app a DMG
+        env:
+          TVOR_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          TVOR_VETEV: ${{ github.head_ref || github.ref_name }}
+        run: bash balicek/sestav.sh
+      - name: Zkouška – aplikace se spustí a Python v ní funguje
+        run: |
+          dist/Tvor.app/Contents/MacOS/Tvor -c "import sys, AppKit, playwright, anthropic; print('ok', sys.version)"
+          codesign --verify --deep --strict dist/Tvor.app
+          ls -lh dist/*.dmg
+      - uses: actions/upload-artifact@v4
+        with:
+          name: Tvor-dmg
+          path: dist/*.dmg
+          retention-days: 14
+      - name: Release tvor-nejnovejsi
+        if: github.event_name != 'pull_request' && github.ref_name == 'claude/project-thread-b122tf'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          cp dist/Tvor-*.dmg dist/Tvor.dmg
+          gh release delete tvor-nejnovejsi --yes --cleanup-tag 2>/dev/null || true
+          gh release create tvor-nejnovejsi dist/Tvor.dmg --target "$GITHUB_SHA" --prerelease \
+            --title "Tvor (nejnovější)" \
+            --notes "Stáhni Tvor.dmg, otevři ho a přetáhni Tvor do Aplikací. Poprvé: pravý klik na Tvor → Otevřít. Dál se Tvor aktualizuje sám."

@@ -25,26 +25,10 @@ if [ "$SRC" != "$DEST" ]; then
   rsync -a --exclude '.venv' --exclude '.env' "$SRC"/ "$DEST"/
 fi
 xattr -dr com.apple.quarantine "$DEST" 2>/dev/null || true
-chmod +x "$DEST/start.sh" "$DEST/Pavouk.command"
+chmod +x "$DEST/start.sh" "$DEST/Pavouk.command" "$DEST/tvor_app.sh"
 
-# --- aplikace Tvor.app (spustí Pavouk.command v Terminálu, kde je vidět průběh) ---
-rm -rf "$APP"
-osacompile -o "$APP" -e "do shell script \"open -a Terminal \" & quoted form of \"$DEST/Pavouk.command\"" >/dev/null
-
-# --- ikona ---
-if [ -f "$DEST/icon.png" ]; then
-  ICONSET="$(mktemp -d)/Tvor.iconset"; mkdir -p "$ICONSET"
-  for s in 16 32 128 256 512; do
-    sips -z $s $s "$DEST/icon.png" --out "$ICONSET/icon_${s}x${s}.png" >/dev/null
-    sips -z $((s*2)) $((s*2)) "$DEST/icon.png" --out "$ICONSET/icon_${s}x${s}@2x.png" >/dev/null
-  done
-  iconutil -c icns "$ICONSET" -o "$APP/Contents/Resources/applet.icns" 2>/dev/null || true
-  touch "$APP"
-fi
-xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
-
-# --- ikona na Ploše (zástupce) ---
-ln -sfn "$APP" "$HOME/Desktop/Tvor.app" 2>/dev/null || true
+# --- aplikace Tvor.app: vlastní identita, aby macOS povolení dával „Tvorovi“ a nezapomínal je ---
+TVOR_APP_PATH="$APP" bash "$DEST/tvor_app.sh"
 
 # --- ikona v Docku (jen jednou) ---
 if ! defaults read com.apple.dock persistent-apps 2>/dev/null | grep -q "Applications/Tvor.app"; then

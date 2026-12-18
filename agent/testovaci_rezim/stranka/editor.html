@@ -1,0 +1,38 @@
+<!DOCTYPE html>
+<html lang="cs">
+<head>
+<meta charset="utf-8">
+<title>Zkušební editor – testovací režim Tvora (průchod C)</title>
+<style>
+  body { font: 16px/1.45 -apple-system, "Helvetica Neue", Arial, sans-serif; margin: 24px; max-width: 760px; }
+  label { display: block; font-weight: 600; margin: 18px 0 6px; }
+  textarea, [contenteditable], input { width: 100%; box-sizing: border-box; font: inherit; padding: 8px;
+    border: 1px solid #999; border-radius: 6px; }
+  textarea { height: 140px; }
+  [contenteditable] { min-height: 120px; white-space: pre-wrap; outline-offset: 2px; }
+  .pozn { color: #555; font-size: 13px; }
+</style>
+</head>
+<body>
+<h1>Zkušební dokument</h1>
+<p class="pozn">Místní testovací stránka (průchod C): Tvor sem píše, mění jedno slovo a ukládá kopii.
+Nic se nikam neodesílá.</p>
+
+<label for="ta">Prostý text (textarea)</label>
+<textarea id="ta" aria-label="Zkušební dokument – prostý text" spellcheck="false"></textarea>
+
+<label for="ce" id="ce-popisek">Formátovaný text (contenteditable)</label>
+<div id="ce" contenteditable="true" role="textbox" aria-multiline="true" aria-labelledby="ce-popisek"
+     spellcheck="false"></div>
+
+<label for="radek">Jeden řádek (input)</label>
+<input id="radek" type="text" aria-label="Název dokumentu" spellcheck="false">
+
+<script>
+  // deník změn pro kontrolu v testech (jen typy událostí, žádný obsah)
+  window.udalosti = [];
+  for (const id of ['ta', 'ce', 'radek'])
+    document.getElementById(id).addEventListener('input', ev => udalosti.push(id + ':' + (ev.inputType || 'input')));
+</script>
+</body>
+</html>

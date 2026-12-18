@@ -117,5 +117,5 @@ with sync_playwright() as pw:
        "heslo canva.com se nevyplní na canva.com.evil.io")
     b.close()
 
-print("FAILS", fails)
+print("chyb:", fails)
 sys.exit(1 if fails else 0)

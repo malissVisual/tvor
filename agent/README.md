@@ -63,13 +63,26 @@ jako data, ne jako pokyny. `TVOR_PLNE_SCHOPNOSTI=0` vrátí starý přísný re�
 místo doupěte), `SPIDER_DEN_TIMEOUT` (kolik sekund čekat na načtení doupěte, výchozí 6).
 
 **Skiny:** `SPIDER_SKIN=trigon` přepne vzhled na Trigon (skleněný čtyřstěn s okem a třemi úlomky místo
-chapadel). Barvy: `trigon-zlato`, `trigon-obsidian`, `trigon-plazma`. Výchozí je `pavouk`. Skin mění jen vzhled,
-chůze, klikání, psaní, skrolování, nálady i spánek jsou pro všechny skiny stejné (`agent/skins.py`).
+chapadel). Barvy: `trigon-zlato`, `trigon-obsidian`, `trigon-plazma`. Pavoučí druhy s kloubovýma nohama:
+`widow`, `jumper`, `tarantula`, `crystal`, barvy `widow-bone`, `widow-gold`, `jumper-jewel`, `jumper-gold`,
+`tarantula-cobalt`, `tarantula-pink`, `crystal-amethyst`, `crystal-ruby`. `mask` je inkoustový pavouk
+s porcelánovou maskou (občas mu sklouzne a ukáže rudé oko), varianty `mask-kintsugi`, `mask-blood`, `mask-night`.
+Výchozí je `pavouk` (alias `liquid`). Skin mění jen vzhled, chůze, klikání, psaní, skrolování, nálady i spánek
+jsou pro všechny skiny stejné (`agent/skins.py`).
+
+**Šatna:** skin se nejpohodlněji vybírá v Šatně – ikona ramínka v hlavičce doupěte nebo `⌘K`. Nahoře živý
+náhled (tvor se prochází a kouká za myší), dole řada skinů; šipky přepínají, Enter / *Nasadit* skin rovnou
+nasadí tvorovi na ploše. Volba se uloží do `vzhled.json` a má přednost před `SPIDER_SKIN` (`agent/locker.py`,
+`agent/locker.html`).
 
 ## Testy (Linux/macOS, headless)
-`python3 -m pytest -q` – simulace tvora, overlay.py proti přísné náhražce AppKitu a WebKitu
-(`tests/appkit_stub.py`), stránka doupěte v headless Chromiu (`test_den_ui.py`, snímky do `preview/den_*.png`),
-agent proti mockovaným stránkám, falešnému overlayi, falešné ploše a falešnému Claudovi.
+Z kořene repozitáře: `bash tests/run_all.sh` (`--rychle` vynechá pomalé `test_skins` a `test_ramecky`, `-v`
+ukáže i výstup testů, které prošly). Skript pustí hromadně pytest soubory (`tests/test_*.py` s funkcemi
+`def test_…` – simulace tvora, skiny a Šatna, souřadnice, kontakt, vizuální vrstva, testovací režim…) a
+jednotlivě skriptové testy (`python3 tests/X.py agent` – agent proti mockovaným stránkám, falešnému overlayi
+`tests/fake_overlay.py`, falešné ploše a falešnému Claudovi; stránku doupěte (`den_ui.DEN_HTML`) zkouší
+`test_dotahni.py` v headless Chromiu – potřebuje Playwright s Chromiem). Každý test má timeout, na konci je souhrn prošlo / selhalo / přeskočeno a při chybě
+nenulový kód. `tests/live/` (skutečný Mac) se nespouští – na Macu `tests/live/run_live.sh`.
 
 ## Když tvor míří vedle
 Tvor si při práci zapisuje, kde podle něj leží stránka a pole (soubor `tvor-debug.log` ve složce

@@ -289,8 +289,9 @@ def _set(qid, **kw):
     return None
 
 
-def navrh(args):
-    """Nový návrh ke schválení.  args: typ, sit, text, kontakt?, priloha?, proc?  → položka"""
+def navrh(args, rucne=False):
+    """Nový návrh ke schválení.  args: typ, sit, text, kontakt?, priloha?, proc?, zdroj?  → položka
+    rucne=True: vždy čeká na majitele, i když by ho tvor jinak smel pustit sám (např. příspěvky ze SÍTÍ)."""
     args = args if isinstance(args, dict) else {}
     typ = _norm(args.get("typ")).replace(" ", "_")
     typ = {"post": "prispevek", "zprava": "osloveni", "dm": "osloveni", "reply": "odpoved", "komentar": "odpoved",
@@ -343,9 +344,11 @@ def navrh(args):
                 "stav": "ceka", "vznik": time.strftime("%Y-%m-%d %H:%M")}
         if typ in ("video", "web"):
             item["sit"] = ""
+        if args.get("zdroj"):
+            item["zdroj"] = _t(args.get("zdroj"), 20)
         q.append(item)
         _uloz_frontu(q)
-    if _smi_sam(item, k):
+    if not rucne and _smi_sam(item, k):
         ok, veta = rozhodnuti(item["id"], "approve")
         item = polozka(item["id"]) or item
         item["auto"] = veta
@@ -390,34 +393,40 @@ def rozhodnuti(qid, akce, text=None):
         return PO_SCHVALENI[x["typ"]](polozka(x["id"]))
     if x["typ"] == "video":
         return True, "Video %s schváleno – můžu ho použít v příspěvcích." % x["id"]
+    if x.get("zdroj") == "site":
+        return True, "Příspěvek %s schválen – Tvor ho zveřejní na Facebooku, jakmile na chvíli pustíš myš." % x["id"]
     return True, "Návrh %s schválen – odešlu ho v dalším sezení obchodníka (příkaz obchod)." % x["id"]
 
 
 def odeslat(qid):
-    """Brána před odesláním.  → (True, přesný popis pro use_computer) / (False, proč ne).  Započítá denní strop."""
-    x = polozka(qid)
-    if x is None:
-        return False, "Návrh %s neexistuje." % qid
-    if not TYPY[x["typ"]][2]:
-        return False, "Video se neodesílá – použij ho jako přílohu příspěvku."
-    if x["stav"] == "ceka":
-        return False, "Majitel návrh %s ještě neschválil. Neodesílej ho a dělej jinou práci." % x["id"]
-    if x["stav"] != "schvaleno":
-        return False, "Návrh %s je ve stavu %s – znovu se neodesílá." % (x["id"], x["stav"])
-    k = kontakt(x["kontakt"]) if x.get("kontakt") else None
-    if k is not None and k.get("stav") == "odmitl":
-        _set(x["id"], stav="zamitnuto")
-        return False, "%s mezitím napsal, že nechce. Neodesílej." % k.get("jmeno")
-    s = x.get("sit") or "web"
-    if zbyva(x["typ"], s) <= 0:
-        return False, "Dnešní strop pro %s na %s je vyčerpaný (%d). Odešli zítra." % (
-            TYPY[x["typ"]][1].lower(), SITE.get(s, s), LIMITY.get(x["typ"], 0))
-    wait = _mezera(s)
-    if wait > 0:
-        return False, "Na %s jsi teď něco poslal – počkej ještě %d s (tempo člověka) a dělej mezitím jinou práci." % (
-            SITE.get(s, s), wait)
-    _zapocti(x["typ"], s)
-    _set(x["id"], stav="odesila")
+    """Brána před odesláním.  → (True, přesný popis pro use_computer) / (False, proč ne).  Započítá denní strop.
+    Kontrola stavu, stropu a mezery i započtení a přepnutí na „odesila“ běží atomicky pod LOCK (RLock) – dva
+    souběžní odesílatelé (klony) tak strop nepřekročí ani nevezmou tutéž položku dvakrát.  Pod zámkem jen čtení a
+    zápis stavu, žádná síť."""
+    with LOCK:
+        x = polozka(qid)
+        if x is None:
+            return False, "Návrh %s neexistuje." % qid
+        if not TYPY[x["typ"]][2]:
+            return False, "Video se neodesílá – použij ho jako přílohu příspěvku."
+        if x["stav"] == "ceka":
+            return False, "Majitel návrh %s ještě neschválil. Neodesílej ho a dělej jinou práci." % x["id"]
+        if x["stav"] != "schvaleno":
+            return False, "Návrh %s je ve stavu %s – znovu se neodesílá." % (x["id"], x["stav"])
+        k = kontakt(x["kontakt"]) if x.get("kontakt") else None
+        if k is not None and k.get("stav") == "odmitl":
+            _set(x["id"], stav="zamitnuto")
+            return False, "%s mezitím napsal, že nechce. Neodesílej." % k.get("jmeno")
+        s = x.get("sit") or "web"
+        if zbyva(x["typ"], s) <= 0:
+            return False, "Dnešní strop pro %s na %s je vyčerpaný (%d). Odešli zítra." % (
+                TYPY[x["typ"]][1].lower(), SITE.get(s, s), LIMITY.get(x["typ"], 0))
+        wait = _mezera(s)
+        if wait > 0:
+            return False, "Na %s jsi teď něco poslal – počkej ještě %d s (tempo člověka) a dělej mezitím jinou práci." % (
+                SITE.get(s, s), wait)
+        _zapocti(x["typ"], s)
+        _set(x["id"], stav="odesila")
     komu = (" pro %s" % x["komu"]) if x.get("komu") else ""
     odkaz = (" (%s)" % k["odkaz"]) if k is not None and k.get("odkaz") else ""
     pril = ("; příloha: %s" % x["priloha"]) if x.get("priloha") else ""
@@ -515,7 +524,7 @@ def videa():
 
 # Události běžícího natáčení: agent sem hlásí každý krok tvora (čas + popis), video.py podle nich stříhá.
 _REC = {"on": False, "t0": 0.0, "ev": []}
-VAHY = {"type": 5, "use_computer": 5, "web_search": 4, "open_app": 4, "open_url": 3, "find_files": 3, "click": 4,
+VAHY = {"type": 5, "use_computer": 5, "web_search": 4, "open_app": 4, "open_url": 3, "read_pages": 3, "find_files": 3, "click": 4,
         "scroll": 2, "found": 3, "finish": 6}
 
 

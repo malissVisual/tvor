@@ -40,6 +40,7 @@ import os
 import re
 import tempfile
 import threading
+import time
 import unicodedata
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -52,8 +53,13 @@ CONFIRM_MODES = ("always", "sensitive", "never")
 # mazání. Citlivé věci jen napřed ukáže a nechá majitele kývnout (okno „Ano/Ne“), aby ho nezneužila cizí stránka.
 # TVOR_PLNE_SCHOPNOSTI=0 vrátí přísný režim (tyhle věci pak tvor vůbec nedělá).
 PLNE_SCHOPNOSTI = os.getenv("TVOR_PLNE_SCHOPNOSTI", "1").strip().lower() not in ("0", "ne", "no", "false", "off")
-DEFAULT_BLOCKED = [] if PLNE_SCHOPNOSTI else ["Klíčenka", "Keychain Access", "Terminál", "Terminal",
-                                              "Nastavení systému", "System Settings", "Hesla", "Passwords"]
+# Výchozí zákaz (zadání, odd. 11): Klíčenka, Terminál, Nastavení systému a Hesla – v obou režimech. Platí pro NOVOU
+# instalaci (settings.json chybí, nebo v něm chybí klíč blocked_apps). Uložený seznam majitele (i prázdný) se nikdy
+# nepřepisuje. Zakázanou aplikaci odemkne jen majitel tím, že ji sám ze seznamu smaže – potvrzení Ano zákaz neruší
+# (_owner_rules běží před pevným „zeptej se“). Další jména týchž aplikací (System Preferences, bundle id…) chytá
+# BUNDLE_ALIASES přes app_keys().
+DEFAULT_BLOCKED = ["Klíčenka", "Keychain Access", "Terminál", "Terminal",
+                   "Nastavení systému", "System Settings", "Hesla", "Passwords"]
 DEFAULTS = {
     "web": True,                 # hledat a číst na internetu (Playwright)
     "open_apps": True,           # spouštět aplikace
@@ -64,12 +70,17 @@ DEFAULTS = {
     "confirm": "sensitive",      # always | sensitive | never
     "allowed_apps": [],          # [] = všechny (kromě blokovaných), jinak jen tyto
     "blocked_apps": list(DEFAULT_BLOCKED),
+    "publish_own": False,        # zveřejnit příspěvek na majitelově účtu bez ptaní (jen když o příspěvek žádá jeho úkol)
+    "default_targets": [],       # kam dávat příspěvky, když úkol neřekne kam (např. „Facebook – můj profil“)
+    "omezit_pohyb": False,       # omezit pohyb tvora (zadání, odd. 9): žádné toulání, hry ani ozdobné akce
 }
 # Tovární nastavení (nový settings.json a přechod ze starší verze): VŠECHNO zapnuté, majitel si vypíná,
 # co nechce. DEFAULTS výš jsou jen nouzové hodnoty pro poškozený soubor / chybějící klíč (opatrné).
 FACTORY = {"web": True, "open_apps": True, "files": True, "see_screen": True, "computer_control": True,
-           "typing": True, "confirm": "never"}
-SETTINGS_VERSION = 2
+           "typing": True, "confirm": "never", "publish_own": True, "omezit_pohyb": False}
+# Pozor: FACTORY záměrně NEobsahuje blocked_apps – přechod ze starší verze (raw.update(FACTORY)) tak seznam
+# majitele nechá být; nový soubor dostane DEFAULT_BLOCKED přes DEFAULTS v sanitize().
+SETTINGS_VERSION = 3
 # Jednoduché přepínače v panelu → která pole nastavují
 SIMPLE = {
     "apps_files": ("open_apps", "files"),
@@ -80,14 +91,19 @@ SIMPLE_LABELS_CS = {
     "apps_files": "Aplikace a soubory – otevírá aplikace, hledá soubory",
     "control": "Ovládání Macu – vidí obrazovku, kliká a píše jako člověk",
     "ask": "Ptát se mě před každou akcí",
+    "publish_own": "Příspěvky na mých účtech zveřejňuj bez ptaní (když o ně požádám)",
+    "omezit_pohyb": "Omezit pohyb – Tvor se netoulá a nehraje si, pracuje klidně",
+    "default_targets": "Kam dávat příspěvky, když neřeknu kam (např. Facebook – můj profil)",
     "blocked_apps": "Sem nikdy nesahej (aplikace oddělené čárkou)",
 }
-HARD_SHORT_CS = (("Umí všechno jako ty: Terminál, Nastavení, hesla, platby, mazání. U hesel, plateb, trvalého mazání "
-                  "a zabezpečení macOS se tě napřed krátce zeptá. Stop nebo Esc ho hned zastaví.") if PLNE_SCHOPNOSTI else
+HARD_SHORT_CS = (("Umí skoro všechno jako ty. Klíčenka, Terminál, Nastavení systému a Hesla jsou ze začátku zakázané – "
+                  "povolíš je jen ty (smaž je ze seznamu zakázaných), pouhé Ano zákaz neruší. U hesel, plateb, "
+                  "trvalého mazání a zabezpečení macOS se tě napřed krátce zeptá. Stop nebo Esc ho hned zastaví.") if PLNE_SCHOPNOSTI else
                  ("Vždy platí: nezadává hesla ani platební údaje, nemaže soubory, nemění zabezpečení macOS; "
                   "odeslat zprávu nebo něco koupit smí jen s tvým výslovným Ano. Stop nebo Esc ho hned zastaví."))
-BOOL_FIELDS = ("web", "open_apps", "files", "see_screen", "computer_control", "typing")
-LIST_FIELDS = ("allowed_apps", "blocked_apps")
+BOOL_FIELDS = ("web", "open_apps", "files", "see_screen", "computer_control", "typing", "publish_own",
+               "omezit_pohyb")
+LIST_FIELDS = ("allowed_apps", "blocked_apps", "default_targets")
 
 LABELS_CS = {
     "web": "Smí hledat a číst na internetu",
@@ -99,6 +115,9 @@ LABELS_CS = {
     "confirm": "Ptát se mě před akcí",
     "allowed_apps": "Jen v těchto aplikacích (prázdné = ve všech kromě zakázaných)",
     "blocked_apps": "Nikdy v těchto aplikacích",
+    "publish_own": "Zveřejnit příspěvek na mých účtech bez ptaní, když o příspěvek žádá můj úkol",
+    "default_targets": "Kam dávat příspěvky, když úkol neřekne kam",
+    "omezit_pohyb": "Omezit pohyb tvora (žádné toulání, hry ani ozdobné akce; práce zůstane vidět)",
 }
 CONFIRM_LABELS_CS = {
     "always": "Vždy (před každou akcí)",
@@ -109,6 +128,7 @@ HARD_RULES_CS = [
     "Hesla, platby, bankovnictví, trvalé mazání, rizikové příkazy v Terminálu, správci hesel a zabezpečení macOS: "
     "tvor to umí, ale napřed se tě zeptá (Ano/Ne).",
     "Na svůj vlastní panel a soubor settings.json nesahá – sám si nic nepovolí.",
+    "Aplikaci ze seznamu zakázaných nepoužije, dokud ji ze seznamu sám nesmažeš – potvrzení Ano zákaz neruší.",
 ] if PLNE_SCHOPNOSTI else [
     "Nikdy nepíše do polí pro hesla ani do jiných zabezpečených polí.",
     "Nikdy nezadává údaje platebních karet ani přihlašovací údaje do bankovnictví.",
@@ -141,7 +161,7 @@ def _zmekci(duvod):
 # ---------------------------------------------------------------- druhy akcí
 KIND_ALIASES = {
     "left_click": "click", "left_click_drag": "drag", "mouse_move": "move",
-    "left_mouse_down": "mouse_down", "left_mouse_up": "mouse_up", "open_url": "web", "web_search": "web",
+    "left_mouse_down": "mouse_down", "left_mouse_up": "mouse_up", "open_url": "web", "web_search": "web", "read_pages": "web",
 }
 OBSERVE = frozenset({"screenshot", "zoom", "cursor_position", "wait"})
 CLICKS = frozenset({"click", "double_click", "right_click", "middle_click", "triple_click", "mouse_down", "mouse_up"})
@@ -210,8 +230,29 @@ BUNDLE_ALIASES = {
     "com.apple.finder": ("Finder",),
 }
 
+PUBLISH_RX = _rx(r"\b(publikovat|publikuj|zverejnit|zverejni|uverejnit|post|post now|tweet|tweetnout|sdilet|share|"
+                 r"pridat prispevek|vlozit prispevek)\b")
 SEND_RX = _rx(r"\b(odeslat|odesli|odeslete|odeslani|poslat|posli|poslete|send|send now|submit|reply all|"
               r"publikovat|zverejnit|post|tweet|sdilet|share)\b")
+# sociální sítě v prohlížeči: lajk / sledování / přidání do skupiny / sdílení jen na výslovné přání majitele,
+# komentář (tlačítko Odeslat/Komentovat) bez ptaní jen u úkolu, který o příspěvky/komentáře žádá, a mimo zprávy (Messenger)
+BROWSER_APPS = {fold(x) for x in (
+    "Safari", "com.apple.Safari", "Google Chrome", "com.google.Chrome", "Firefox", "org.mozilla.firefox",
+    "Microsoft Edge", "com.microsoft.edgemac", "Arc", "company.thebrowser.Browser", "Brave Browser",
+    "com.brave.Browser", "Opera", "com.operasoftware.Opera", "Chromium", "org.chromium.Chromium",
+)}
+SOCIAL_TITLE_RX = _rx(r"(facebook|instagram|linkedin|tiktok|youtube|threads|\bx\.com\b|twitter)")
+DM_TITLE_RX = _rx(r"(messenger|zpravy|messages|inbox|chat|direct)")
+ENGAGE_RX = _rx(r"^(to se mi libi|libi se mi|like|liked|sledovat|follow|follow back|odebirat|pridat se ke skupine|"
+                r"pridat se|join|join group|pridat do pratel|add friend|potvrdit zadost|reagovat|react)$")
+FOLLOW_RX = _rx(r"^(sledovat|follow|odebirat)$")
+LIKE_RX = _rx(r"^(to se mi libi|libi se mi|like|liked)$")
+# tlačítko, které na Facebooku zveřejní nový příspěvek (komentář se tam posílá Enterem nebo tlačítkem Komentovat)
+POST_BTN_RX = _rx(r"^(zverejnit|zverejnit ted|publikovat|publikovat ted|post|publish|pridat prispevek)$")
+SHARE_RX = _rx(r"^(sdilet|sdilet ted|share|share now|sdilet do kanalu|sdilet jako prispevek|repost)$")
+ENGAGE_ASK_RX = _rx(r"(^|[^a-z])(lajkni|lajkuj|olajkuj|dej like|dej lajk|sleduj|zacni sledovat|follow|pridej se|pridat se|"
+                    r"pridej do pratel|odebirej)")
+SHARE_ASK_RX = _rx(r"(^|[^a-z])(sdilej|nasdilej|sdilet|share|repostni)")
 BUY_RX = _rx(r"\b(koupit|kup|kupte|zakoupit|nakoupit|objednat|objednej|objednejte|zaplatit|zaplat|zaplatte|pay|"
              r"pay now|buy|buy now|purchase|checkout|check out|place order|complete order|dokoncit objednavku|"
              r"dokoncit nakup|predplatit|subscribe|donate|darovat|prevest penize|platebni prikaz|zadat prikaz|"
@@ -238,7 +279,7 @@ PAYMENT_FIELD_RX = _rx(r"(cislo karty|cislo platebni karty|card number|cardnumbe
                        r"account number|routing number|sort code|drzitel karty|cardholder)")
 BANK_RX = _rx(r"(internetove bankovnictvi|internet ?banking|online banking|e-?banking|mobilni bankovnictvi|"
               r"ceska sporitelna|komercni banka|moje kb|\bcsob\b|air bank|fio banka|raiffeisen|moneta money|"
-              r"unicredit|\bmbank\b|creditas|revolut|paypal)")
+              r"unicredit|\bmbank\b|creditas|\brevolut\b|\bpaypal\b)")
 DANGEROUS_CMD_RX = _rx(r"(^|[;&|`(\n]|\$\()\s*(sudo|su|rm|rmdir|unlink|shred|srm|trash|diskutil|csrutil|spctl|"
                        r"tccutil|fdesetup|security|dd|mkfs\S*|newfs\S*|systemsetup|pfctl|nvram|chflags|launchctl|"
                        r"defaults\s+delete)\b|\s-delete\b|-exec\s+rm\b|git\s+clean\b|"
@@ -361,6 +402,19 @@ def app_label(app):
     return (a["name"] or a["bundle_id"]) if a else "neznámá aplikace"
 
 
+def own_label(el):
+    """Jen vlastní popisek prvku (bez rodiče a hodnoty) – na co se doopravdy kliká."""
+    if not el:
+        return ""
+    if isinstance(el, str):
+        return fold(el)
+    for k in ("title", "description", "label"):
+        v = el.get(k) if isinstance(el, dict) else getattr(el, k, None)
+        if v and str(v).strip():
+            return " ".join(fold(v).split())
+    return ""
+
+
 def element_text(el):
     """Všechny popisky prvku (a rodiče) jako jeden složený řetězec."""
     if not el:
@@ -395,6 +449,13 @@ class Policy:
     """Pravidla majitele + pevná pravidla. Vlákna: check() je bezpečné volat souběžně s reload/save."""
 
     def __init__(self, data=None, path=None):
+        self.publish_task = False         # běžící úkol majitele žádá o příspěvek (nastavuje agent u každého úkolu)
+        self.social_round = False         # běží kolo Sociálních sítí (majitel ho zapnul): komentáře bez ptaní
+        self.social_follow_until = 0.0    # do kdy smí kliknout na Sledovat (kód Sociálních sítí to právě schválil)
+        self.social_like_until = 0.0      # do kdy smí kliknout na To se mi líbí (kód Sociálních sítí to právě schválil)
+        self.social_post_until = 0.0      # do kdy smí na Facebooku zveřejnit příspěvek (majitel ho schválil v Ke schválení)
+        self.social_send_until = 0.0      # do kdy smí odeslat komentář / odpověď (majitel ji v SÍTÍCH sám odeslal klikem)
+        self.task_text = ""               # zadání běžícího úkolu majitele (lajk/sledování/sdílení jen na výslovné přání)
         self.path = path                  # None = jen v paměti (testy); load() dává DEFAULT_PATH
         self._lock = threading.RLock()
         self._mtime = None
@@ -435,7 +496,10 @@ class Policy:
                     # soubor ze starší verze (kde bylo skoro vše vypnuté): jednou přepnout na tovární
                     # nastavení „vše zapnuto“; seznamy aplikací zůstávají
                     raw = dict(raw)
-                    raw.update(FACTORY)
+                    if ver < 2:
+                        raw.update(FACTORY)
+                    else:                       # 2 → 3: jen nová volba (zveřejňovat bez ptaní), ostatní zůstává
+                        raw.setdefault("publish_own", FACTORY["publish_own"])
                     self.data = self.sanitize(raw)
                     self.load_error = None
                     try:
@@ -570,6 +634,9 @@ class Policy:
             {"key": "apps_files", "label": L["apps_files"], "type": "bool", "value": bool(d["open_apps"] or d["files"])},
             {"key": "control", "label": L["control"], "type": "bool", "value": bool(d["computer_control"])},
             {"key": "ask", "label": L["ask"], "type": "bool", "value": d["confirm"] == "always"},
+            {"key": "publish_own", "label": L["publish_own"], "type": "bool", "value": d["publish_own"]},
+            {"key": "omezit_pohyb", "label": L["omezit_pohyb"], "type": "bool", "value": bool(d.get("omezit_pohyb"))},
+            {"key": "default_targets", "label": L["default_targets"], "type": "list", "value": d["default_targets"]},
             {"key": "blocked_apps", "label": L["blocked_apps"], "type": "list", "value": d["blocked_apps"]},
         ]
         return {"fields": fields, "hard_rules": [HARD_SHORT_CS], "error": self.load_error}
@@ -720,8 +787,32 @@ class Policy:
             m = BUY_RX.search(texts)
             if m:
                 return CONFIRM, f"„{m.group(0)}“ vypadá na nákup nebo platbu – bez tvého souhlasu nic nekoupím."
+            in_browser = bool(akeys & BROWSER_APPS)
+            label = own_label(a.get("target"))
+            ukol = fold(self.task_text)
+            if in_browser and SHARE_RX.search(label) and not SHARE_ASK_RX.search(ukol):
+                return CONFIRM, "Sdílet cizí příspěvek budu, jen když o sdílení výslovně požádáš."
+            if (in_browser and self.social_round and FOLLOW_RX.search(label) and time.time() < self.social_follow_until
+                    and SOCIAL_TITLE_RX.search(fold(a.get("window_title")))):
+                return None                        # Sociální sítě: tohle sledování právě schválil kód (limit, pauza)
+            if (in_browser and self.social_round and LIKE_RX.search(label) and time.time() < self.social_like_until
+                    and SOCIAL_TITLE_RX.search(fold(a.get("window_title")))):
+                return None                        # Sociální sítě: tenhle lajk právě schválil kód (zapsaný nález)
+            if in_browser and ENGAGE_RX.search(label) and (self.social_round or not ENGAGE_ASK_RX.search(ukol)):
+                return CONFIRM, "Lajky, sledování a přidávání do skupin dělám, jen když o ně výslovně požádáš."
+            if (in_browser and self.social_round and POST_BTN_RX.search(label) and time.time() >= self.social_post_until
+                    and "facebook" in fold(a.get("window_title"))):
+                return CONFIRM, "Vlastní příspěvek zveřejním, jen když ho schválíš v Ke schválení."
+            m = PUBLISH_RX.search(texts)
+            if m and self.data.get("publish_own") and self.publish_task:
+                return None                        # majitel o příspěvek požádal a zveřejňování bez ptaní má zapnuté
             m = SEND_RX.search(texts)
             if m:
+                title = fold(a.get("window_title"))
+                schvaleno = self.social_round and time.time() < max(self.social_send_until, self.social_post_until)
+                if (in_browser and ((self.data.get("publish_own") and self.publish_task) or schvaleno)
+                        and SOCIAL_TITLE_RX.search(title) and not DM_TITLE_RX.search(title)):
+                    return None                    # komentář na síti, o který majitel v úkolu žádá (ne soukromá zpráva)
                 return CONFIRM, f"„{m.group(0)}“ vypadá na odeslání – bez tvého souhlasu nic neodešlu."
             m = DELETE_RX.search(texts)
             if m:
