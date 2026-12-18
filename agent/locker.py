@@ -138,16 +138,30 @@ def _c(c):
     return [round(c[0], 3), round(c[1], 3), round(c[2], 3), round(max(0.0, min(1.0, c[3])), 3)]
 
 
-def _p(pts, ox, oy):
+def _p(pts, ox, oy, nd=1):
     out = []
     for x, y in pts:
-        out.append(round(x - ox, 1))
-        out.append(round(y - oy, 1))
+        out.append(round(x - ox, nd))
+        out.append(round(y - oy, nd))
     return out
 
 
 def _stops(st):
     return [[round(o, 3), _c(c)] for o, c in st]
+
+
+def _thin(pts, ox, oy):
+    """A tiny round polygon (a bead, a glint) needs only a few of its points, on whole pixels, in a still."""
+    n = len(pts)
+    if n >= 6:
+        xs = [p[0] for p in pts]
+        ys = [p[1] for p in pts]
+        ext = max(max(xs) - min(xs), max(ys) - min(ys))
+        if ext < 3.5:
+            return _p([pts[n * j // 4] for j in range(4)], ox, oy, None)
+        if ext < 16.0:
+            return _p(pts[::2] if n >= 12 else pts, ox, oy, None)
+    return _p(pts, ox, oy)
 
 
 def compact(ops, ox=0.0, oy=0.0):
@@ -162,7 +176,7 @@ def compact(ops, ox=0.0, oy=0.0):
                 out.append(["poly", _p(op[1], ox, oy), _c(op[2])])
             elif k == "polys":
                 if op[1]:
-                    out.append(["polys", [_p(p, ox, oy) for p in op[1]], _c(op[2])])
+                    out.append(["polys", [_thin(p, ox, oy) for p in op[1]], _c(op[2])])
             elif k == "line":
                 out.append(["line", _p(op[1], ox, oy), r1(op[2]), _c(op[3])])
             elif k == "circle":
