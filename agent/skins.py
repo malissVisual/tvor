@@ -2335,24 +2335,6 @@ class Pendulum(_Aura):
         return self.finish(geo, g)
 
 
-# ----------------------------------------------------------------- swarm --
-# A living drop of liquid metal whose skin is a swarm of tiny chrome beads with glowing cores, one
-# will: two eyes of light, a wave of light that runs through the beads, and a working leg that
-# pours out as an arm of liquid chrome with the beads streaming along it to the tip and back.
-# The beads are drawn in a few depth layers, each one batched (outline, body, sheen, glint, cores),
-# so a dense swarm costs fewer draw calls than a sparse one drawn bead by bead.
-
-SWARM_PALETTES = {
-    "swarm":        {"chrome": (0.87, 0.89, 0.90), "core": (0.37, 0.95, 0.84)},
-    "swarm-honey":  {"chrome": (1.0, 0.81, 0.42), "core": (1.0, 0.54, 0.23)},
-    "swarm-ash":    {"chrome": (0.26, 0.26, 0.26), "core": (1.0, 0.29, 0.16)},
-    "swarm-trigon": {"chrome": (0.66, 0.96, 0.91), "core": (0.48, 0.36, 1.0)},
-}
-SWARM_N = 168          # beads on the skin
-SWARM_DUST = 14        # free motes drifting around it
-SWARM_LAYERS = 4
-
-
 _CIRC = {}
 
 
@@ -2364,59 +2346,268 @@ def _circ(x, y, rx, ry, n):
     return [(x + c * rx, y + sn * ry) for c, sn in u]
 
 
-class Swarm(_Aura):
+# ----------------------------------------------------------------- units --
+# Robots built from hundreds of small metal plates ("units").  Every unit has its place in the
+# shell, and the shell lends units out: when the creature walks, each leg's group of units peels
+# off one by one and snaps into a jointed mechanical leg along the sim's leg; a working leg becomes
+# an arm with a claw; at rest everything folds back into the shell.  Units ride stiff, slightly
+# underdamped springs, so each one lands with a small mechanical overshoot, and the shell turns in
+# ticks like a gear.  Drawing: one multi-polygon fill per tone, so a thousand units cost a couple
+# of dozen draw calls.
+
+_UL = (-0.42, -0.60, 0.68)                 # light for the units: top-left, toward the viewer
+_UL = tuple(c / math.sqrt(sum(q * q for q in _UL)) for c in _UL)
+
+
+def _rrect(x, y, w, h, r, ang=0.0):
+    """Rounded rectangle (centre, full size, corner radius) as a polygon."""
+    r = min(r, w / 2, h / 2)
+    ca, sa = math.cos(ang), math.sin(ang)
+    out = []
+    for (qx, qy, a0) in ((w / 2 - r, h / 2 - r, 0.0), (-w / 2 + r, h / 2 - r, math.pi / 2),
+                         (-w / 2 + r, -h / 2 + r, math.pi), (w / 2 - r, -h / 2 + r, 1.5 * math.pi)):
+        for j in range(4):
+            a = a0 + j * math.pi / 6
+            px, py = qx + r * math.cos(a), qy + r * math.sin(a)
+            out.append((x + px * ca - py * sa, y + px * sa + py * ca))
+    return out
+
+
+class _Units(_Aura):
+    """Base of the unit robots: limb groups, springs, tone buckets, legs, arms and claws."""
+    GROUP = 40             # units one leg can take
+    TONES = 7
+
+    def init_units(self, n, seed):
+        r = _rng(seed)
+        self.n = n
+        self.S = n // self.GROUP                                   # every S-th unit belongs to one leg
+        self.ux, self.uy, self.uvx, self.uvy = [0.0] * n, [0.0] * n, [0.0] * n, [0.0] * n
+        self.kk = [190.0 + 160.0 * r() for _ in range(n)]
+        self.dd = [2.0 * math.sqrt(k) * (0.50 + 0.12 * r()) for k in self.kk]
+        self.started = False
+        self.limb = [0.0] * 8                                      # how far each leg is assembled 0..1
+        self.motes = [(r() * TAU, 1.3 + 0.45 * r(), 0.5 + 0.8 * r(), r() * TAU) for _ in range(12)]
+
+    def tones(self, base, dark):
+        T = self.TONES
+        out = []
+        for i in range(T):
+            f = i / (T - 1)
+            out.append(_mix(_mix(dark, base, 0.25 + 0.75 * f), (1.0, 1.0, 1.0), 0.22 * f * f))
+        out.append(_mix(base, (1.0, 1.0, 1.0), 0.72))                # specular
+        return out
+
+    @staticmethod
+    def tone_of(facing, T):
+        if facing > 0.93:
+            return T
+        return max(0, min(T - 1, int((facing + 0.35) / 1.3 * T)))
+
+    def limb_targets(self, geo, tx, ty, role, s, mv):
+        """Move the units of assembled legs onto their legs.  role[k] = leg index or -1."""
+        S, G = self.S, self.GROUP
+        rows = G // 2
+        lay = []                                                   # per leg: (pts, normals, active units)
+        for i, td in enumerate(geo["tendrils"][:8]):
+            wk = min(1.0, td.get("work", 0.0) * 1.4)
+            want = max(wk, mv)
+            a = self.limb[i]
+            a += (want - a) * min(1.0, self.dt * (5.0 if want > a else 2.5))
+            self.limb[i] = a
+            pts, nrm = td["center"], td["normals"]
+            m = len(pts) - 1
+            on = 0
+            if a > 0.02:
+                for j in range(G):
+                    if a <= 0.06 + 0.88 * j / G:
+                        break
+                    k = j * S + i
+                    if k >= self.n:
+                        break
+                    row, side = j >> 1, (j & 1) * 2 - 1
+                    u = (row + 0.5) / rows
+                    q = u * m
+                    q0 = int(q)
+                    q1 = min(m, q0 + 1)
+                    f = q - q0
+                    x = pts[q0][0] + (pts[q1][0] - pts[q0][0]) * f
+                    y = pts[q0][1] + (pts[q1][1] - pts[q0][1]) * f
+                    nx, ny = nrm[q0]
+                    w = (2.0 - 0.9 * u) * s
+                    tx[k], ty[k] = x + nx * w * side, y + ny * w * side
+                    role[k] = i
+                    on += 1
+            lay.append((pts, nrm, on, wk))
+        return lay
+
+    def springs(self, tx, ty, hidden, role, cx, cy):
+        """Units follow their targets on springs - relative to the body, which carries them along."""
+        dt = min(self.dt, 0.05)
+        px, py, vx, vy, kk, dd = self.ux, self.uy, self.uvx, self.uvy, self.kk, self.dd
+        if not self.started or dt <= 0.0:
+            if not self.started:
+                px[:], py[:] = tx, ty
+                self.started = True
+            self.carry = (cx, cy)
+            return
+        mx, my = cx - self.carry[0], cy - self.carry[1]
+        self.carry = (cx, cy)
+        for k in range(self.n):
+            px[k] += mx
+            py[k] += my
+            if hidden[k]:
+                px[k], py[k], vx[k], vy[k] = tx[k], ty[k], 0.0, 0.0
+                continue
+            K, D = kk[k], dd[k]
+            if role[k] >= 0:                                       # a leg holds tighter than the shell
+                K, D = K * 1.8, D * 1.34
+            ax = K * (tx[k] - px[k]) - D * vx[k]
+            ay = K * (ty[k] - py[k]) - D * vy[k]
+            vx[k] += ax * dt
+            vy[k] += ay * dt
+            px[k] += vx[k] * dt
+            py[k] += vy[k] * dt
+
+    def draw_limbs(self, ops, lay, role, which, s, P, frame, tones, lit, bb):
+        """Legs (which="legs") or arms (which="arms"): a dark spine, plates along it, glowing joints."""
+        S, G, T = self.S, self.GROUP, self.TONES
+        px, py = self.ux, self.uy
+        lx, ly = _norm_light()
+        rows = G // 2
+        buckets = [[] for _ in range(T + 1)]
+        joints = []
+        for i, (pts, nrm, on, wk) in enumerate(lay):
+            if on == 0 or (wk > 0.3) != (which == "arms"):
+                continue
+            m = len(pts) - 1
+            reach = min(m, int(math.ceil(((on >> 1) + 0.5) / rows * m)) + 1)
+            hx, hy, hr = self.hole                                 # the part inside the body stays hidden
+            spine = [p for p in pts[:reach + 1] if (p[0] - hx) ** 2 + (p[1] - hy) ** 2 > hr * hr]
+            if len(spine) > 1:
+                ops.append(("line", spine, 4.6 * s, (0.0, 0.0, 0.0, 0.55)))
+                ops.append(("line", spine, 3.0 * s, frame + (1.0,)))
+            for j in range(on):
+                k = j * S + i
+                if role[k] != i:
+                    continue
+                x, y = px[k], py[k]
+                if (x - hx) ** 2 + (y - hy) ** 2 < hr * hr:
+                    continue
+                row, side = j >> 1, (j & 1) * 2 - 1
+                q0 = min(m, int((row + 0.5) / rows * m))
+                nx, ny = nrm[q0]
+                tx_, ty_ = ny, -nx
+                hl, hw = 1.9 * s, 1.5 * s * (1.0 - 0.35 * row / rows)
+                buckets[self.tone_of(0.35 + 0.45 * side * (nx * lx + ny * ly) - 0.25 * row / rows, T)].append(
+                    [(x + tx_ * hl + nx * hw, y + ty_ * hl + ny * hw), (x - tx_ * hl + nx * hw, y - ty_ * hl + ny * hw),
+                     (x - tx_ * hl - nx * hw, y - ty_ * hl - ny * hw), (x + tx_ * hl - nx * hw, y + ty_ * hl - ny * hw)])
+                if side > 0 and row in (rows // 3, (2 * rows) // 3):
+                    joints.append(_circ(x - nx * hw, y - ny * hw, 1.5 * s, 1.5 * s, 8))
+                bb.append((x, y))
+            for p in spine[::3]:
+                bb.append(p)
+        for b, quads in enumerate(buckets):
+            if quads:
+                ops.append(("polys", quads, tones[b] + (1.0,)))
+        if joints:
+            ops.append(("polys", joints, lit + (0.95,)))
+
+    def claws(self, ops, geo, s, P, tones, lit, bb):
+        """A working tip: a three-fingered claw of plates that opens and closes as it presses."""
+        T = self.TONES
+        for i, td, a in self.working(geo):
+            tx, ty = td["tip"]
+            self.tip_glow(tx, ty, lit, a, s)
+            ux, uy = _tip_dir(td)
+            nx, ny = -uy, ux
+            sp = 0.55 - 0.30 * self.press(td, s)
+            segs, tips = [], []
+            for m in (-1, 0, 1):
+                ang = m * sp
+                c, sn = math.cos(ang), math.sin(ang)
+                dx, dy = ux * c - nx * sn, uy * c - ny * sn
+                bx, by = tx - ux * 5.5 * s + nx * m * 2.4 * s, ty - uy * 5.5 * s + ny * m * 2.4 * s
+                k1 = (bx + dx * 5.0 * s, by + dy * 5.0 * s)
+                c2, s2 = math.cos(-m * 0.5), math.sin(-m * 0.5)
+                ex, ey = dx * c2 - dy * s2, dx * s2 + dy * c2
+                k2 = (k1[0] + ex * 4.2 * s, k1[1] + ey * 4.2 * s)
+                segs.append(_quad((bx, by), k1, 3.0 * s * a, 2.4 * s * a))
+                segs.append(_quad(k1, k2, 2.4 * s * a, 0.9 * s * a))
+                tips.append(_circ(k1[0], k1[1], 1.2 * s, 1.2 * s, 8))
+                bb.extend(((bx, by), k1, k2))
+            ops.append(("polys", [_circ(tx - ux * 5.5 * s, ty - uy * 5.5 * s, 4.4 * s, 4.4 * s, 12)], tones[1] + (_q(a),)))
+            ops.append(("polys", segs, (0.0, 0.0, 0.0, _q(0.6 * a))))
+            ops.append(("polys", [[(x + ux * 0.4 * s, y + uy * 0.4 * s) for x, y in q] for q in segs], tones[T - 2] + (_q(a),)))
+            ops.append(("polys", tips, lit + (_q(0.95 * a),)))
+            ops.append(("circle", tx, ty, 1.8 * s, lit + (_q(0.9 * a),)))
+            bb.append((tx, ty))
+
+    def motes_ops(self, ops, cx, cy, R, t, s, tones, bb):
+        quads = []
+        for (ph, rr, sp, wob) in self.motes:
+            u = ph + t * sp
+            x = cx + math.cos(u) * R * rr
+            y = cy + math.sin(u) * R * rr * 0.55 + 4 * s * math.sin(t * 1.7 + wob)
+            a = t * 3.0 + wob
+            h = 1.2 * s
+            c, sn = math.cos(a) * h, math.sin(a) * h
+            quads.append([(x + c, y + sn), (x - sn, y + c), (x - c, y - sn), (x + sn, y - c)])
+            bb.append((x, y))
+        ops.append(("polys", quads, tones[self.TONES - 2] + (0.8,)))
+
+    def keep_all(self, bb, pad):
+        if bb:
+            xs = [p[0] for p in bb]
+            ys = [p[1] for p in bb]
+            self.keep(min(xs), min(ys), pad)
+            self.keep(max(xs), max(ys), pad)
+
+
+# ----------------------------------------------------------------- swarm --
+# A ball of 960 tiny chrome plates with glowing cores around a dark machine heart.  It turns in
+# ticks like a gear, now and then a band of plates lifts and clicks back, it looks out of a visor of
+# light; walking, it unfolds eight jointed legs out of its own plates, working, an arm with a claw.
+
+SWARM_PALETTES = {
+    "swarm":        {"chrome": (0.87, 0.89, 0.90), "core": (0.37, 0.95, 0.84)},
+    "swarm-honey":  {"chrome": (1.0, 0.81, 0.42), "core": (1.0, 0.54, 0.23)},
+    "swarm-ash":    {"chrome": (0.26, 0.26, 0.26), "core": (1.0, 0.29, 0.16)},
+    "swarm-trigon": {"chrome": (0.66, 0.96, 0.91), "core": (0.48, 0.36, 1.0)},
+}
+SWARM_RINGS = 27      # rings of plates from pole to pole (~930 plates)
+
+
+def _ring_slots(nr):
+    """Plates on a sphere in rings of latitude: (position, east, north, half-sizes along east/north, ring)."""
+    out = []
+    d = math.pi / nr
+    for i in range(nr):
+        th = -math.pi / 2 + (i + 0.5) * d
+        ct, st = math.cos(th), math.sin(th)
+        m = max(3, int(round(2 * math.pi * ct / d)))
+        off = (i % 2) * 0.5
+        for j in range(m):
+            ph = TAU * (j + off) / m
+            cp, sp = math.cos(ph), math.sin(ph)
+            out.append(((ct * cp, st, ct * sp), (-sp, 0.0, cp), (-st * cp, ct, -st * sp),
+                        0.46 * TAU * ct / m, 0.45 * d, i))
+    return out
+
+
+SWARM_SLOTS = _ring_slots(SWARM_RINGS)
+SWARM_N = len(SWARM_SLOTS)
+
+
+class Swarm(_Units):
     PALETTES = SWARM_PALETTES
 
     def __init__(self, name="swarm"):
         super().__init__(name)
-        ga = math.pi * (3.0 - math.sqrt(5.0))
-        r = _rng(41)
-        self.slots = []                # unit sphere (Fibonacci), a little jitter so it is not a lattice
-        for k in range(SWARM_N):
-            z = 1.0 - 2.0 * (k + 0.5) / SWARM_N
-            q = math.sqrt(1.0 - z * z)
-            a = ga * k + 0.25 * (r() - 0.5)
-            self.slots.append((q * math.cos(a), q * math.sin(a), z, 0.85 + 0.3 * r()))
-        self.lag = [4.0 + 10.0 * r() for _ in range(SWARM_N)]
-        self.dust = [(r() * TAU, 1.25 + 0.5 * r(), 0.4 + 0.9 * r(), r() * TAU) for _ in range(SWARM_DUST)]
-        self.pos = None
-        self.spin = 0.0
-
-    def beads(self, ops, beads, s, P, hap, sleep, t, R, cx, cy):
-        """beads: [(x, y, z, r, a)] -> depth-sorted layers, each a handful of batched multi-polygon fills."""
-        ch, core = P["chrome"], P["core"]
-        lx, ly = _norm_light()
-        dark = _mix(ch, (0.0, 0.0, 0.0), 0.62)
-        beads.sort(key=lambda b: b[2])
-        n = len(beads)
-        glow = (1.0 - 0.6 * sleep)
-        for L in range(SWARM_LAYERS):
-            part = beads[n * L // SWARM_LAYERS: n * (L + 1) // SWARM_LAYERS]
-            if not part:
-                continue
-            k = L / (SWARM_LAYERS - 1)                             # 0 = far, 1 = near
-            outl, body, sheen, shade, glint, hot, warm = [], [], [], [], [], [], []
-            for (x, y, z, r, a) in part:
-                outl.append(_circ(x, y, r + 0.6 * s, r + 0.6 * s, 14))
-                body.append(_circ(x, y, r, r, 14))
-                if k > 0.5:                                        # the near beads get a shadowed underside
-                    shade.append(_circ(x - lx * r * 0.32, y - ly * r * 0.32, r * 0.55, r * 0.55, 10))
-                sheen.append(_circ(x + lx * r * 0.22, y + ly * r * 0.22, r * 0.62, r * 0.62, 12))
-                glint.append(_circ(x + lx * r * 0.45, y + ly * r * 0.45, r * 0.22, r * 0.22, 6))
-                w = 0.5 + 0.5 * math.sin(t * 3.2 - (y - cy) / R * 3.0 + (x - cx) / R * 1.2)   # a wave of light runs up the swarm
-                if w > 0.55:
-                    (hot if w > 0.85 else warm).append(_circ(x - lx * r * 0.2, y - ly * r * 0.2, r * 0.34, r * 0.34, 7))
-                self.keep(x, y, r + 1.0 * s)
-            ops.append(("polys", outl, (0.0, 0.0, 0.0, _q(0.28 + 0.12 * k))))
-            ops.append(("polys", body, _mix(dark, ch, 0.30 + 0.35 * k) + (1.0,)))
-            if shade:
-                ops.append(("polys", shade, _mix(dark, (0.0, 0.0, 0.0), 0.35) + (_q(0.45),)))
-            ops.append(("polys", sheen, _mix(ch, (1.0, 1.0, 1.0), 0.10 + 0.25 * k) + (_q(0.55 + 0.25 * k),)))
-            if warm:
-                ops.append(("polys", warm, core + (_q((0.45 + 0.2 * hap) * glow),)))
-            if hot:
-                ops.append(("polys", hot, _mix(core, (1.0, 1.0, 1.0), 0.35) + (_q((0.85 + 0.15 * hap) * glow),)))
-            ops.append(("polys", glint, (1.0, 1.0, 1.0, _q(0.65 + 0.3 * k))))
+        self.init_units(SWARM_N, 41)
+        self.slots = SWARM_SLOTS
+        self.spin = self.spin_v = self.spin_goal = 0.0
+        self.tick_at = 0.0
 
     def __call__(self, geo):
         ops = self.begin(geo)
@@ -2424,123 +2615,295 @@ class Swarm(_Aura):
         face = geo.get("face") or {}
         hap, conf, sleep = face.get("happy", 0.0), face.get("confused", 0.0), face.get("sleep", 0.0)
         ce = geo["core_ellipse"]
-        cx, cy = ce["x"], ce["y"] - 14 * s
-        R = 30 * s * (1 - 0.18 * sleep) * (1 + 0.06 * hap * abs(math.sin(t * 6)))
-        self.spin += self.dt * (0.35 + 0.8 * geo.get("glow", 0.5))
-        c1, s1 = math.cos(self.spin), math.sin(self.spin)
-        c2, s2 = math.cos(0.5), math.sin(0.5)
-        breathe = 1.0 + 0.025 * math.sin(t * 2.1) * (1 - sleep)
-        targets = []
-        for (x, y, z, _sz) in self.slots:
-            x, z = x * c1 - z * s1, x * s1 + z * c1                # spin round the vertical, tilt toward the viewer
-            y, z = y * c2 - z * s2, y * s2 + z * c2
-            jit = breathe * (1.0 + 0.12 * conf * math.sin(t * 13 + x * 7))
-            targets.append([cx + x * R * jit, cy + y * R * jit, z])
-        work = self.working(geo)
-        streaming = {}
-        for i, td, a in work:                                      # beads stream along the working leg
-            pts = td["center"]
-            mine = [k for k in range(SWARM_N) if k % 8 == i]
-            for j, k in enumerate(mine):
-                f = (j / len(mine) + t * 0.6) % 1.0
-                q = f * (len(pts) - 1)
-                q0 = int(q)
-                q1 = min(len(pts) - 1, q0 + 1)
-                fx = pts[q0][0] + (pts[q1][0] - pts[q0][0]) * (q - q0)
-                fy = pts[q0][1] + (pts[q1][1] - pts[q0][1]) * (q - q0)
-                tg = targets[k]
-                targets[k] = [tg[0] + (fx - tg[0]) * a, tg[1] + (fy - tg[1]) * a, tg[2] * (1 - a) + 0.6 * a]
-                streaming[k] = a
-        if self.pos is None:
-            self.pos = [list(p) for p in targets]
-        for k, p in enumerate(self.pos):
-            e = min(1.0, self.dt * self.lag[k])
-            for j in range(3):
-                p[j] += (targets[k][j] - p[j]) * e
+        mv = _clamp(self.speed / (110 * s), 0.0, 1.0)
+        cx, cy = ce["x"], ce["y"] - 14 * s + 2.5 * s * math.sin(t * 2.0) * (1 - mv)
+        R = 31 * s * (1 - 0.12 * sleep)
         ch, core = P["chrome"], P["core"]
-        lx, ly = _norm_light()
+        frame = _mix(ch, (0.0, 0.0, 0.0), 0.78)
+        tones = self.tones(ch, _mix(ch, (0.0, 0.0, 0.0), 0.72))
+        lit = core
+        # the shell turns in ticks, like a gear
+        if t >= self.tick_at:
+            self.spin_goal += TAU / 30 * (1 if not conf else -2)
+            self.tick_at = t + (0.35 if (mv > 0.2 or self.working(geo)) else 0.9) * (3.0 if sleep > 0.5 else 1.0)
+        dt = min(self.dt, 0.05)
+        self.spin_v += (220.0 * (self.spin_goal - self.spin) - 17.0 * self.spin_v) * dt
+        self.spin += self.spin_v * dt
+        c1, s1 = math.cos(self.spin), math.sin(self.spin)
+        c2, s2 = math.cos(-0.45), math.sin(-0.45)
+        band = (t % 7.0) / 1.6 * SWARM_RINGS - 3              # every 7 s the rings lift one by one and click back
+        n = SWARM_N
+        tx, ty = [0.0] * n, [0.0] * n
+        nz_, fac = [0.0] * n, [0.0] * n
+        hidden = [False] * n
+        role = [-1] * n
+        Lx, Ly, Lz = _UL
+        for k, ((x, y, z), _e, _nn, _he, _hn, ring) in enumerate(self.slots):
+            x, z = x * c1 - z * s1, x * s1 + z * c1
+            y, z = y * c2 - z * s2, y * s2 + z * c2
+            d = abs(ring - band)
+            lift = 1.0 + (0.16 * (1.0 - d / 2.5) if d < 2.5 else 0.0)
+            tx[k], ty[k] = cx + x * R * lift, cy + y * R * lift
+            nz_[k] = z
+            fac[k] = x * Lx + y * Ly + z * Lz
+            hidden[k] = z < -0.15
+        lay = self.limb_targets(geo, tx, ty, role, s, mv)
+        for k in range(n):
+            if role[k] >= 0:
+                hidden[k] = False
+        self.springs(tx, ty, hidden, role, cx, cy)
+        self.hole = (cx, cy, R * 0.8)
+        bb = [(cx - R * 1.3, cy - R * 1.3), (cx + R * 1.3, cy + R * 1.3)]
         ground_ops(ops, geo, core, self.keep)
         self.shadow(ce["x"] + SV[0] * 30 * s, ce["y"] + SV[1] * 30 * s, R * 1.3, R * 1.0, 0.0, 0.28)
-        ops.append(("radial_ellipse", cx, cy, R * 1.9, R * 1.9, 0.0, ((0.0, core + (_q(0.16 + 0.15 * hap),)), (1.0, core + (0.0,)))))
-        self.keep(cx, cy, R * 2)
-        # the beads hold together as a drop of liquid metal: its centre follows the beads, it sags a little
-        mx = sum(p[0] for k, p in enumerate(self.pos) if k not in streaming) / max(1, SWARM_N - len(streaming))
-        my = sum(p[1] for k, p in enumerate(self.pos) if k not in streaming) / max(1, SWARM_N - len(streaming))
-        bead_r = lambda k, z: (2.2 + 1.1 * z) * s * self.slots[k][3]          # noqa: E731
-        self.beads(ops, [(p[0], p[1], p[2], bead_r(k, p[2]), 1.0) for k, p in enumerate(self.pos)
-                         if p[2] < -0.05 and k not in streaming and (p[0] - mx) ** 2 + (p[1] - my) ** 2 > (0.78 * R) ** 2],
-                   s, P, hap, sleep, t, R, cx, cy)                 # only the rim of the far side peeks out
-        dk = _mix(ch, (0.0, 0.0, 0.0), 0.55)
-        for i, td, a in work:                                      # the working leg pours out as an arm of liquid chrome
-            pts = td["center"]
-            ops.append(("polys", [_ribbon(pts, 13 * s, 5.2 * s)], (0.0, 0.0, 0.0, _q(0.55 * a))))
-            ops.append(("polys", [_ribbon(pts, 11 * s, 3.8 * s)], dk + (_q(a),)))
-            ops.append(("polys", [_ribbon([(x + lx * 1.6 * s, y + ly * 1.6 * s) for x, y in pts], 5.5 * s, 1.6 * s)],
-                        _mix(ch, (1.0, 1.0, 1.0), 0.25) + (_q(0.75 * a),)))
-            ops.append(("line", [(x + lx * 2.4 * s, y + ly * 2.4 * s) for x, y in pts[2:-2]], 1.0 * s, (1.0, 1.0, 1.0, _q(0.7 * a))))
-            for x, y in pts[::3]:
-                self.keep(x, y, 8 * s)
-        self.ball(mx, my, R * 0.9, R * 0.88, _mix(ch, (0.0, 0.0, 0.0), 0.42), gloss=0.75)
-        ops.append(("radial_ellipse", mx, my + R * 0.25, R * 0.75, R * 0.5, 0.0,                  # light from the cores inside
-                    ((0.0, core + (_q(0.28 * (1 - 0.6 * sleep)),)), (1.0, core + (0.0,)))))
-        self.beads(ops, [(p[0], p[1], p[2], bead_r(k, p[2]), 1.0) for k, p in enumerate(self.pos)
-                         if p[2] >= -0.05 or k in streaming], s, P, hap, sleep, t, R, cx, cy)
-        # motes: loose beads orbiting the drop, catching the light
-        dust = []
-        for (ph, rr, sp, wob) in self.dust:
-            u = ph + t * sp
-            x = mx + math.cos(u) * R * rr
-            y = my + math.sin(u) * R * rr * 0.55 + 4 * s * math.sin(t * 1.7 + wob)
-            r = (1.1 + 0.6 * math.sin(u)) * s
-            dust.append(_circ(x, y, r, r, 8))
-            self.keep(x, y, r + 1 * s)
-        ops.append(("polys", dust, _mix(ch, (1.0, 1.0, 1.0), 0.4) + (_q(0.75),)))
-        # the face: two eyes of light, looking where it looks, blinking, ^ ^ when happy
+        ops.append(("radial_ellipse", cx, cy, R * 1.9, R * 1.9, 0.0, ((0.0, core + (_q(0.14 + 0.15 * hap),)), (1.0, core + (0.0,)))))
+        self.keep(cx, cy, R * 1.9)
+        self.draw_limbs(ops, lay, role, "legs", s, P, frame, tones, lit, bb)
+        # the machine heart under the plates: dark metal, glowing rings turning inside
+        self.ball(cx, cy, R * 0.9, R * 0.9, frame, gloss=0.35)
+        for j in range(3):
+            a = t * (0.7 + 0.4 * j) + j * 2.1
+            ring = _ell_pts(cx, cy, R * (0.55 + 0.13 * j), R * (0.55 + 0.13 * j) * abs(math.cos(a)) + 0.5 * s, 0.6 * j, 28)
+            ops.append(("line", ring + ring[:1], 1.2 * s, core + (_q(0.35 * (1 - 0.6 * sleep)),)))
+        # the shell: one fill per tone
+        T = self.TONES
+        buckets = [[] for _ in range(T + 1)]
+        hot, warm = [], []
+        px, py = self.ux, self.uy
+        for k in range(n):
+            if hidden[k] or role[k] >= 0:
+                continue
+            x, y, z = px[k], py[k], nz_[k]
+            _p, (ex, ey, ez), (nx, ny, nz), he, hn, _ring = self.slots[k]
+            ex, ez = ex * c1 - ez * s1, ex * s1 + ez * c1          # the plate's own axes turn with it
+            ey = -ez * s2
+            nx, nz = nx * c1 - nz * s1, nx * s1 + nz * c1
+            ny = ny * c2 - nz * s2
+            ex, ey, nx, ny = ex * he * R, ey * he * R, nx * hn * R, ny * hn * R
+            buckets[self.tone_of(fac[k], T)].append([(x + ex + nx, y + ey + ny), (x - ex + nx, y - ey + ny),
+                                                     (x - ex - nx, y - ey - ny), (x + ex - nx, y + ey - ny)])
+            if k % 9 == 0 and z > 0.1:
+                w = 0.5 + 0.5 * math.sin(t * 3.0 - (y - cy) / R * 3.0)
+                if w > 0.5:
+                    r_ = 0.55 * min(abs(he), abs(hn)) * R
+                    (hot if w > 0.85 else warm).append(_circ(x, y, r_, r_ * max(0.3, z), 6))
+        for b, quads in enumerate(buckets):
+            if quads:
+                ops.append(("polys", quads, tones[b] + (1.0,)))
+        gl = 1.0 - 0.6 * sleep
+        if warm:
+            ops.append(("polys", warm, core + (_q(0.55 * gl),)))
+        if hot:
+            ops.append(("polys", hot, _mix(core, (1.0, 1.0, 1.0), 0.4) + (_q(0.95 * gl),)))
+        self.motes_ops(ops, cx, cy, R, t, s, tones, bb)
+        # the visor: two eyes of light, looking where it looks, blinking, ^ ^ when happy
         lu, lv = geo.get("look", (0.0, 0.0))
         eyes = geo.get("eyes") or []
-        blink = min(1.0, eyes[0][3]) if eyes else 1.0
-        blink *= 1.0 - sleep
-        fx, fy = mx + lu * 7 * s, my - 2 * s + lv * 5 * s
+        blink = (min(1.0, eyes[0][3]) if eyes else 1.0) * (1.0 - sleep)
+        fx, fy = cx + lu * 7 * s, cy - 3 * s + lv * 5 * s
+        ops.append(("poly", _rrect(fx, fy, 34 * s, 13 * s, 5 * s), (0.0, 0.0, 0.0, 0.75)))
         for sd in (-1, 1):
-            ex, ey = fx + sd * 9.5 * s, fy
-            ops.append(("radial_ellipse", ex, ey, 11 * s, 12 * s, 0.0, ((0.0, core + (_q(0.55 * (1 - 0.7 * sleep)),)), (1.0, core + (0.0,)))))
+            ex, ey = fx + sd * 8.5 * s, fy
+            ops.append(("radial_ellipse", ex, ey, 11 * s, 10 * s, 0.0, ((0.0, core + (_q(0.55 * gl),)), (1.0, core + (0.0,)))))
             if hap > 0.5:
-                arc = [(ex + math.cos(th) * 4.5 * s, ey + 2 * s - math.sin(th) * 4.5 * s) for th in (0.2 + 2.74 * j / 8 for j in range(9))]
-                ops.append(("line", arc, 3.6 * s, (0.0, 0.0, 0.0, 0.8)))
-                ops.append(("line", arc, 2.0 * s, _mix(core, (1.0, 1.0, 1.0), 0.4) + (1.0,)))
+                ops.append(("line", [(ex - 4 * s, ey + 2 * s), (ex, ey - 2.5 * s), (ex + 4 * s, ey + 2 * s)], 2.2 * s,
+                            _mix(core, (1.0, 1.0, 1.0), 0.4) + (1.0,)))
             else:
-                ry = max(0.7 * s, 6.2 * s * blink)
-                ops.append(("ellipse", ex, ey, 5.2 * s, ry + 1.2 * s, 0.0, (0.0, 0.0, 0.0, 0.85)))
-                ops.append(("ellipse", ex, ey, 3.8 * s, ry, 0.0, core + (1.0,)))
+                hh = max(0.9 * s, 8.0 * s * blink)
+                ops.append(("poly", _rrect(ex, ey, 9.5 * s, hh, 2.2 * s), core + (1.0,)))
                 if blink > 0.3:
-                    ops.append(("ellipse", ex + lu * 0.8 * s, ey + lv * 0.8 * s, 1.6 * s, ry * 0.5, 0.0, _mix(core, (1.0, 1.0, 1.0), 0.75) + (0.95,)))
-                    ops.append(("circle", ex - 1.3 * s, ey - ry * 0.45, 0.9 * s, (1.0, 1.0, 1.0, 0.9)))
-            self.keep(ex, ey, 12 * s)
-        for i, td, a in work:                                      # the beads at the tip gather into a claw
-            tx, ty = td["tip"]
-            self.tip_glow(tx, ty, core, a, s)
-            ux, uy = _tip_dir(td)
-            nx, ny = -uy, ux
-            sp = 0.45 + 0.35 * self.press(td, s)
-            claw = []
-            for m in (-2, -1, 0, 1, 2):
-                for j, (d, r) in enumerate(((3.5, 2.6), (7.5, 2.1), (10.5, 1.6))):
-                    q = m * sp * (0.6 + 0.4 * j)
-                    c, sn = math.cos(q), math.sin(q)
-                    dx, dy = ux * c - nx * sn, uy * c - ny * sn
-                    x = tx - ux * 6 * s + dx * d * s + nx * m * 1.5 * s * (1 - j / 3)
-                    y = ty - uy * 6 * s + dy * d * s + ny * m * 1.5 * s * (1 - j / 3)
-                    claw.append((x, y, 0.9, r * s * (0.7 + 0.3 * a), a))
-            self.beads(ops, claw, s, P, hap, sleep, t, R, cx, cy)
-            ops.append(("circle", tx, ty, 2.2 * s, core + (_q(0.9 * a),)))
+                    ops.append(("poly", _rrect(ex + lu * 1.2 * s, ey + lv * 1.0 * s, 3.6 * s, hh * 0.55, 1.2 * s),
+                                _mix(core, (1.0, 1.0, 1.0), 0.75) + (0.95,)))
+        self.draw_limbs(ops, lay, role, "arms", s, P, frame, tones, lit, bb)
+        self.claws(ops, geo, s, P, tones, lit, bb)
+        self.keep_all(bb, 6 * s)
         return self.finish(geo, core)
+
+
+# ------------------------------------------------------------------ mech --
+# A cube robot of 864 small plates around a dark frame.  It turns toward where it looks in heavy
+# ticks and every few seconds rolls a quarter turn to show another face - its face is not a face
+# of the cube but a pattern of lit plates, so it moves over to whichever side looks at you.  A wave
+# of plates pops out and clicks back now and then; walking, it unfolds eight jointed legs out of its
+# own plates, working, an arm with a claw.
+
+MECH_PALETTES = {
+    "mech":        {"plate": (0.50, 0.53, 0.57), "alt": (0.30, 0.32, 0.35), "led": (1.0, 0.62, 0.18), "pattern": "frame"},
+    "mech-hazard": {"plate": (0.98, 0.76, 0.10), "alt": (0.10, 0.10, 0.11), "led": (0.35, 0.92, 1.0), "pattern": "stripes"},
+    "mech-ember":  {"plate": (0.17, 0.17, 0.19), "alt": (0.85, 0.30, 0.08), "led": (1.0, 0.45, 0.12), "pattern": "seams"},
+    "mech-arctic": {"plate": (0.90, 0.93, 0.96), "alt": (0.55, 0.74, 0.92), "led": (0.30, 0.72, 1.0), "pattern": "frame"},
+}
+MECH_G = 12                                    # plates along a face edge
+MECH_FACES = (((0, 0, 1), (1, 0, 0), (0, 1, 0)), ((0, 0, -1), (-1, 0, 0), (0, 1, 0)), ((1, 0, 0), (0, 0, -1), (0, 1, 0)),
+              ((-1, 0, 0), (0, 0, 1), (0, 1, 0)), ((0, -1, 0), (1, 0, 0), (0, 0, 1)), ((0, 1, 0), (1, 0, 0), (0, 0, -1)))
+MECH_N = 6 * MECH_G * MECH_G
+
+
+def _alt_tile(pattern, i, j, g):
+    if pattern == "stripes":
+        return (i + j) % 4 < 2
+    if pattern == "seams":
+        return i in (g // 2 - 1, g // 2) or j in (g // 2 - 1, g // 2)
+    return i in (0, g - 1) or j in (0, g - 1)
+
+
+class Mech(_Units):
+    PALETTES = MECH_PALETTES
+
+    def __init__(self, name="mech"):
+        super().__init__(name)
+        self.init_units(MECH_N, 57)
+        g = MECH_G
+        self.slots = [(f, -1.0 + (2 * i + 1) / g, -1.0 + (2 * j + 1) / g, _alt_tile(self.P["pattern"], i, j, g))
+                      for f in range(6) for j in range(g) for i in range(g)]
+        self.yaw = self.yaw_v = 0.0
+        self.yaw_goal = 0.0
+        self.turn_at = 8.0
+
+    def __call__(self, geo):
+        ops = self.begin(geo)
+        s, t, P = geo["size"], geo["t"], self.P
+        face = geo.get("face") or {}
+        hap, conf, sleep = face.get("happy", 0.0), face.get("confused", 0.0), face.get("sleep", 0.0)
+        ce = geo["core_ellipse"]
+        mv = _clamp(self.speed / (110 * s), 0.0, 1.0)
+        self.hop = getattr(self, "hop", 0.0) + self.dt * 9.0 * mv
+        H = 25 * s
+        cx = ce["x"]
+        cy = ce["y"] - 14 * s - abs(math.sin(self.hop)) * 3 * s * mv + 1.5 * s * math.sin(t * 1.6) * (1 - mv)
+        lu, lv = geo.get("look", (0.0, 0.0))
+        if t >= self.turn_at:                                      # now and then: roll a quarter turn
+            self.yaw_goal += math.pi / 2 * (1 if (int(t) % 3) else -1)
+            self.turn_at = t + (9.0 if not sleep else 30.0)
+        dt = min(self.dt, 0.05)
+        goal = self.yaw_goal + _clamp(lu, -1.0, 1.0) * 0.38 + 0.25 * conf * math.sin(t * 9)
+        self.yaw_v += (130.0 * (goal - self.yaw) - 10.5 * self.yaw_v) * dt
+        self.yaw += self.yaw_v * dt
+        cy_, sy_ = math.cos(self.yaw + 0.55), math.sin(self.yaw + 0.55)
+        pitch = -0.5 + 0.06 * math.sin(self.hop * 2) * mv
+        cp, sp = math.cos(pitch), math.sin(pitch)
+
+        def rot(v):
+            x, y, z = v
+            x, z = x * cy_ - z * sy_, x * sy_ + z * cy_
+            return (x, y * cp - z * sp, y * sp + z * cp)
+        F = [(rot(N), rot(A), rot(B)) for (N, A, B) in MECH_FACES]
+        Lx, Ly, Lz = _UL
+        vis = [Nr[2] > 0.02 for (Nr, _a, _b) in F]
+        front = max(range(6), key=lambda f: F[f][0][2])
+        plate, alt, led = P["plate"], P["alt"], P["led"]
+        frame = _mix(plate, (0.0, 0.0, 0.0), 0.8)
+        tones = self.tones(plate, _mix(plate, (0.0, 0.0, 0.0), 0.7))
+        atones = self.tones(alt, _mix(alt, (0.0, 0.0, 0.0), 0.7))
+        T = self.TONES
+        n = MECH_N
+        wave = (t % 6.0) / 1.2 * 3.0 - 1.5                       # every 6 s a diagonal wave of plates pops out
+        tx, ty = [0.0] * n, [0.0] * n
+        hidden = [False] * n
+        role = [-1] * n
+        pop = [0.0] * n
+        for k, (f, u, v, _al) in enumerate(self.slots):
+            (Nx, Ny, Nz), (Ax, Ay, _az), (Bx, By, _bz) = F[f]
+            d = abs(u + v - wave)
+            lift = 0.14 * (1.0 - d / 0.35) if d < 0.35 else 0.0
+            pop[k] = lift
+            tx[k] = cx + (Nx * (1.0 + lift) + Ax * u + Bx * v) * H
+            ty[k] = cy + (Ny * (1.0 + lift) + Ay * u + By * v) * H
+            hidden[k] = not vis[f]
+        lay = self.limb_targets(geo, tx, ty, role, s, mv)
+        for k in range(n):
+            if role[k] >= 0:
+                hidden[k] = False
+        self.springs(tx, ty, hidden, role, cx, cy)
+        self.hole = (cx, cy, H * 0.95)
+        bb = [(cx - H * 1.9, cy - H * 1.9), (cx + H * 1.9, cy + H * 1.9)]
+        ground_ops(ops, geo, led, self.keep)
+        self.shadow(ce["x"] + SV[0] * 28 * s, ce["y"] + SV[1] * 28 * s, H * 1.5, H * 1.1, 0.0, 0.32)
+        ops.append(("radial_ellipse", cx, cy, H * 2.4, H * 2.4, 0.0, ((0.0, led + (_q(0.12 + 0.12 * hap),)), (1.0, led + (0.0,)))))
+        self.keep(cx, cy, H * 2.4)
+        self.draw_limbs(ops, lay, role, "legs", s, P, frame, tones, led, bb)
+        # the frame: each visible face a dark square the plates sit on
+        for f in range(6):
+            if vis[f]:
+                (Nx, Ny, _nz), (Ax, Ay, _az), (Bx, By, _bz) = F[f]
+                ops.append(("poly", [(cx + (Nx + Ax * a + Bx * b) * H, cy + (Ny + Ay * a + By * b) * H)
+                                     for a, b in ((1.04, 1.04), (-1.04, 1.04), (-1.04, -1.04), (1.04, -1.04))], frame + (1.0,)))
+        # the lit plates of the face: two eyes and a grille, on whichever side looks at you
+        blink = (min(1.0, (geo.get("eyes") or [(0, 0, 0, 1.0)])[0][3])) * (1.0 - sleep)
+        eyes = []
+        for sd in (-1, 1):
+            eyes.append((sd * 0.42 + lu * 0.16, -0.14 + lv * 0.12))
+
+        def lit_tile(u, v):
+            for eu, ev in eyes:
+                du, dv = abs(u - eu), v - ev
+                if hap > 0.5:
+                    if du < 0.3 and abs(dv + 0.5 * du - 0.06) < 0.1:
+                        return 2
+                elif sleep > 0.5:
+                    if du < 0.24 and abs(dv - 0.08) < 0.08:
+                        return 1
+                elif du < 0.2 and abs(dv) < max(0.06, 0.3 * blink):
+                    return 2 if (du < 0.1 and abs(dv) < 0.18) else 1
+            if abs(v - 0.5) < 0.08 and abs(u) < 0.36:
+                return 3                                           # the grille
+            return 0
+        g = MECH_G
+        hs = 0.44 * 2.0 / g * H
+        plates = [[] for _ in range(T + 1)]
+        aplates = [[] for _ in range(T + 1)]
+        bevel = [[] for _ in range(T + 1)]
+        leds = [[], [], [], []]
+        px, py = self.ux, self.uy
+        ftone = [self.tone_of(Nr[0] * Lx + Nr[1] * Ly + Nr[2] * Lz, T) for (Nr, _a, _b) in F]
+        for k, (f, u, v, al) in enumerate(self.slots):
+            if hidden[k] or role[k] >= 0:
+                continue
+            (_nx, _ny, _nz), (Ax, Ay, _az), (Bx, By, _bz) = F[f]
+            x, y = px[k], py[k]
+            ax, ay, bx, by = Ax * hs, Ay * hs, Bx * hs, By * hs
+            q = [(x + ax + bx, y + ay + by), (x - ax + bx, y - ay + by), (x - ax - bx, y - ay - by), (x + ax - bx, y + ay - by)]
+            tn = min(T, ftone[f] + (1 if pop[k] > 0.05 else 0))
+            L_ = lit_tile(u, v) if f == front else 0
+            if L_:
+                leds[L_].append(q)
+                continue
+            (aplates if al else plates)[tn].append(q)
+            ax, ay, bx, by = ax * 0.62, ay * 0.62, bx * 0.62, by * 0.62
+            ox, oy = (Ax + Bx) * hs * -0.12, (Ay + By) * hs * -0.12
+            bevel[min(T, tn + 1)].append([(x + ox + ax + bx, y + oy + ay + by), (x + ox - ax + bx, y + oy - ay + by),
+                                          (x + ox - ax - bx, y + oy - ay - by), (x + ox + ax - bx, y + oy + ay - by)])
+        for b in range(T + 1):
+            if plates[b]:
+                ops.append(("polys", plates[b], tones[b] + (1.0,)))
+            if aplates[b]:
+                ops.append(("polys", aplates[b], atones[b] + (1.0,)))
+        for b in range(T + 1):
+            if bevel[b]:
+                ops.append(("polys", bevel[b], (1.0, 1.0, 1.0, 0.16)))
+        gl = 1.0 - 0.6 * sleep
+        (Nx, Ny, _nz), (Ax, Ay, _az), (Bx, By, _bz) = F[front]
+        for eu, ev in eyes:
+            ex, ey = cx + (Nx + Ax * eu + Bx * ev) * H, cy + (Ny + Ay * eu + By * ev) * H
+            ops.append(("radial_ellipse", ex, ey, 12 * s, 12 * s, 0.0, ((0.0, led + (_q(0.5 * gl),)), (1.0, led + (0.0,)))))
+        if leds[3]:
+            ops.append(("polys", leds[3], led + (_q(0.35 + 0.3 * abs(math.sin(t * 4.0)) * (1 - sleep)),)))
+        if leds[1]:
+            ops.append(("polys", leds[1], led + (_q(gl),)))
+        if leds[2]:
+            ops.append(("polys", leds[2], _mix(led, (1.0, 1.0, 1.0), 0.55) + (_q(gl),)))
+        self.draw_limbs(ops, lay, role, "arms", s, P, frame, tones, led, bb)
+        self.claws(ops, geo, s, P, tones, led, bb)
+        self.motes_ops(ops, cx, cy, H * 1.25, t, s, tones, bb)
+        self.keep_all(bb, 6 * s)
+        return self.finish(geo, led)
 
 
 def s_(geo):
     return geo["size"]
 
 
-AURA_SKINS = (Sunny, Ophan, Singularity, Eclipse, Obelisk, Conclave, Seal, Pendulum, Swarm)
+AURA_SKINS = (Sunny, Ophan, Singularity, Eclipse, Obelisk, Conclave, Seal, Pendulum, Swarm, Mech)
 AURA_PALETTES = {k: v for cls in AURA_SKINS for k, v in cls.PALETTES.items()}
 
 SKINS = (("pavouk", "trigon", "trigon-zlato", "trigon-obsidian", "trigon-plazma")

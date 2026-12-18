@@ -217,13 +217,25 @@ def test_a_tap_flashes_under_every_skin():
 
 
 def test_swarm_is_one_creature_not_loose_beads():
-    """Swarm: a dense skin of beads over one body, and a face (two eyes) - not a handful of loose balls."""
+    """Swarm: hundreds of plates over one body, and a face (two eyes) - not a handful of loose balls."""
     core = skins.SWARM_PALETTES["swarm"]["core"]
     for t, _sim, geo, _p, ops in _run("swarm", seconds=6.0):
         if t < 1.0:
             continue
-        beads = sum(len(op[1]) for op in ops if op[0] == "polys" and op[2][3] == 1.0)
-        assert beads > 100, beads
-        eyes = [op for op in ops if op[0] == "ellipse" and op[6][:3] == core]
+        units = sum(len(op[1]) for op in ops if op[0] == "polys" and op[2][3] == 1.0)
+        assert units > 300, units
+        eyes = [op for op in ops if op[0] == "poly" and op[2][:3] == core]
         if geo["face"]["happy"] < 0.5 and geo["face"]["sleep"] < 0.5:
             assert len(eyes) == 2
+
+
+def test_unit_robots_unfold_legs_when_walking_and_fold_back_at_rest():
+    for name in ("swarm", "mech"):
+        walked = rested = 0
+        for _t, _sim, geo, paint, _ops in _run(name, seconds=30.0):
+            mv = paint.speed / (110 * geo["size"])
+            if mv > 0.9 and min(paint.limb) > 0.8:
+                walked += 1
+            if mv < 0.01 and not any(td["work"] > 0.02 for td in geo["tendrils"]) and max(paint.limb) < 0.05:
+                rested += 1
+        assert walked > 20 and rested > 20, (name, walked, rested)
