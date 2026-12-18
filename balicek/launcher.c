@@ -45,6 +45,17 @@ int main(int argc, char **argv) {
     if (PyStatus_Exception(st)) fail(st, &cfg);
     st = PyConfig_SetBytesString(&cfg, &cfg.program_name, exe);
     if (PyStatus_Exception(st)) fail(st, &cfg);
+    /* .pyc nesmí vznikat uvnitř Tvor.app: každý nový soubor v balíčku rozbije jeho podpis
+     * (codesign --verify: „a sealed resource is missing or invalid“).  Jdou do mezipaměti uživatele. */
+    const char *uzivatel = getenv("HOME");
+    if (uzivatel && *uzivatel) {
+        char pyc[PATH_MAX];
+        snprintf(pyc, sizeof pyc, "%s/Library/Caches/cz.tvor.agent/pycache", uzivatel);
+        st = PyConfig_SetBytesString(&cfg, &cfg.pycache_prefix, pyc);
+        if (PyStatus_Exception(st)) fail(st, &cfg);
+    } else {
+        cfg.write_bytecode = 0;
+    }
 
     if (argc <= 1 || strncmp(argv[1], "-psn_", 5) == 0) {     /* dvojklik / open -a / LaunchAgent */
         char *args[] = {exe, boot};
