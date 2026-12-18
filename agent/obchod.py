@@ -621,7 +621,38 @@ def proved(cmd, client, spider, run_task):
         return {"answer": "Vyplň mi kartu **Obchod**: tvůj web, co prodáváš nebo umíš, a propoj aplikace, kde mám pracovat. "
                           "Pak dej „Uložit a pustit se do práce“. Když nic z toho nemáš, napiš znovu **obchod** a začnu od nuly.",
                 "sources": []}
-    return sezeni(client, spider, run_task, arg)
+    return kolo(client, spider, run_task, arg)
+
+
+# ---------------------------------------------------------------------------------------- plánovač (evidence běhů)
+PRACE = "obchod"                              # název práce v dilna/beh.jsonl a zámek dilna/obchod.lock (nocni.beh)
+OBSAZENO_TEXT = "Obchodník už pracuje – druhé sezení souběžně nespustím."
+
+
+def kolo(client, spider, run_task, n=None, spusteni="prikaz"):
+    """Kolo obchodníka (N sezení) jako evidovaný běh pod zámkem (nocni.beh): souběžné spuštění = jeden běh,
+    druhé dostane OBSAZENO_TEXT; začátek / konec / výsledek jsou v dilna/beh.jsonl, zámek se po pádu uvolní."""
+    import nocni
+    r = nocni.beh(PRACE, lambda: sezeni(client, spider, run_task, n), spusteni=spusteni)
+    if r is nocni.OBSAZENO:
+        return {"answer": OBSAZENO_TEXT, "sources": []}
+    return r
+
+
+def na_rade(kazdych_h, now=None):
+    """Je čas na další kolo obchodníka „sám od sebe“?  Podle trvalé evidence (přežije restart i spánek Macu):
+    True, když žádné kolo neběží a poslední začalo aspoň před kazdych_h hodinami (nebo ještě žádné nebylo).
+    Zmeškané intervaly se nedohánějí: po probuzení vyjde True jednou a po tom kole zase až za kazdych_h."""
+    import nocni
+    if not kazdych_h or kazdych_h <= 0:
+        return False
+    now = time.time() if now is None else float(now)
+    posl = 0.0
+    for d in nocni.behy(PRACE):
+        if d.get("konec") is None and d.get("vysledek") != "preruseno":
+            return False                          # právě běží
+        posl = max(posl, float(d.get("zacatek") or 0))
+    return now - posl >= kazdych_h * 3600
 
 
 def z_okna(b, spider):

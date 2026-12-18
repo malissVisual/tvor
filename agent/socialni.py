@@ -2090,8 +2090,14 @@ def _flags(policy, on):
 
 def kolo(client, spider, run_task, policy=None, snimek=None, bod=None, sit=None, prohlizec="safari"):
     """Jedno kolo na jedné síti.  sit=None → vybere síť, která je na řadě.  Nic neodesílá: komentáře a odpovědi
-    připraví do fronty K odeslání (prohlizec = kde je síť přihlášená; klony mají chrome).  → {"answer", "sources"}"""
-    sit = sit if sit in SITE else (na_rade() or vyber_sit())
+    připraví do fronty K odeslání (prohlizec = kde je síť přihlášená; klony mají chrome).  → {"answer", "sources"}
+    Kolo jedné sítě je evidovaný běh pod zámkem (nocni.beh, práce „site-<síť>“): dvě souběžná kola téže sítě =
+    jedno kolo (druhé hned skončí s OBSAZENO_TEXT), začátek / konec / výsledek jsou v dilna/beh.jsonl."""
+    spusteni = "prikaz" if sit in SITE else "plan"
+    if sit not in SITE:
+        sit = na_rade()
+        if sit is None:
+            sit, spusteni = vyber_sit(), "prikaz"
     if sit is None:
         for s in SITE:
             if cinnosti().get(s) and not sst(s).get("running"):
@@ -2105,6 +2111,25 @@ def kolo(client, spider, run_task, policy=None, snimek=None, bod=None, sit=None,
         naplanuj_dalsi(sit)
         ukaz(spider)
         return {"answer": "Sociální sítě · %s: dnes je hotovo, %s." % (SIT_CS[sit], dalsi_cs()), "sources": []}
+    import nocni
+    r = nocni.beh(prace_site(sit), lambda: _kolo_site(client, spider, run_task, sit, plan, policy=policy,
+                                                       snimek=snimek, bod=bod, prohlizec=prohlizec),
+                  spusteni=spusteni)
+    if r is nocni.OBSAZENO:                         # stejná síť už má rozběhnuté kolo (jiné vlákno / klon / proces)
+        return {"answer": OBSAZENO_TEXT % SIT_CS[sit], "sources": []}
+    return r
+
+
+OBSAZENO_TEXT = "Sociální sítě · %s: kolo už běží – druhé souběžně nespouštím."
+
+
+def prace_site(sit):
+    """Název práce kola sítě v evidenci běhů (dilna/beh.jsonl) a zámku (dilna/site-<síť>.lock)."""
+    return "site-" + sit
+
+
+def _kolo_site(client, spider, run_task, sit, plan, policy=None, snimek=None, bod=None, prohlizec="safari"):
+    """Vlastní kolo na síti sit (už pod zámkem z kolo())."""
     ss = _sset(sit, running=True, kol=int(sst(sit).get("kol") or 0) + 1)
     extra = Extra(snimek=snimek, bod=bod, policy=policy, sit=sit, plan=plan, prohlizec=prohlizec)
     spider.socialni = extra

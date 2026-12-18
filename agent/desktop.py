@@ -31,6 +31,13 @@ import tempfile
 import threading
 import time
 import unicodedata
+
+try:                                      # převodní rozhraní souřadnic (čistý Python, ve stejné složce)
+    import souradnice as S
+except ImportError:                       # desktop načtený odjinud (jiný sys.path) → složka modulu
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import souradnice as S
+
 MYS_TEMPO = float(os.getenv("TVOR_MYS_TEMPO", "1") or 1)    # 1 = lidské tempo pohybu myši; 0.3 = rychle
 
 IS_MAC = sys.platform == "darwin"
@@ -64,9 +71,14 @@ class ScreenGeometry:
     """Body obrazovky ↔ pixely zmenšeného snímku, který dostává Claude.
 
     scale = min(1, max_long / delší strana[, sqrt(max_pixels / plocha)]); obrázek má api_width × api_height px.
-    Claude vrací souřadnice v pixelech snímku → to_screen() je převede na body (x / sx)."""
+    Claude vrací souřadnice v pixelech snímku → to_screen() je převede na body (x / sx).
 
-    def __init__(self, width, height, max_long=MAX_LONG_SIDE, max_pixels=None):
+    Převody dělá souradnice.Snimek (jedno převodní rozhraní, zadání oddíl 4) v nominálním rozlišení
+    (body, měřítko 1 – stejně jako snímek kCGWindowImageNominalResolution). Výchozí počátek (0, 0) = hlavní
+    displej, výsledky jsou shodné se starou implementací (test_souradnice_napojeni.py). Počátek x, y ≠ 0
+    = jiný displej v globálních bodech (vedlejší monitor může mít záporné souřadnice)."""
+
+    def __init__(self, width, height, max_long=MAX_LONG_SIDE, max_pixels=None, x=0.0, y=0.0, displej=None):
         self.width, self.height = float(width), float(height)
         if self.width <= 0 or self.height <= 0:
             raise ValueError("neplatná velikost obrazovky")
@@ -74,22 +86,46 @@ class ScreenGeometry:
         if max_pixels:
             s = min(s, math.sqrt(float(max_pixels) / (self.width * self.height)))
         self.scale = s
-        self.api_width = max(1, int(math.floor(self.width * s + 1e-6)))
-        self.api_height = max(1, int(math.floor(self.height * s + 1e-6)))
-        self.sx = self.api_width / self.width
-        self.sy = self.api_height / self.height
+        self.x, self.y = float(x), float(y)
+        self.displej = displej                     # souradnice.Displej, je-li geometrie pro konkrétní displej
+        if max_long:
+            self.snimek = S.Snimek.z_oblasti(S.Obdelnik(self.x, self.y, self.width, self.height), 1.0,
+                                             long_side=max_long, max_pixels=max_pixels)
+        else:                                       # max_long = 0 → (jako dřív) obrázek 1×1 px
+            self.snimek = S.Snimek(S.Obdelnik(self.x, self.y, self.width, self.height), 1, 1)
+        self.api_width, self.api_height = self.snimek.px_w, self.snimek.px_h
+        self.sx, self.sy = self.snimek.sx, self.snimek.sy
+
+    @classmethod
+    def pro_displej(cls, displej, max_long=MAX_LONG_SIDE, max_pixels=None):
+        """Geometrie snímku jednoho displeje (souradnice.Displej, globální body)."""
+        return cls(displej.w, displej.h, max_long, max_pixels, x=displej.x, y=displej.y, displej=displej)
+
+    @property
+    def rect(self):
+        """Snímaná oblast v globálních bodech (x, y, w, h)."""
+        return (self.x, self.y, self.width, self.height)
+
+    @property
+    def na_hlavnim(self):
+        """True = oblast začíná v počátku hlavního displeje (výchozí chování, snímek celé hlavní obrazovky)."""
+        return self.x == 0 and self.y == 0
 
     def to_screen(self, x, y):
         """API px → body obrazovky (float), oříznuté do obrazovky."""
-        x = min(max(float(x), 0.0), self.api_width - 1)
-        y = min(max(float(y), 0.0), self.api_height - 1)
-        return x / self.sx, y / self.sy
+        return self.snimek.na_body(x, y, orezat=True)
+
+    def to_screen_free(self, x, y):
+        """API px → body obrazovky bez ořezu (okraje oblasti zoomu, rámeček pohledu)."""
+        return self.snimek.na_body(x, y)
+
+    def size_to_screen(self, w, h):
+        """Rozměr v API px → rozměr v bodech (bez počátku)."""
+        return float(w) / self.sx, float(h) / self.sy
 
     def to_api(self, x, y):
         """Body obrazovky → API px (int), oříznuté do snímku."""
-        ax = int(round(float(x) * self.sx))
-        ay = int(round(float(y) * self.sy))
-        return min(max(ax, 0), self.api_width - 1), min(max(ay, 0), self.api_height - 1)
+        return self.snimek.na_pixel_int(x, y)
 
     def contains_api(self, x, y):
         return 0 <= x < self.api_width and 0 <= y < self.api_height
@@ -101,8 +137,92 @@ class ScreenGeometry:
         return max(1, int(math.floor(w * s + 1e-6))), max(1, int(math.floor(h * s + 1e-6)))
 
     def __repr__(self):
-        return (f"ScreenGeometry({self.width:g}×{self.height:g} pt → {self.api_width}×{self.api_height} px, "
+        at = "" if self.na_hlavnim else f" @({self.x:g}, {self.y:g})"
+        return (f"ScreenGeometry({self.width:g}×{self.height:g} pt{at} → {self.api_width}×{self.api_height} px, "
                 f"scale={self.scale:.4f})")
+
+
+def vice_displeju():
+    """TVOR_VICE_DISPLEJU=1 → snímat displej pod kurzorem/cílem (výchozí: vypnuto = jen hlavní displej)."""
+    return str(os.environ.get("TVOR_VICE_DISPLEJU", "")).strip().lower() in ("1", "true", "ano", "yes", "on")
+
+
+_DISPLEJ_SIG = []
+
+
+def _displej_sig(m):
+    """Signatury Quartz funkcí pro výčet displejů (jednou za proces; chybějící funkce = None)."""
+    if not _DISPLEJ_SIG:
+        cg, U32, V, SZ = m.cg, ctypes.c_uint32, ctypes.c_void_p, ctypes.c_size_t
+        for name, res, args in (("CGGetActiveDisplayList", ctypes.c_int32, [U32, ctypes.POINTER(U32), ctypes.POINTER(U32)]),
+                                ("CGDisplayCopyDisplayMode", V, [U32]),
+                                ("CGDisplayModeGetPixelWidth", SZ, [V]),
+                                ("CGDisplayModeGetWidth", SZ, [V]),
+                                ("CGDisplayModeRelease", None, [V])):
+            f = getattr(cg, name, None)
+            if f is not None:
+                f.restype, f.argtypes = res, args
+        _DISPLEJ_SIG.append(True)
+
+
+def _backing_scale(m, did):
+    """Měřítko displeje (pixely režimu / body režimu); nejde-li zjistit, 1.0."""
+    cg = m.cg
+    copy, pw, w, rel = (getattr(cg, n, None) for n in ("CGDisplayCopyDisplayMode", "CGDisplayModeGetPixelWidth",
+                                                        "CGDisplayModeGetWidth", "CGDisplayModeRelease"))
+    if not (copy and pw and w):
+        return 1.0
+    mode = copy(did)
+    if not mode:
+        return 1.0
+    try:
+        a, b = float(pw(mode)), float(w(mode))
+        return a / b if a > 0 and b > 0 else 1.0
+    finally:
+        if rel:
+            rel(mode)
+
+
+def displeje(m=None, hlavni=None):
+    """Aktivní displeje → [souradnice.Displej] (CGGetActiveDisplayList + CGDisplayBounds + backing scale),
+    hlavní displej (CGMainDisplayID) první. Bezpečný fallback: cokoli selže (Linux, starý macOS, chyba
+    Quartz) → jen hlavní displej; mimo Mac s hlavni=(w, h) → [Displej(0, 0, w, h)], jinak []."""
+    try:
+        if m is None:
+            m = _Mac.get()
+    except Exception:
+        m = None
+    if m is None:
+        return [S.Displej(0.0, 0.0, float(hlavni[0]), float(hlavni[1]))] if hlavni else []
+    out = []
+    try:
+        _displej_sig(m)
+        main = int(m.cg.CGMainDisplayID())
+        f = getattr(m.cg, "CGGetActiveDisplayList", None)
+        ids = []
+        if f is not None:
+            buf, n = (ctypes.c_uint32 * 32)(), ctypes.c_uint32(0)
+            if f(32, buf, ctypes.byref(n)) == 0:
+                ids = [int(buf[i]) for i in range(min(int(n.value), 32))]
+        ids = [main] + [i for i in ids if i != main]
+        for did in ids:
+            r = m.cg.CGDisplayBounds(did)
+            if r.w <= 0 or r.h <= 0:
+                continue
+            try:
+                sc = _backing_scale(m, did)
+            except Exception:
+                sc = 1.0
+            out.append(S.Displej(float(r.x), float(r.y), float(r.w), float(r.h), sc, id=did))
+    except Exception:
+        out = []
+    if not out:
+        try:
+            r = m.cg.CGDisplayBounds(m.cg.CGMainDisplayID())
+            out = [S.Displej(float(r.x), float(r.y), float(r.w), float(r.h))]
+        except Exception:
+            out = [S.Displej(0.0, 0.0, float(hlavni[0]), float(hlavni[1]))] if hlavni else []
+    return out
 
 
 # ============================================================ klávesy (čistý Python)
@@ -670,6 +790,10 @@ class MacDesktop:
         r = self.m.cg.CGDisplayBounds(self.m.cg.CGMainDisplayID())
         return float(r.w), float(r.h)
 
+    def displeje(self):
+        """Aktivní displeje jako [souradnice.Displej] (globální body, backing scale). Viz displeje()."""
+        return displeje(self.m)
+
     def permission_problems(self, need_screen=True, need_control=True):
         return permission_problems(need_screen, need_control)
 
@@ -800,12 +924,13 @@ class MacDesktop:
         if f and not f() and not screen_works(self.m):
             raise PermissionMissing("screen", permission_text("screen"))
 
-    def screenshot(self, width, height):
-        """PNG celé hlavní obrazovky zmenšené na width×height (bez okna tvora, je-li to možné)."""
+    def screenshot(self, width, height, rect=None):
+        """PNG celé hlavní obrazovky zmenšené na width×height (bez okna tvora, je-li to možné).
+        rect = (x, y, w, h) v globálních bodech → snímek jen této oblasti (jiný displej, TVOR_VICE_DISPLEJU)."""
         self._require_screen()
         img = None
         try:
-            img = self._capture()
+            img = self._capture(rect)
         except Exception:
             img = None
         if img:
@@ -813,7 +938,7 @@ class MacDesktop:
                 return self._png(img, width, height)
             finally:
                 self.m.release(img)
-        return self._screencapture(width, height)
+        return self._screencapture(width, height, rect=rect)
 
     def zoom(self, x0, y0, x1, y1, width, height):
         """PNG výřezu (body) v plném rozlišení, převzorkovaný na width×height."""

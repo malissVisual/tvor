@@ -29,3 +29,6 @@ agent/profil/
 agent/doupe/
 .aktualizace-tmp/
 dist/
+agent/dilna/
+agent/denik-kontaktu.jsonl
+.aktualizace-zaloha/

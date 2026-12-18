@@ -17,6 +17,7 @@ import ctypes
 import difflib
 import importlib.util
 import collections
+import hashlib
 import html as html_mod
 import json
 import math
@@ -2206,6 +2207,18 @@ def _plain(s):
     return "".join(c for c in unicodedata.normalize("NFKD", str(s)) if not unicodedata.combining(c)).casefold().strip()
 
 
+def _volna_cesta(cesta):
+    """Cesta, na které ještě nic není: „x.pdf“ → „x (2).pdf“ … (stažení nikdy nic nepřepíše)."""
+    if not os.path.lexists(cesta):
+        return cesta
+    zaklad, pripona = os.path.splitext(cesta)
+    for i in range(2, 1000):
+        c = "%s (%d)%s" % (zaklad, i, pripona)
+        if not os.path.lexists(c):
+            return c
+    return "%s-%d%s" % (zaklad, int(time.time()), pripona)
+
+
 def resolve_folder(name):
     """'Dokumenty' / '~/x' / '/Volumes/…' → (absolutní cesta, popis) nebo (None, důvod)."""
     home = os.path.expanduser("~")
@@ -2480,6 +2493,7 @@ class Spider:
             try:
                 page.on("dialog", self._on_dialog)
                 page.on("framenavigated", self._on_nav)
+                page.on("download", self._on_download)
                 page.context.on("page", self._on_new_page)
             except Exception:
                 pass
@@ -2535,6 +2549,43 @@ class Spider:
     def _on_new_page(self, p):
         if p is not self.page and self.busy:
             self._popups.append(p)
+
+    def _on_download(self, d):
+        """Stránka začala stahovat (Playwright 'download'): jen poznamenat – dokončí a ověří se po nástroji."""
+        self.__dict__.setdefault("_stazeni", []).append(d)
+
+    def dokonci_stazeni(self, timeout=None):
+        """Stažení zahájená během posledního nástroje: počkat na konec, uložit do Stažených (s volným názvem,
+        nic nepřepíše) a ověřit soubory.over_stazeni (existuje, není rozpracovaný, nenulový, jde otevřít).
+        → text do odpovědi nástroje ('' = nic se nestahovalo)."""
+        cekaji, self.__dict__["_stazeni"] = list(self.__dict__.get("_stazeni") or []), []
+        radky = []
+        for d in cekaji:
+            try:
+                nazev = os.path.basename(str(d.suggested_filename or "").replace("\\", "/")).strip() or "stazeny-soubor"
+            except Exception:
+                nazev = "stazeny-soubor"
+            try:
+                chyba = d.failure()                       # počká na konec stahování
+                if chyba:
+                    radky.append("Stažení %s selhalo: %s" % (nazev, str(chyba)[:160]))
+                    continue
+                if POLICY.files:
+                    cil = _volna_cesta(os.path.join(os.path.expanduser("~/Downloads"), nazev))
+                    d.save_as(cil)
+                else:                                     # soubory zakázané: jen ověřit dočasnou kopii prohlížeče
+                    cil = d.path()
+                r = soubory.over_stazeni(cil)
+            except Exception as e:
+                if self._closed(e):
+                    raise BrowserClosed() from e
+                radky.append("Stažení %s nejde ověřit: %s" % (nazev, str(e)[:160]))
+                continue
+            dlog("[stažení]", r.get("stav"))
+            self.events.append((time.monotonic(), "stazeni", r.get("stav")))
+            radky.append("Stažení: " + json.dumps(r, ensure_ascii=False)
+                         + ("" if POLICY.files else " (soubory mám zakázané – do Stažených jsem nic neuložil)"))
+        return "\n".join(radky)
 
     def _sweep_popups(self):
         """Cizí okna/záložky otevřené stránkou během práce zavřít a vrátit se do hlavního okna."""
@@ -5476,6 +5527,14 @@ def _run_task(client, spider, task, history=None, extra=None):
                         raise
                     except Exception as e:
                         out, err = f"Chyba: {str(e)[:400]}", True
+                    try:                                   # stažení během nástroje → dokončit a ověřit soubor
+                        st = spider.dokonci_stazeni() if getattr(spider, "_stazeni", None) else ""
+                    except Stop:
+                        raise
+                    except Exception as e:
+                        st = "Stažení nejde ověřit: %s" % str(e)[:200]
+                    if st and isinstance(out, str):
+                        out = out + "\n" + st
                     if pnote and isinstance(out, str):
                         out = pnote + out
                     try:
@@ -5746,6 +5805,203 @@ def esc_available():
         return False
 
 
+# =============================================================================== po pádu (zadání, oddíl 3)
+# Nevratná operace zapíše do deníku (kontakt.denik) „zahajeno“ před vstupem a „overeno“ po kontrole výsledku.
+# Spadne-li Tvor mezi tím, zůstane záznam nedořešený.  Při startu App se deník přečte (kontakt.nedoresene),
+# nedořešené operace se ukážou v Doupěti ke kontrole a NIKDY se nepřehrají.  Dokud je majitel nepotvrdí jako
+# zkontrolované, další nevratný krok STEJNÉHO druhu se před vstupem zastaví (brána _provest_po_padu).
+PO_PADU = collections.OrderedDict()     # id → záznam deníku {"k", "druh", "stav", "t"} (bez obsahu)
+_PO_PADU_LOCK = threading.RLock()
+PO_PADU_DRUH = {
+    "presun_souboru": ("přesun souboru s nahrazením cíle",
+                       "cílovou i původní složku ve Finderu – je soubor v cíli celý a jen jednou?"),
+    "kopie_souboru": ("kopii souboru s nahrazením cíle",
+                      "cílovou složku ve Finderu – je kopie celá a původní soubor beze změny?"),
+    "send": ("odeslání zprávy", "odeslané zprávy v aplikaci – odešla jednou, dvakrát, nebo vůbec?"),
+    "odeslani": ("odeslání zprávy", "odeslané zprávy v aplikaci – odešla jednou, dvakrát, nebo vůbec?"),
+    "zverejneni": ("zveřejnění příspěvku", "svůj profil – je příspěvek venku jednou, nebo vůbec?"),
+    "komentar": ("odeslání komentáře", "komentáře pod příspěvkem – je tam jednou, nebo vůbec?"),
+}
+
+
+def _po_padu_id(klic):
+    return hashlib.sha1(str(klic).encode("utf-8")).hexdigest()[:8]
+
+
+def po_padu_nacti(cesta=None):
+    """Při startu: nedořešené nevratné operace z deníku → PO_PADU (nic se nepřehrává).  → seznam záznamů."""
+    try:
+        zaznamy = kontakt.nedoresene(cesta)
+    except Exception as e:                       # poškozený deník nesmí zastavit start
+        dlog("[po pádu] deník nejde přečíst:", repr(e)[:200])
+        zaznamy = []
+    with _PO_PADU_LOCK:
+        PO_PADU.clear()
+        for d in zaznamy:
+            if isinstance(d, dict) and d.get("k"):
+                PO_PADU[_po_padu_id(d["k"])] = {"k": str(d["k"]), "druh": str(d.get("druh") or "?"),
+                                                "stav": str(d.get("stav") or ""), "t": d.get("t")}
+        return list(PO_PADU.values())
+
+
+def po_padu_karty():
+    """Položky karty „Ke kontrole po pádu“ pro Doupě: id, text a co zkontrolovat (bez obsahu operace)."""
+    out = []
+    with _PO_PADU_LOCK:
+        for i, d in PO_PADU.items():
+            co, kde = PO_PADU_DRUH.get(d["druh"], ("nevratnou operaci (%s)" % d["druh"],
+                                                   "výsledek v aplikaci nebo na webu – proběhla jednou, nebo vůbec?"))
+            kdy = time.strftime("%d. %m. v %H:%M", time.localtime(float(d["t"]))) if d.get("t") else "dříve"
+            out.append({"id": i, "druh": d["druh"], "kdy": kdy,
+                        "text": "Před pádem (%s) jsem zahájil %s – nevím, jestli proběhlo%s. Zkontroluj %s" % (
+                            kdy, co, " (vstup skončil chybou)" if d["stav"] == "nejasne" else "", kde)})
+    return out
+
+
+def po_padu_text():
+    karty = po_padu_karty()
+    if not karty:
+        return "Po pádu není nic ke kontrole – všechny nevratné operace v deníku jsou uzavřené."
+    return ("**Ke kontrole po pádu** – nic z toho jsem neopakoval. Dokud to nepotvrdíš, nic stejného druhu "
+            "neudělám.\n" + "\n".join("- %s (`zkontrolováno %s`)" % (k["text"], k["id"]) for k in karty))
+
+
+def po_padu_blokuje(druh):
+    """Text důvodu, proč se nevratný krok tohoto druhu teď nesmí vydat (nedořešená operace z doby před pádem),
+    nebo None."""
+    with _PO_PADU_LOCK:
+        n = sum(1 for d in PO_PADU.values() if d["druh"] == str(druh))
+    if not n:
+        return None
+    co = PO_PADU_DRUH.get(str(druh), ("operaci „%s“" % druh, ""))[0]
+    return ("Zastaveno před nevratným krokem: před pádem jsem zahájil %s a nevím, jestli proběhla. Nejdřív to "
+            "zkontroluj a potvrď v Doupěti („Ke kontrole po pádu“ → Zkontrolováno), pak to udělám." % co)
+
+
+class _ZaznamDeniku:
+    """Záznam deníku jako Kontakt pro kontakt.overeno (stejný klíč a druh – uzavře přesně ten záznam)."""
+    __slots__ = ("klic", "druh", "nevratny")
+
+    def __init__(self, klic, druh):
+        self.klic, self.druh, self.nevratny = klic, druh, True
+
+
+def po_padu_potvrd(ident="vse"):
+    """Majitel zkontroloval: záznam(y) v deníku uzavře (kontakt.overeno) a odblokuje druh.  → potvrzené záznamy."""
+    with _PO_PADU_LOCK:
+        if str(ident).strip().lower() in ("vse", "vše", "vsechno", "všechno", "*", ""):
+            ids = list(PO_PADU)
+        else:
+            ids = [i for i in PO_PADU if i == str(ident).strip().lower()]
+        hotove = []
+        for i in ids:
+            d = PO_PADU.pop(i)
+            try:
+                kontakt.overeno(_ZaznamDeniku(d["k"], d["druh"]), True)
+            except Exception as e:
+                dlog("[po pádu] zápis potvrzení:", repr(e)[:200])
+            hotove.append(d)
+        return hotove
+
+
+def _provest_po_padu(k, vstup, **kw):
+    """kontakt.provest se zastávkou po pádu: nevratný kontakt druhu, který čeká na kontrolu majitele, se nevydá."""
+    if getattr(k, "nevratny", False):
+        why = po_padu_blokuje(getattr(k, "druh", ""))
+        if why:
+            dlog("[po pádu] zastaveno:", getattr(k, "druh", ""))
+            return kontakt.ZAMITNUTO, why
+    return _provest_po_padu.puvodni(k, vstup, **kw)
+
+
+if not getattr(kontakt.provest, "_po_padu", False):        # všechny cesty (soubory, cdp, interakce) jdou přes ni
+    _provest_po_padu.puvodni = kontakt.provest
+    _provest_po_padu._po_padu = True
+    kontakt.provest = _provest_po_padu
+
+
+def prikaz_po_padu(task):
+    """„po pádu“ / „kontrola po pádu“ → ("po_padu", None); „zkontrolováno [id|vše]“ → ("po_padu", id)."""
+    t = _plain(" ".join(str(task or "").split()))
+    if t in ("po padu", "kontrola po padu", "ke kontrole po padu", "co je po padu"):
+        return ("po_padu", None)
+    m = re.fullmatch(r"zkontrolovano(?: po padu)?(?: ([0-9a-f]{8}|vse|vsechno))?", t)
+    if m:
+        return ("po_padu", m.group(1) or "vse")
+    return None
+
+
+# =============================================================================== dovednosti v Doupěti (oddíl 10)
+def prikaz_dovednosti(task):
+    """„dovednosti“ → seznam; „dovednost N“ → náhled; „dovednost vypni|zapni N“; „dovednost vrať N V“;
+    „dovednost smaž N V“ (smaže verzi V).  N = pořadí v seznamu nebo id.  → ("dovednosti", akce, N, V) | None."""
+    t = _plain(" ".join(str(task or "").split()))
+    if t in ("dovednosti", "moje dovednosti", "naucene dovednosti", "co umis", "postupy"):
+        return ("dovednosti", "seznam", None, None)
+    m = re.fullmatch(r"dovednost (?:(nahled|ukaz|vypni|zapni|vrat|smaz) )?(\d{1,3}|d[0-9a-f]{8})(?: (?:na |verzi? )?v?(\d{1,3}))?",
+                     t)
+    if not m:
+        return None
+    akce = {"ukaz": "nahled", None: "nahled"}.get(m.group(1), m.group(1))
+    verze = int(m.group(3)) if m.group(3) else None
+    if akce in ("vrat", "smaz") and verze is None:
+        return ("dovednosti", "chybi_verze", m.group(2), None)
+    return ("dovednosti", akce, m.group(2), verze)
+
+
+def _dovednost_id(n, items=None):
+    items = dovednosti.seznam() if items is None else items
+    if str(n).isdigit() and 1 <= int(n) <= len(items):
+        return items[int(n) - 1]["id"]
+    return next((d["id"] for d in items if d["id"] == str(n)), None)
+
+
+def dovednosti_karta():
+    """Položky karty Dovednosti pro Doupě (účel, zapnuto, aktivní verze, všechny verze)."""
+    out = []
+    for i, d in enumerate(dovednosti.seznam(), 1):
+        det = dovednosti.detail(d["id"]) or {}
+        out.append({"n": i, "id": d["id"], "ucel": str(d.get("ucel") or "(bez účelu)")[:200],
+                    "zapnuto": bool(d.get("zapnuto", True)), "verze": d.get("verze"),
+                    "verzi": [v.get("v") for v in det.get("verze") or []], "kroku": d.get("kroku", 0),
+                    "used": d.get("used", 0)})
+    return out
+
+
+def dovednosti_prikaz(cmd):
+    """Vyřídí příkaz dovedností → {"answer", "sources", "dovednosti": karta} (karta jde do Doupěte)."""
+    _, akce, n, verze = cmd
+    items = dovednosti.seznam()
+    text = None
+    if akce != "seznam":
+        ident = _dovednost_id(n, items)
+        if ident is None:
+            text = "⚠️ Dovednost „%s“ neznám – napiš „dovednosti“ a vyber číslo ze seznamu." % n
+        elif akce == "chybi_verze":
+            text = "⚠️ Napiš i číslo verze, např. „dovednost vrať %s 1“." % n
+        elif akce == "nahled":
+            text = dovednosti.nahled(ident, verze) or "⚠️ Verze %s u té dovednosti není." % verze
+        elif akce in ("vypni", "zapni"):
+            (dovednosti.vypni if akce == "vypni" else dovednosti.zapni)(ident)
+            text = ("Dovednost je vypnutá – zůstane uložená, ale nepoužiju ji, dokud ji nezapneš."
+                    if akce == "vypni" else "Dovednost je zapnutá – zase ji použiju u podobných úkolů.")
+        elif akce == "vrat":
+            text = ("Vrátil jsem dovednost na verzi %d.\n\n%s" % (verze, dovednosti.nahled(ident))
+                    if dovednosti.vrat(ident, verze) else "⚠️ Verze %d u té dovednosti není." % verze)
+        elif akce == "smaz":
+            text = ("Verzi %d jsem smazal." % verze if dovednosti.smaz_verzi(ident, verze)
+                    else "⚠️ Verze %d u té dovednosti není." % verze)
+    karta = dovednosti_karta()
+    if text is None:
+        text = ("**Dovednosti** – postupy, které jsem se od tebe naučil (%d). Náhled, vypnutí a návrat verze "
+                "jsou u každé." % len(karta) if karta else
+                "Zatím nemám žádné dovednosti. Ukaž mi postup během úkolu (mezerník = pauza) a zapamatuju si ho.")
+        if karta:
+            text += "\n" + "\n".join("%d. %s%s (verze %s z %d)" % (
+                d["n"], d["ucel"], "" if d["zapnuto"] else " – VYPNUTÁ", d["verze"], len(d["verzi"])) for d in karta)
+    return {"answer": text, "sources": [], "dovednosti": karta}
+
+
 class App:
     def __init__(self, spider, overlay, host, routes=None, client=None, client_factory=make_client):
         self.spider, self.overlay, self.host = spider, overlay, host
@@ -5763,6 +6019,45 @@ class App:
         self._esc = None
         self._mood_reset = None
         self._saw_screen = POLICY.can_see
+        self._po_padu_start()
+
+    # ---------- po pádu: nedořešené nevratné operace ----------
+    def _po_padu_start(self):
+        """Start: deník nevratných operací → co bylo zahájené a nikdy ověřené (pád).  Nic se nepřehrává."""
+        zaznamy = po_padu_nacti()
+        if zaznamy:
+            console.print("[yellow]⚠️  Po pádu: %d nevratn%s operac%s ke kontrole (nic jsem neopakoval).[/]" % (
+                len(zaznamy), "á" if len(zaznamy) == 1 else "é", "e" if len(zaznamy) == 1 else "í"))
+        return zaznamy
+
+    def po_padu_ukaz(self):
+        """Karta „Ke kontrole po pádu“ do Doupěte (jen když je co kontrolovat).  → True = poslána."""
+        karty = po_padu_karty()
+        if not karty:
+            return False
+        ov = self.overlay
+        if getattr(ov, "on", False):
+            ov.send("answer", text=po_padu_text(), sources=[], kontrola=karty)
+        else:
+            console.print(po_padu_text())
+        return True
+
+    def po_padu_prikaz(self, cmd):
+        _, ident = cmd
+        if ident is not None:
+            hotove = po_padu_potvrd(ident)
+            if not hotove and ident not in ("vse", "vsechno"):
+                text = "⚠️ Záznam „%s“ ke kontrole nemám – napiš „po pádu“ pro seznam." % ident
+            elif not hotove:
+                text = "Po pádu nebylo nic ke kontrole."
+            else:
+                text = ("Díky – %d záznam%s jsem uzavřel. Nevratné kroky toho druhu zase smím dělat." % (
+                    len(hotove), "" if len(hotove) == 1 else "y" if len(hotove) < 5 else "ů"))
+            if PO_PADU:
+                text += "\n\n" + po_padu_text()
+        else:
+            text = po_padu_text()
+        return {"answer": text, "sources": [], "kontrola": po_padu_karty()}
 
     # ---------- Stop / Esc ----------
     def request_stop(self):
@@ -6733,9 +7028,12 @@ class App:
         prace.zacni(task)
         try:
             try:
-                kl = KL.prikaz(task)               # „klony“, „klony stop“, „klony zpráva“
-                soc = None if kl else socialni.prikaz(task)   # „sociální sítě“, „sítě stop“, „sítě kolo“, „sítě zpráva“
-                night = None if (soc or kl) else nocni.prikaz(task)   # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
+                dov = prikaz_dovednosti(task) or prikaz_po_padu(task)   # „dovednosti“, „dovednost vypni 2“, „po pádu“
+                kl = None if dov else KL.prikaz(task)   # „klony“, „klony stop“, „klony zpráva“
+                soc = None if (kl or dov) else socialni.prikaz(task)   # „sociální sítě“, „sítě stop“, „sítě kolo“, „sítě zpráva“
+                night = None if (soc or kl or dov) else nocni.prikaz(task)   # „noční směna“, „nasadit“, „zahodit“, „vrátit“, „zpráva“
+                if dov:
+                    night = dov
                 if task == NOCNI_PLAN:             # plánovač z nečinnosti: noční směna v povoleném okně
                     night = ("plan",)
                 uc = None if night else uceni.prikaz(task)      # „uč se“, „uč se 5“, „co ses naučil“, „uč se stop“
@@ -6749,7 +7047,9 @@ class App:
                 if sale:
                     biz = sale
                 where = None if (night or biz) else SF.prikaz(task)   # „pracuj v safari“ / „pracuj ve svém okně“
-                if kl:                             # klony: sítě najednou, každý klon ve svém okně se svou myší
+                if dov:                            # dovednosti / kontrola po pádu: jen data, žádný vstup do Macu
+                    self.answer = (dovednosti_prikaz(dov) if dov[0] == "dovednosti" else self.po_padu_prikaz(dov))
+                elif kl:                           # klony: sítě najednou, každý klon ve svém okně se svou myší
                     self.answer = self.klony_prikaz(kl)
                     night = kl
                 elif soc and soc[0] in ("start", "kolo") and KL.zapnute():
@@ -7046,7 +7346,10 @@ class App:
             ov.mood("happy")
             self.do_task(task)
             ov.idle()
-            if self.answer:
+            if self.answer and any(k in self.answer for k in ("dovednosti", "kontrola")):
+                ov.send("answer", text=self.answer["answer"], sources=list(self.answer.get("sources") or []),
+                        dovednosti=self.answer.get("dovednosti"), kontrola=self.answer.get("kontrola"))
+            elif self.answer:
                 ov.answer(self.answer["answer"], self.answer.get("sources"))
             elif self.stopped:
                 ov.status("Zastaveno ⏹")
@@ -7088,6 +7391,10 @@ class App:
     def run(self, initial_task=None, max_tasks=None):
         nocni.zajisti_predlohu()                   # zlepšovací předloha (PREDLOHA.md) – majitel ji může přepsat
         obchod.zajisti_brief()                     # paměť a zadání obchodníka (BYZNYS.md)
+        try:
+            self.po_padu_ukaz()                    # po pádu: co bylo zahájené a neověřené → ke kontrole, nepřehrávat
+        except Exception as e:
+            dlog("[po pádu] karta:", repr(e)[:200])
         if self.overlay.on:
             # ovládání Macu je zapnuté už od začátku → hned na startu ukázat, která oprávnění macOS chybí
             if D.IS_MAC and not PV.hotovo():

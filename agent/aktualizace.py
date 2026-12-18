@@ -441,6 +441,30 @@ def stahni(sha):
         return False
 
 
+PRACE = "aktualizace"          # název práce v evidenci běhů (dilna/beh.jsonl) a zámek dilna/aktualizace.lock
+OBSAZENO = object()            # stahni_evidovane() → stahování už běží (jiné vlákno / proces)
+
+
+def stahni_evidovane(sha, spusteni="plan"):
+    """stahni(sha) jako evidovaný běh pod zámkem (nocni.beh): dvě souběžná stažení = jedno, druhé dostane OBSAZENO;
+    začátek / konec / výsledek jsou v dilna/beh.jsonl a zámek se po pádu uvolní.  Když evidence nejde načíst
+    (rozbitý nocni.py), stáhne se i bez ní – aktualizace je cesta k opravě.  → True / False / OBSAZENO"""
+    try:
+        import nocni
+    except Exception as e:
+        log("evidence běhů nejde načíst:", repr(e)[:200])
+        return stahni(sha)
+    hotovo = [False]
+
+    def go():
+        hotovo[0] = bool(stahni(sha))
+        return ("staženo " if hotovo[0] else "nepovedlo se ") + str(sha)[:12]
+    r = nocni.beh(PRACE, go, spusteni=spusteni)
+    if r is nocni.OBSAZENO:
+        return OBSAZENO
+    return hotovo[0]
+
+
 def restart_prikaz():
     """Shell příkaz, který Tvora pustí znovu, až tenhle proces skončí."""
     pid = os.getpid()
@@ -473,7 +497,11 @@ def tik(klid_s=None, bezi=False):
     if not sha:
         return None
     _stav["nova"] = sha
-    if not stahni(sha):
+    ok = stahni_evidovane(sha)
+    if ok is OBSAZENO:                                        # stahuje už někdo jiný – žádné druhé stažení
+        _stav["nova"] = None
+        return None
+    if not ok:
         _stav["nova"] = None
         _stav["dalsi"] = now + 6 * 3600                       # něco brání (lokální změny) – nezkoušet každou půlhodinu
         return None
@@ -490,4 +518,5 @@ if __name__ == "__main__":       # ruční kontrola: python aktualizace.py [--te
     s = zkontroluj()
     print("nová verze:", s[:10] if s else "žádná")
     if s and "--ted" in sys.argv:
-        print("staženo" if stahni(s) else "nepovedlo se (viz aktualizace.log)")
+        r = stahni_evidovane(s, spusteni="prikaz")
+        print("už se stahuje jinde" if r is OBSAZENO else "staženo" if r else "nepovedlo se (viz aktualizace.log)")
