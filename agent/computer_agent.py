@@ -994,8 +994,12 @@ class Executor:
                 self.settle_wait(0.4, min_s=0.15)
             else:
                 if ax_klik and self.jen_ax:
+                    self.ax_neuspechy = getattr(self, "ax_neuspechy", 0) + 1
                     raise D.DesktopError("Na tohle místo bez myši kliknout nejde (není to tlačítko ani položka "
-                                         "menu). Zkus klávesy nebo menu aplikace (Finder: Zobrazení, Přejít).")
+                                         "menu). Neklikej znovu – použij KLÁVESNICI: v Kalkulačce napiš příklad "
+                                         "(type „56*38+19=“, Esc smaže displej), jinde zkratky a menu aplikace."
+                                         + (" Už %d× nevyšlo – teď jen klávesy." % self.ax_neuspechy
+                                            if self.ax_neuspechy >= 2 else ""))
                 if ax_klik:
                     self._cekej_na_mys()                 # tohle bez myši nejde → teprve teď si o myš říct
                 d.click(pt[0], pt[1], button=button, count=count, mods=mods)
