@@ -3950,6 +3950,21 @@ class Spider:
             pass
         return False
 
+    def _uklid_oken(self, k=None):
+        """Tvorův Chrome má mít JEDNO okno (to, ve kterém pracuje): staré okna z restartů a karty z odkazů
+        zavřít.  Jen když neběží klony (ty mají ve stejném Chromu svá okna)."""
+        k = k or getattr(self, "_moje_karta", None)
+        if k is None or not JEN_OBRAZOVKA[0] or socialni.bezi() or getattr(self, "klon", None) is not None:
+            return 0                                   # jen v tréninku: sítě a klony mají svá okna
+        try:
+            n = k.p.zavri_ostatni(k.tid)
+            if n:
+                dlog("[vlastní okno] zavřel jsem %d starých oken/karet" % n)
+            return n
+        except Exception as e:
+            dlog("[vlastní okno] úklid oken:", str(e)[:120])
+            return 0
+
     def _moje_okno(self):
         """Tvorovo vlastní okno Chromu (profil jako klony): kliká a píše do něj přes DevTools – majitelova myš
         a kurzor se nehnou, packa jen ukazuje, kam ťuká.  → cdp.Karta, nebo None (Chrome není / nejde spustit)."""
@@ -3982,6 +3997,7 @@ class Spider:
             k = pr.nove_okno("about:blank", rect=rect)
             self._moje_karta = k
             MOJE_KARTA[0] = k
+            self._uklid_oken(k)
             dlog("[vlastní okno] Chrome připraven", rect)
             bid = (front or {}).get("bundle_id")
             if bid and bid != "com.google.Chrome":   # fokus zpátky majiteli – Tvor kliká do okna i v pozadí
@@ -4115,6 +4131,7 @@ class Spider:
                     dlog("dovednost se neuložila:", e)
             _bez_mysi(bool(JEN_OBRAZOVKA[0]))          # v tréninku mezi kroky myš nebrat
             if vlastni_okno and D.IS_MAC:
+                self._uklid_oken(karta)                # karty z odkazů (target=_blank) nenechávat otevřené
                 self._vrat_popredi(getattr(self, "_pred_okno", None))
             ov.send("computer", on=False)
             if CA.STOP.is_set():
@@ -4663,6 +4680,40 @@ def publish_task(task, history=None):
     said = [task] + [str(m.get("content")) for m in (history or []) if m.get("role") == "user"
                      and isinstance(m.get("content"), str)]
     return any(PUBLISH_TASK_RX.search(t or "") for t in said)
+
+
+def _bezici_aplikace():
+    """Bundle ID běžících aplikací (s oknem v Docku) | None (není Mac)."""
+    if not D.IS_MAC:
+        return None
+    try:
+        from AppKit import NSWorkspace
+        return {str(a.bundleIdentifier() or "") for a in NSWorkspace.sharedWorkspace().runningApplications()
+                if a.activationPolicy() == 0 and a.bundleIdentifier()}
+    except Exception:
+        return None
+
+
+_NEZAVIRAT = {"com.google.Chrome", "com.apple.finder", "com.apple.Safari", "com.anthropic.claudefordesktop"}
+
+
+def _zavri_nove_aplikace(pred):
+    """Po kole tréninku: aplikace, které Tvor otevřel (před kolem neběžely), slušně ukončit – jako člověk,
+    který po sobě zavře, co už nepotřebuje.  Majitelovy aplikace (běžely už předtím) nechá být."""
+    po = _bezici_aplikace()
+    if pred is None or po is None:
+        return []
+    zavrene = []
+    for bid in sorted(po - pred - _NEZAVIRAT):
+        try:
+            subprocess.run(["/usr/bin/osascript", "-e", 'tell application id "%s" to quit' % bid],
+                           timeout=8, check=False, capture_output=True)
+            zavrene.append(bid)
+        except Exception:
+            pass
+    if zavrene:
+        dlog("[trénink] po kole zavřeno:", ", ".join(zavrene))
+    return zavrene
 
 
 MOJE_KARTA = [None]                                  # Tvorovo vlastní okno Chromu (pro snímek trenérovi)
@@ -6274,6 +6325,14 @@ class App:
         CA.STOP_STICKY.clear()                     # Stop/Esc během učení = konec celého učení, ne jen kola
 
         def beh(ukol):
+            pred_aplikace, t_start = _bezici_aplikace(), time.time()
+            try:
+                return _beh(ukol)
+            finally:
+                if float(D.OWNER_INPUT[0] or 0.0) < t_start:   # majitel mezitím nic neotevíral → jen Tvorovo
+                    _zavri_nove_aplikace(pred_aplikace)    # co si Tvor v kole otevřel a už nepotřebuje, zavře
+
+        def _beh(ukol):
             self._task_t0 = time.monotonic()
             r, duvod = None, "dokončeno"
             web = BEZ_MYSI_WEB and not mac_aplikace(ukol)

@@ -503,6 +503,22 @@ class Prohlizec:
         vzit = samotne or prazdna
         return self._karta(vzit, rect) if vzit else None
 
+    def zavri_ostatni(self, nechat):
+        """Tvorův vlastní Chrome: zavře všechny karty a okna kromě karty `nechat` (staré okno z minulého běhu,
+        karty otevřené odkazem target=_blank…).  Jen pro Tvorův profil, nikdy pro majitelův Chrome.  → kolik"""
+        if self.majitel:
+            return 0
+        n = 0
+        for t in self.stranky():
+            if t["targetId"] == nechat:
+                continue
+            try:
+                self.br.call("Target.closeTarget", {"targetId": t["targetId"]}, timeout=5)
+                n += 1
+            except CDPError:
+                pass
+        return n
+
     def zavri_duplikaty(self, domena, nechat, cesty=("/login", "/accounts/login")):
         """Staré okno s přihlášením na stejnou síť (jediná karta v okně, adresa přihlášení) zavře – klon má svoje.
         Jiná okna a karty majitele nechá být.  → kolik zavřel"""
