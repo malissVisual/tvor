@@ -106,6 +106,8 @@ class Trigon:
         dt = self._advance(geo)
         s, t = geo["size"], geo["t"]
         P = self.pal
+        f = _freak(self, geo, dt)                   # crazy moment: it blows apart into its four faces and spins
+        self.yaw += dt * 7.0 * f
         glow, core_c = P["glow"], P["core"]
         face = geo.get("face") or {}
         hap, conf, sleep = face.get("happy", 0.0), face.get("confused", 0.0), face.get("sleep", 0.0)
@@ -289,15 +291,21 @@ class Trigon:
             nl = math.sqrt(n[0] ** 2 + n[1] ** 2 + n[2] ** 2) or 1.0
             n = (n[0] / nl, n[1] / nl, n[2] / nl)
             shade = max(0.0, n[0] * L[0] + n[1] * L[1] + n[2] * L[2])
-            faces.append((cen[2], n[2] < 0, shade, [S[i] for i in f]))
+            pts = [S[i] for i in f]
+            if self.fz > 0.01:                                     # blown apart along the face normals
+                d = self.fz * 13.0 * s_(geo)
+                pts = [(x + n[0] * d, y - n[1] * d) for x, y in pts]
+            faces.append((cen[2], n[2] < 0, shade, pts))
         faces.sort(key=lambda q: -q[0])
         for _z, front, _sh, pts in faces:
             if not front:
                 ops.append(("poly", pts, _mix(P["dark"], P["light"], 0.25) + (0.62 * dim,)))
                 ops.append(("line", pts + [pts[0]], 1.0 * s_(geo), glow + (0.25 * dim,)))
-        cr_ = R * 0.72
+        fz = self.fz
+        cr_ = R * 0.72 * (1.0 + 0.6 * fz)
         ops.append(("radial_ellipse", cx, cy, cr_, cr_, 0.0,
-                    ((0.0, core_c + (_q(0.95 * dim),)), (0.35, glow + (_q(0.55 * dim),)), (1.0, glow + (0.0,)))))
+                    ((0.0, core_c + (_q(0.95 * dim),)), (0.35, glow + (_q(min(1.0, 0.55 * dim + 0.4 * fz)),)), (1.0, glow + (0.0,)))))
+        keep(cx, cy, cr_)
         self._eye(ops, geo, cx, cy, hap, conf, sleep)
         for _z, front, shade, pts in faces:
             if front:
@@ -307,7 +315,7 @@ class Trigon:
                 if shade > 0.55:
                     ops.append(("line", [pts[0], pts[1]], 1.0 * s_(geo), (1.0, 1.0, 1.0, (shade - 0.55) * 0.9 * dim)))
         for p in S:
-            keep(p[0], p[1], 4 * s_(geo))
+            keep(p[0], p[1], 4 * s_(geo) + self.fz * 14.0 * s_(geo))
 
     def _eye(self, ops, geo, cx, cy, hap, conf, sleep):
         s = geo["size"]
@@ -685,6 +693,8 @@ class Spider:
         reach = geo.get("leg_reach") or [230 * s] * len(legs)
         dt = 1.0 if self.t is None else max(0.0, min(0.1, t - self.t))
         self.t = t
+        fz = _freak(self, geo, 0.0 if dt >= 1.0 else dt)           # crazy moment: hackles up, eyes blaze, rings of light
+        hair_k = 1.0 + 0.7 * fz
         ease = 1.0 - math.exp(-dt / 0.08) if len(self.poles) == len(legs) else 1.0
         paths, poles = [], []
         for i, (H, K, _F) in enumerate(legs):
@@ -772,7 +782,7 @@ class Spider:
                 fn = (lambda u, v: col_b if math.sin((u + 0.2) * 7.0) > 0.45 else col_a)
             else:
                 fn = (lambda u, v: col_b if (abs(u * 13.0 + v * 5.0) % 3.0) < 0.35 else col_a)
-            self._hairs(ops, ax_, ay_, arx, ary, ang, fwd, s, fn, length=Bd["hair"])
+            self._hairs(ops, ax_, ay_, arx, ary, ang, fwd, s, fn, length=Bd["hair"] * hair_k)
         self._spec(ops, ax_, ay_, arx, ary, ang, P["gloss"])
         # cephalothorax over the hips
         cpts = self._blob(ops, cx + fwd[0] * rx0 * 0.08, cy + fwd[1] * rx0 * 0.08, crx, cry, ang, a, P["gloss"], 0.32 if glass else 1.0, wob)
@@ -783,11 +793,16 @@ class Spider:
         if Bd["hair"] > 0:
             col_a, col_b = _mix(a, (0.5, 0.5, 0.5), 0.15) + (0.9,), b + (0.85,)
             fn = (lambda u, v: col_b if (kind == "jumper" and u > 0.35) else col_a)
-            self._hairs(ops, ccx, ccy, crx, cry, ang, fwd, s, fn, n_rim=40, length=Bd["hair"] * 0.8)
+            self._hairs(ops, ccx, ccy, crx, cry, ang, fwd, s, fn, n_rim=40, length=Bd["hair"] * 0.8 * hair_k)
         self._spec(ops, ccx, ccy, crx, cry, ang, P["gloss"])
         keep(ccx, ccy, max(crx, cry) * 1.3)
         # ---- face
         self._face(ops, geo, ccx, ccy, crx, cry, ang, s, keep)
+        if fz > 0.02:
+            ex, ey = ccx + fwd[0] * crx * 0.55, ccy + fwd[1] * crx * 0.55
+            ops.append(("radial_ellipse", ex, ey, crx * 1.1, crx * 1.1, 0.0, ((0.0, glow + (_q(0.7 * fz),)), (1.0, glow + (0.0,)))))
+            keep(ex, ey, crx * 1.1)
+            _rage_ops(ops, ax_, ay_, max(arx, ary) * 1.2, glow, fz, t, s, keep)
         # ---- legs that reach over the body (scratching itself)
         for i, pts in enumerate(paths):
             if tds[i].get("over"):
@@ -897,6 +912,7 @@ class Mask:
         self.lean = 0.0
         self.t = None
         self.fx = HandFX("drops")
+        self.cracks = _crack_paths(17, 6, 0.0, -0.12, 0.92)
 
     def __call__(self, geo):
         s, t = geo["size"], geo["t"]
@@ -926,7 +942,8 @@ class Mask:
         dt = 0.0 if self.t is None else max(0.0, min(0.1, t - self.t))
         self.t = t
         self.lean += (vdx * st * 0.9 - self.lean) * min(1.0, dt * 6.0)
-        tilt = self.lean + 0.08 * hap * math.sin(t * 10.0) + 0.22 * conf
+        fz = _freak(self, geo, dt)                                 # crazy moment: it shakes, cracks of light run over it
+        tilt = self.lean + 0.08 * hap * math.sin(t * 10.0) + 0.22 * conf + 0.07 * fz * math.sin(t * 33.0)
         # the slip: now and then the mask slides aside and shows what is under it
         ph = t % SLIP_EVERY
         slip = (math.sin(math.pi * ph / SLIP_FOR) ** 2 if ph < SLIP_FOR else 0.0) * (1.0 - sleep)
@@ -1039,7 +1056,13 @@ class Mask:
         ops.append(("radial_ellipse", gx, gy, 0.42 * W, 0.20 * H, tilt + srot - 0.5,
                     ((0.0, (1.0, 1.0, 1.0, 0.75 if not night else 0.35)), (1.0, (1.0, 1.0, 1.0, 0.0)))))
         ops.append(("ellipse", gx - 1.5 * s, gy - 0.5 * s, 4.5 * s, 1.8 * s, tilt + srot - 0.5, (1.0, 1.0, 1.0, 0.9)))
-        # tendrils busy on top of the core stay on top of the mask too
+        if fz > 0.02:                                              # ... and the eye holes burn
+            red = P["under"]
+            _crack_ops(ops, self.cracks, lambda u, v: M(u * W, v * H), min(1.0, fz * 1.6), red, s, fz)
+            for sd in (-1, 1):
+                ex, ey = M(sd * 0.38 * W, -0.12 * H)
+                ops.append(("radial_ellipse", ex, ey, 0.42 * W, 0.30 * H, tilt, ((0.0, (1.0, 1.0, 1.0, _q(0.9 * fz))), (0.3, red + (_q(0.85 * fz),)), (1.0, red + (0.0,)))))
+                keep(ex, ey, 0.42 * W)
         for td in geo["tendrils"]:
             if td.get("over"):
                 sc._tendril_ops(ops, td, s, t, lx, ly)
@@ -1064,6 +1087,93 @@ class Mask:
 
 def _clamp(v, a, b):
     return a if v < a else b if v > b else v
+
+
+def _sstep(x):
+    x = _clamp(x, 0.0, 1.0)
+    return x * x * (3.0 - 2.0 * x)
+
+
+# The crazy moment ("blázen"): every skin has one of its own - the yellow ball tears its smile
+# open into a mouth full of teeth, the eclipse opens an eye, the cube robot flies apart into eight
+# blocks...  It comes when a task is done (the face turns happy) and now and then on its own when
+# the creature idles.  A few seconds, eased in and out; nothing else of the skin changes.
+FREAK_LEN = 3.4                # s
+FREAK_GAP = (22.0, 38.0)       # s between the ones it does on its own
+FREAK_FIRST = (8.0, 14.0)      # s after it appears
+
+
+def _freak(obj, geo, dt):
+    """0..1, how far into its crazy moment the skin is; keeps its state on obj (fz_*).
+    obj.fz_u is the time into the moment (None outside it)."""
+    t = geo["t"]
+    face = geo.get("face") or {}
+    hap, sleep = face.get("happy", 0.0), face.get("sleep", 0.0)
+    if getattr(obj, "fz_next", None) is None or t < obj.fz_last:  # first frame, or a new sim clock
+        obj.fz_rng = _rng(sum(map(ord, getattr(obj, "name", "") or "")) + 7)
+        obj.fz_next = t + FREAK_FIRST[0] + (FREAK_FIRST[1] - FREAK_FIRST[0]) * obj.fz_rng()
+        obj.fz_u, obj.fz_hap = None, hap
+    obj.fz_last = t
+    if obj.fz_u is None:
+        busy = any(td.get("work", 0.0) > 0.02 for td in geo["tendrils"])
+        if (hap > 0.5 and obj.fz_hap <= 0.5) or (t >= obj.fz_next and not busy and sleep < 0.3):
+            obj.fz_u = 0.0
+            obj.fz_next = t + FREAK_GAP[0] + (FREAK_GAP[1] - FREAK_GAP[0]) * obj.fz_rng()
+        elif t >= obj.fz_next:
+            obj.fz_next = t + 4.0                                  # busy or asleep: a bit later
+    else:
+        obj.fz_u += dt
+        if obj.fz_u >= FREAK_LEN:
+            obj.fz_u = None
+    obj.fz_hap = hap
+    u = obj.fz_u
+    obj.fz = 0.0 if u is None else _sstep(u / 0.45) * _sstep((FREAK_LEN - u) / 0.9)
+    return obj.fz
+
+
+def _crack_paths(seed, n, x0=0.0, y0=0.0, reach=1.0):
+    """n jagged cracks running out from (x0, y0) in unit coordinates (radius ~reach)."""
+    r = _rng(seed)
+    paths = []
+    for i in range(n):
+        a = TAU * (i + 0.6 * r()) / n
+        pts = [(x0, y0)]
+        for j in range(1, 7):
+            a2 = a + 0.45 * (r() - 0.5)
+            rr = reach * (j / 6) * (0.9 + 0.2 * r())
+            u, v = x0 + math.cos(a2) * rr, y0 + math.sin(a2) * rr
+            k = math.hypot(u, v)
+            if k > reach:
+                u, v = u * reach / k, v * reach / k
+            pts.append((u, v))
+        paths.append(pts)
+    return paths
+
+
+def _crack_ops(ops, paths, to_xy, p, col, s, a):
+    """The cracks grown to p (0..1): a dark split with light coming through it."""
+    for pts in paths:
+        m = p * (len(pts) - 1)
+        j = int(m)
+        seg = pts[:j + 1]
+        if j < len(pts) - 1 and m > j:
+            (u0, v0), (u1, v1) = pts[j], pts[j + 1]
+            seg = seg + [(u0 + (u1 - u0) * (m - j), v0 + (v1 - v0) * (m - j))]
+        if len(seg) < 2:
+            continue
+        xy = [to_xy(u, v) for u, v in seg]
+        ops.append(("line", xy, 4.0 * s, col + (_q(0.3 * a),)))
+        ops.append(("line", xy, 2.0 * s, (0.0, 0.0, 0.0, _q(0.75 * a))))
+        ops.append(("line", xy, 1.0 * s, _mix(col, (1.0, 1.0, 1.0), 0.45) + (_q(a),)))
+
+
+def _rage_ops(ops, x, y, r, col, f, t, s, keep):
+    """Rings of light pulsing out of a raging creature."""
+    for q in range(3):
+        pr = (t * 1.7 + q / 3) % 1.0
+        rr = r + 48 * s * pr
+        ops.append(("ring", x, y, rr, (3.0 - 1.8 * pr) * s, col + (_q(0.8 * f * (1 - pr)),)))
+    keep(x, y, r + 50 * s)
 
 
 # ============================================================= hands & fx ==
@@ -1275,16 +1385,31 @@ class Liquid:
 
     def __init__(self):
         self.fx = HandFX("drops")
+        self.t = None
+        self.cracks = _crack_paths(11, 7, 0.0, 0.0, 0.85)
 
     def __call__(self, geo):
         ops = sc.paint_ops(geo)
-        s = geo["size"]
+        s, t = geo["size"], geo["t"]
         xs, ys = [], []
 
         def keep(px, py, r=0.0):
             xs.extend((px - r, px + r))
             ys.extend((py - r, py + r))
         rim = sc.PALETTE["ripple"]
+        dt = 0.0 if self.t is None else _clamp(t - self.t, 0.0, 0.1)
+        self.t = t
+        f = _freak(self, geo, dt)                                  # crazy moment: the ink boils with light
+        if f > 0.02:
+            ce = geo["core_ellipse"]
+            ca, sa = math.cos(ce["angle"]), math.sin(ce["angle"])
+            rx, ry = ce["rx"], ce["ry"]
+            _crack_ops(ops, self.cracks, lambda u, v: (ce["x"] + u * rx * ca - v * ry * sa, ce["y"] + u * rx * sa + v * ry * ca),
+                       min(1.0, f * 1.6), rim, s, f)
+            for (ex, ey, er, _k) in geo.get("eyes") or ():
+                ops.append(("radial_ellipse", ex, ey, er * 3.2, er * 3.2, 0.0, ((0.0, (1.0, 1.0, 1.0, _q(0.95 * f))), (0.3, rim + (_q(0.8 * f),)), (1.0, rim + (0.0,)))))
+                keep(ex, ey, er * 3.2)
+            _rage_ops(ops, ce["x"], ce["y"], max(rx, ry) * 1.1, rim, f, t, s, keep)
         for td in geo["tendrils"]:
             a = min(1.0, td.get("work", 0.0) * 1.4)
             if a > 0.03:
@@ -1325,6 +1450,7 @@ class _Aura:
             self.dist += d
         self.t, self.px, self.py, self.dt = t, x, y, dt
         self.ops, self.xs, self.ys = [], [], []
+        _freak(self, geo, dt)
         return self.ops
 
     def keep(self, px, py, r=0.0):
@@ -1431,6 +1557,9 @@ class Sunny(_Aura):
         sy = (1.0 - 0.14 * contact) * (1.0 - 0.07 * sleep)
         sx = 1.0 + 0.10 * contact + 0.04 * sleep
         bx, by = cx, cy - hop * 0.9 + R * (1 - sy)
+        f = self.fz                                                # crazy moment: it trembles and tears its smile open
+        bx += math.sin(t * 47.0) * 0.9 * s * f
+        by += math.sin(t * 53.0 + 1.0) * 0.6 * s * f
         z = R + hop
         ground_ops(ops, geo, P["glow"], self.keep)
         self.shadow(cx + SV[0] * z, cy + SV[1] * z, R * 1.15 * (1 + hop / (90 * s)), R * 1.0 * (1 + hop / (90 * s)), 0.0,
@@ -1471,16 +1600,20 @@ class Sunny(_Aura):
         p = t % SMILE_EVERY
         grin = (math.sin(math.pi * (p - 6.0) / 3.0) if 6.0 < p < 9.0 else 0.0) * (1 - sleep) * (1 - conf)
         for sd in (-1, 1):
-            ex, ey = fx + sd * 8.6 * s * sx, fy - 5.5 * s
-            k = blink * ((1.0 - 0.45 * conf) if sd < 0 else 1.0) * (1.0 - 0.25 * hap)
-            ry = 7.4 * s * max(0.08, k)
+            ex, ey = fx + sd * 8.6 * s * sx * (1.0 + 0.12 * f), fy - 5.5 * s - 1.5 * s * f
+            k = blink * ((1.0 - 0.45 * conf) if sd < 0 else 1.0) * (1.0 - 0.25 * hap * (1 - f))
+            ry = 7.4 * s * max(0.08, k) * (1.0 - 0.3 * f)
             if P["emit"]:
                 ops.append(("radial_ellipse", ex, ey, 9 * s, 12 * s, 0.0, ((0.0, P["glow"] + (_q(0.5 * (1 - sleep)),)), (1.0, P["glow"] + (0.0,)))))
-            ops.append(("ellipse", ex, ey, 3.3 * s, ry, 0.0, fc + (1.0,)))
+            ops.append(("ellipse", ex, ey, 3.3 * s * (1.0 - 0.45 * f), ry, 0.0, fc + (1.0,)))
             if k > 0.4 and not P["emit"]:
-                ops.append(("circle", ex - 1.0 * s, ey - ry * 0.45, 0.9 * s, (1.0, 1.0, 1.0, 0.75)))
+                ops.append(("circle", ex - 1.0 * s * (1 - f), ey - ry * 0.45 * (1 - f), 0.9 * s,
+                            _mix((1.0, 1.0, 1.0), (1.0, 0.12, 0.08), f) + (_q(0.75 + 0.25 * f),)))
         w = 11.0 * s * (1.0 + 0.55 * grin + 0.25 * hap)
         cv = 3.8 * s * (1.0 + 0.9 * grin + 0.6 * hap) * (1.0 - 1.1 * conf)
+        if f > 0.04:
+            self.gape(fx, fy, 11.0 * s * (1.0 + 0.25 * hap) * (1.0 + 0.9 * f), 15.0 * s * f, cv * 0.6, f, s)
+            return self.finish(geo, P["glow"])
         top, bot = [], []
         for j in range(21):
             u = -1.0 + 2.0 * j / 20
@@ -1493,6 +1626,43 @@ class Sunny(_Aura):
         if P["emit"]:
             ops.append(("line", top, 3.0 * s, P["glow"] + (0.25,)))
         return self.finish(geo, P["glow"])
+
+    def gape(self, fx, fy, mw, gape, cv, f, s):
+        """The smile torn open: a dark mouth from cheek to cheek with two rows of sharp teeth."""
+        ops, P = self.ops, self.P
+        fc = P["face"]
+
+        def lip(u):
+            x = fx + u * mw
+            yt = fy + 7.0 * s + cv * (1.0 - u * u) - 6.0 * s * f * u ** 4
+            return x, yt, yt + gape * max(0.0, 1.0 - u * u) ** 0.8
+        top, bot = [], []
+        for j in range(25):
+            x, yt, yb = lip(-1.0 + 2.0 * j / 24)
+            top.append((x, yt))
+            bot.append((x, yb))
+        mouth = top + bot[::-1]
+        ops.append(("poly", mouth, ((0.16, 0.0, 0.02) if not P["emit"] else (0.0, 0.0, 0.0)) + (1.0,)))
+        throat = P["glow"] if P["emit"] else (0.62, 0.04, 0.07)
+        _x, yt, yb = lip(0.0)
+        ops.append(("radial_ellipse", fx, yt + (yb - yt) * 0.62, mw * 0.55, (yb - yt) * 0.42 + 0.5 * s, 0.0,
+                    ((0.0, throat + (_q((0.4 if P["emit"] else 0.75) * f),)), (1.0, throat + (0.0,)))))
+        teeth = []
+        n = 9
+        for i in range(n):                                         # upper row, then the lower one between them
+            for (u0, row) in ((-0.88 + 1.76 * i / n, 0), (-0.88 + 1.76 * (i + 0.5) / n, 1)):
+                if row and i == n - 1:
+                    continue
+                u1, um = u0 + 1.76 / n, u0 + 0.88 / n
+                xa, ta, ba = lip(u0)
+                xb, tb, bb_ = lip(u1)
+                xm, tm, bm = lip(um)
+                L = min(5.5 * s, 0.46 * (bm - tm))
+                teeth.append([(xa, ta), (xb, tb), (xm, tm + L)] if not row else [(xa, ba), (xb, bb_), (xm, bm - L)])
+        tooth = fc if P["emit"] else (0.98, 0.96, 0.88)
+        ops.append(("polys", teeth, tooth + (1.0,)))
+        ops.append(("line", mouth + mouth[:1], 1.5 * s, fc + (1.0,)))
+        self.keep(fx, yb, mw + 2 * s)
 
 
 def _bez2(p0, p1, p2, n=16):
@@ -1580,18 +1750,29 @@ class Ophan(_Aura):
         eyes = geo.get("eyes") or []
         blink = min(1.0, eyes[0][3]) if eyes else 1.0
         look = geo.get("look", (0.0, 0.0))
+        f = self.fz                                                # crazy moment: it wakes up - the rings fly open and
+        look = (look[0] * (1 - f), look[1] * (1 - f))              # spin up, every eye stares straight at you
         ground_ops(ops, geo, P["glow"], self.keep)
         self.shadow(ce["x"] + SV[0] * lev * 2, ce["y"] + SV[1] * lev * 2, 44 * s, 36 * s, 0.0, 0.22)
         # aura
         ops.append(("radial_ellipse", cx, cy, 70 * s, 70 * s, 0.0,
-                    ((0.0, P["glow"] + (_q(0.35 + 0.2 * hap),)), (0.45, P["glow"] + (_q(0.12),)), (1.0, P["glow"] + (0.0,)))))
+                    ((0.0, P["glow"] + (_q(0.35 + 0.2 * hap + 0.3 * f),)), (0.45, P["glow"] + (_q(0.12 + 0.15 * f),)), (1.0, P["glow"] + (0.0,)))))
         self.keep(cx, cy, 70 * s)
+        if f > 0.02:                                               # spokes of light turning behind the rings
+            spokes = []
+            for m in range(16):
+                a = t * 0.9 + m * TAU / 16
+                L = (40 + 46 * f) * s * (0.75 + 0.25 * math.sin(t * 5 + m * 1.7))
+                spokes.append([(cx + math.cos(a - 0.05) * 12 * s, cy + math.sin(a - 0.05) * 12 * s), (cx + math.cos(a) * L, cy + math.sin(a) * L),
+                               (cx + math.cos(a + 0.05) * 12 * s, cy + math.sin(a + 0.05) * 12 * s)])
+            ops.append(("polys", spokes, _mix(P["glow"], (1.0, 1.0, 1.0), 0.4) + (_q(0.35 * f),)))
+            self.keep(cx, cy, 88 * s)
         busy = geo.get("glow", 0.5)
-        rate = (0.5 + 1.8 * busy + 1.2 * hap) * (1 - 0.8 * sleep) * (1 + 0.8 * conf * math.sin(t * 7))
+        rate = (0.5 + 1.8 * busy + 1.2 * hap) * (1 - 0.8 * sleep) * (1 + 0.8 * conf * math.sin(t * 7)) * (1 + 5.0 * f)
         back, front = [], []
         for k, (rr, sp, (tilt, yaw)) in enumerate(OPHAN_RINGS):
             self.spin[k] += sp * rate * self.dt
-            R = rr * s
+            R = rr * s * (1.0 + 0.24 * f * (1.0 + 0.3 * k))
             a1 = tilt + 0.35 * math.sin(t * 0.37 + k)                # ring plane: tilted, slowly precessing
             a2 = yaw + t * 0.21 * (1 if k % 2 else -1)
             u = (math.cos(a2), math.sin(a2), 0.0)
@@ -1640,7 +1821,8 @@ class Ophan(_Aura):
         g = P["glow"]
         ops.append(("radial_ellipse", cx, cy, 22 * s, 22 * s, 0.0,
                     ((0.0, (1.0, 1.0, 1.0, 1.0)), (0.35, _mix(g, (1.0, 1.0, 1.0), 0.5) + (1.0,)), (0.7, g + (0.85,)), (1.0, g + (0.0,)))))
-        _eye(ops, cx, cy, 11 * s, blink * (1 - sleep) * (1 + 0.15 * hap), look, P["iris"], squash=1.1)
+        _eye(ops, cx, cy, 11 * s * (1 + 0.3 * f), blink * (1 - sleep) * (1 + 0.15 * hap), look,
+             _mix(P["iris"], (0.9, 0.05, 0.05), 0.85 * f), squash=1.1 + 0.25 * f)
         draw(front, True)
         for i, td, a in self.working(geo):                         # beams of sight
             tx, ty = td["tip"]
@@ -1696,11 +1878,13 @@ class Singularity(_Aura):
         self.flare = max(0.0, self.flare - self.dt * 0.9)
         bright = (0.75 + 0.25 * geo.get("glow", 0.5) + 0.8 * self.flare) * (1 - 0.6 * sleep)
         bright *= 1.0 - 0.35 * conf * (0.5 + 0.5 * math.sin(t * 23))
-        self.rot += self.dt * (1.2 + 1.5 * geo.get("glow", 0.5))
+        f = self.fz                                                # crazy moment: the disk spins up, jets fire from the poles
+        bright *= 1.0 + 0.5 * f
+        self.rot += self.dt * (1.2 + 1.5 * geo.get("glow", 0.5)) * (1.0 + 3.0 * f)
         d, g = P["disk"], P["glow"]
         ground_ops(ops, geo, g, self.keep)
         self.shadow(ce["x"] + SV[0] * lev * 2, ce["y"] + SV[1] * lev * 2, 40 * s, 30 * s, 0.0, 0.25)
-        Rh = 19 * s
+        Rh = 19 * s * (1.0 + 0.12 * f)
         ops.append(("radial_ellipse", cx, cy, 78 * s, 60 * s, 0.0,
                     ((0.0, g + (_q(0.30 * bright),)), (0.5, g + (_q(0.10 * bright),)), (1.0, g + (0.0,)))))
         self.keep(cx, cy, 80 * s)
@@ -1762,6 +1946,20 @@ class Singularity(_Aura):
                         ops.append(("line", arc, 2.2 * s, _mix(d, (1.0, 1.0, 1.0), 0.5) + (_q(a),)))
             self.keep(cx, cy, 60 * s)
         disk(False)
+        if f > 0.02:
+            hot = _mix(d, (1.0, 1.0, 1.0), 0.7)
+            for sd, lk in ((-1, 1.0), (1, 0.7)):
+                L = (30 + 80 * f) * s * lk
+                axis = [(cx + math.sin(t * 1.3 + u * 2.0) * 2.5 * s * u, cy + sd * (Rh * 0.5 + L * u)) for u in [j / 14 for j in range(15)]]
+                ops.append(("polys", [_ribbon(axis, 12 * s, 28 * s, 0.14, t * 14)], g + (_q(0.18 * f),)))
+                ops.append(("polys", [_ribbon(axis, 6 * s, 10 * s, 0.22, t * 19 + sd)], d + (_q(0.5 * f),)))
+                ops.append(("line", axis, 2.2 * s, (1.0, 1.0, 1.0, _q(0.9 * f))))
+                for q in range(4):                                 # knots of plasma racing out
+                    u = (t * 1.6 + q / 4) % 1.0
+                    x, y = axis[int(u * 14)]
+                    ops.append(("circle", x, y, (3.4 - 1.8 * u) * s, hot + (_q(f * (1 - 0.7 * u)),)))
+                self.keep(cx, cy + sd * (Rh * 0.5 + L), 16 * s)
+                self.keep(cx, cy + sd * Rh * 0.5, 16 * s)
         lens = [(cx + 25 * s * math.cos(th), cy - 4 * s + 22 * s * math.sin(th)) for th in [math.pi + math.pi * j / 30 for j in range(31)]]
         ops.append(("line", lens, 5 * s, d + (_q(0.55 * bright),)))
         ops.append(("ring", cx, cy, Rh + 2.4 * s, 2.6 * s, _mix(d, (1.0, 1.0, 1.0), 0.55) + (_q(0.95 * bright),)))
@@ -1801,7 +1999,9 @@ class Eclipse(_Aura):
         cx, cy = ce["x"], ce["y"] - lev
         R = 24 * s
         co = _mix(P["corona"], (1.0, 0.18, 0.08), 0.75 * conf)
-        k = (0.8 + 0.25 * geo.get("glow", 0.5) + 0.3 * hap) * (1 - 0.55 * sleep)
+        f = self.fz                                                # crazy moment: the corona bursts out and turns,
+        self.whirl = getattr(self, "whirl", 0.0) + self.dt * 1.4 * f   # the black disc opens one huge eye
+        k = (0.8 + 0.25 * geo.get("glow", 0.5) + 0.3 * hap + 0.35 * f) * (1 - 0.55 * sleep)
         ground_ops(ops, geo, P["glow"], self.keep)
         self.shadow(ce["x"] + SV[0] * lev * 2, ce["y"] + SV[1] * lev * 2, 36 * s, 30 * s, 0.0, 0.25)
         ops.append(("radial_ellipse", cx, cy, R * 3.2, R * 3.2, 0.0,
@@ -1809,7 +2009,8 @@ class Eclipse(_Aura):
         self.keep(cx, cy, R * 3.3)
         tris = []
         for (th, ph, ln) in self.rays:                             # streamers, flickering
-            L = R * (0.55 + 0.9 * ln * (0.6 + 0.4 * math.sin(t * 1.7 + ph))) * k
+            L = R * (0.55 + 0.9 * ln * (0.6 + 0.4 * math.sin(t * 1.7 + ph))) * k * (1.0 + 1.2 * f * (0.6 + 0.4 * math.sin(t * 9 + ph)))
+            th += self.whirl
             c, sn = math.cos(th), math.sin(th)
             w = 0.12
             tris.append([(cx + R * 0.95 * math.cos(th - w), cy + R * 0.95 * math.sin(th - w)),
@@ -1841,15 +2042,30 @@ class Eclipse(_Aura):
         ops.append(("circle", cx, cy, R + 1.2 * s, _mix(co, (1.0, 1.0, 1.0), 0.6) + (_q(0.9 * k),)))
         ops.append(("circle", cx, cy, R, (0.0, 0.0, 0.0, 1.0)))
         ops.append(("radial_ellipse", cx - 6 * s, cy - 7 * s, R * 0.7, R * 0.5, -0.6, ((0.0, (1.0, 1.0, 1.0, 0.06)), (1.0, (1.0, 1.0, 1.0, 0.0)))))
+        self.keep(cx, cy, R * 3.3 * (1.0 + 0.9 * f))
         # the diamond: where it looks, gliding round the rim
         lu, lv = geo.get("look", (0.0, 0.0))
+        if f > 0.02:
+            eyes_ = geo.get("eyes") or []
+            ok = f * (min(1.0, eyes_[0][3]) if eyes_ else 1.0)
+            ew, eh = R * 0.88, R * 0.52 * ok
+            up_ = [(cx + u * ew, cy - eh * (1 - u * u) ** 0.9) for u in [-1.0 + j / 10 for j in range(21)]]
+            lo_ = [(cx + u * ew, cy + eh * (1 - u * u) ** 0.9) for u in [1.0 - j / 10 for j in range(21)]]
+            alm = up_ + lo_
+            ix, iy = cx + lu * 5 * s, cy + lv * 2.5 * s * ok
+            ops.append(("radial", alm, (ix, iy, 0.0), (ix, iy, ew),
+                        ((0.0, (1.0, 1.0, 1.0, 1.0)), (0.22, _mix(co, (1.0, 1.0, 1.0), 0.5) + (1.0,)), (0.55, P["plasma"] + (1.0,)),
+                         (1.0, _mix(P["plasma"], (0.0, 0.0, 0.0), 0.6) + (1.0,)))))
+            ops.append(("ellipse", ix, iy, 2.4 * s, eh * 0.9, 0.0, (0.0, 0.0, 0.0, 1.0)))
+            ops.append(("circle", ix - 4 * s, iy - eh * 0.35, 1.4 * s, (1.0, 1.0, 1.0, _q(0.9 * ok))))
+            ops.append(("line", alm + alm[:1], 1.2 * s, _mix(co, (1.0, 1.0, 1.0), 0.6) + (_q(f),)))
         want = math.atan2(lv, lu) if (lu * lu + lv * lv) > 0.01 else -2.3
         if self.dia is None:
             self.dia = want
         self.dia += math.atan2(math.sin(want - self.dia), math.cos(want - self.dia)) * min(1.0, self.dt * 3.0)
         eyes = geo.get("eyes") or []
         blink = min(1.0, eyes[0][3]) if eyes else 1.0
-        dk = blink * (1 - sleep)
+        dk = blink * (1 - sleep) * (1 - f)
         if dk > 0.05:
             dx, dy = cx + (R + 0.5 * s) * math.cos(self.dia), cy + (R + 0.5 * s) * math.sin(self.dia)
             ops.append(("radial_ellipse", dx, dy, 14 * s, 14 * s, 0.0, ((0.0, (1.0, 1.0, 1.0, _q(0.9 * dk))), (1.0, co + (0.0,)))))
@@ -1929,14 +2145,40 @@ class Obelisk(_Aura):
             y -= h
         yb, yt = y, y - OB_SHAFT_H * s
         w0, w1 = OB_W0 * s, OB_W1 * s
-        faces(gx - w0 / 2, gx + w0 / 2, gx + w0 * 0.14, yb, yt, gx - w1 / 2, gx + w1 / 2, gx + w1 * 0.14)
+        # crazy moment: the shaft unlocks into three blocks that float apart on seams of light,
+        # every glyph burns and the gold tip lifts off and spins
+        f = self.fz
+        gap = 9 * s * f
+
+        def off(v):                                                # where a point v (0..1 up the shaft) has floated to
+            k = min(2, int(v * 3)) if f > 0.02 else 0
+            return math.sin(t * 2.6 + k * 2.0) * 1.4 * s * f * k, -k * gap
+        if f > 0.02:
+            for k in range(3):
+                v0, v1 = k / 3, (k + 1) / 3
+                dx, dy = off(v0 + 0.01)
+                ya, yz = yb - v0 * OB_SHAFT_H * s + dy, yb - v1 * OB_SHAFT_H * s + dy
+                wa, wz = w0 + (w1 - w0) * v0, w0 + (w1 - w0) * v1
+                xc = gx + dx
+                faces(xc - wa / 2, xc + wa / 2, xc + wa * 0.14, ya, yz, xc - wz / 2, xc + wz / 2, xc + wz * 0.14)
+                ops.append(("poly", [(xc - wz / 2, yz), (xc + wz / 2, yz), (xc + wz / 2 - 1.5 * s, yz - 1.5 * s), (xc - wz / 2 + 1.5 * s, yz - 1.5 * s)],
+                            _mix(st, hi, 0.7) + (1.0,)))
+            for k in (1, 2):                                       # the seams
+                v = k / 3
+                ys = yb - v * OB_SHAFT_H * s - (k - 0.5) * gap
+                wv = w0 + (w1 - w0) * v
+                ops.append(("radial_ellipse", gx, ys, wv * 1.1, gap * 0.9 + 2 * s, 0.0, ((0.0, g + (_q(0.85 * f),)), (1.0, g + (0.0,)))))
+                ops.append(("line", [(gx - wv * 0.45, ys), (gx + wv * 0.45, ys)], 1.4 * s, _mix(g, (1.0, 1.0, 1.0), 0.6) + (_q(f),)))
+        else:
+            faces(gx - w0 / 2, gx + w0 / 2, gx + w0 * 0.14, yb, yt, gx - w1 / 2, gx + w1 / 2, gx + w1 * 0.14)
         # glyphs lighting up in turn (all at once when happy), and the eye near the top
         busy = geo.get("glow", 0.5)
         for k, (u, v) in enumerate(OB_GLYPHS):
             ph = (t * (0.8 + 2.5 * busy) - k * 0.55) % 4.4
-            a = max(hap, max(0.0, 1.0 - abs(ph - 0.5) * 1.6)) * (1 - 0.7 * sleep)
-            px = gx + u * (w0 + (w1 - w0) * v)
-            py = yb - v * OB_SHAFT_H * s
+            a = max(hap, f, max(0.0, 1.0 - abs(ph - 0.5) * 1.6)) * (1 - 0.7 * sleep)
+            dx, dy = off(v)
+            px = gx + u * (w0 + (w1 - w0) * v) + dx
+            py = yb - v * OB_SHAFT_H * s + dy
             col = g + (_q(0.25 + 0.75 * a),) if a > 0.02 else _mix(st, (1.0, 1.0, 1.0), 0.15) + (0.6,)
             m = 2.6 * s
             if k % 3 == 0:
@@ -1949,7 +2191,8 @@ class Obelisk(_Aura):
                 ops.append(("radial_ellipse", px, py, 7 * s, 7 * s, 0.0, ((0.0, g + (_q(0.4 * a),)), (1.0, g + (0.0,)))))
         eyes = geo.get("eyes") or []
         blink = min(1.0, eyes[0][3]) if eyes else 1.0
-        ex, ey = gx - 1 * s, yt + 16 * s
+        dx, dy = off(1.0)
+        ex, ey = gx - 1 * s + dx, yt + 16 * s + dy
         tri = [(ex, ey - 9 * s), (ex + 8 * s, ey + 5 * s), (ex - 8 * s, ey + 5 * s)]
         ops.append(("line", tri + [tri[0]], 1.2 * s, g + (_q(0.8 - 0.5 * sleep),)))
         lu, lv = geo.get("look", (0.0, 0.0))
@@ -1959,17 +2202,22 @@ class Obelisk(_Aura):
             ops.append(("circle", ex + lu * 1.6 * s, ey + 1 * s + lv * 0.8 * s * ok, 1.5 * s * min(1.0, ok * 1.5), (0.0, 0.0, 0.0, 1.0)))
         else:
             ops.append(("line", [(ex - 4 * s, ey + 1 * s), (ex + 4 * s, ey + 1 * s)], 1.0 * s, g + (0.7,)))
-        # the gold pyramidion
-        tip = (gx, yt - OB_TIP_H * s)
+        # the gold pyramidion (lifted off and spinning in the crazy moment)
+        px_, yt = gx + dx, yt + dy - 7 * s * f
+        tip = (px_, yt - OB_TIP_H * s)
         tc = P["tip"]
-        ops.append(("poly", [(gx - w1 / 2, yt), (gx + w1 * 0.14, yt), tip], _mix(tc, (1.0, 1.0, 1.0), 0.35) + (1.0,)))
-        ops.append(("poly", [(gx + w1 * 0.14, yt), (gx + w1 / 2, yt), tip], _mix(tc, (0.0, 0.0, 0.0), 0.4) + (1.0,)))
+        xm = px_ + w1 * (0.14 * (1 - f) + 0.42 * math.sin(t * 7.0) * f)
+        ops.append(("poly", [(px_ - w1 / 2, yt), (xm, yt), tip], _mix(tc, (1.0, 1.0, 1.0), 0.35) + (1.0,)))
+        ops.append(("poly", [(xm, yt), (px_ + w1 / 2, yt), tip], _mix(tc, (0.0, 0.0, 0.0), 0.4) + (1.0,)))
+        if f > 0.02:
+            ops.append(("line", [(px_ - w1 / 2, yt), (px_ + w1 / 2, yt)], 1.2 * s, _mix(tc, (1.0, 1.0, 1.0), 0.6) + (_q(f),)))
         ops.append(("unclip",))
         self.keep(gx, gy - H / 2, max(H / 2 + 10 * s, 40 * s))
         if tip[1] < gy:
-            ops.append(("radial_ellipse", tip[0], tip[1], 16 * s, 16 * s, 0.0,
-                        ((0.0, tc + (_q(0.55 + 0.3 * hap + 0.3 * busy),)), (1.0, tc + (0.0,)))))
-            self.keep(tip[0], tip[1], 16 * s)
+            rg = 16 * s * (1 + 0.8 * f)
+            ops.append(("radial_ellipse", tip[0], tip[1], rg, rg, 0.0,
+                        ((0.0, tc + (_q(min(1.0, 0.55 + 0.3 * hap + 0.3 * busy + 0.3 * f)),)), (1.0, tc + (0.0,)))))
+            self.keep(tip[0], tip[1], rg)
         for i, td, a in self.working(geo):                         # clicks: a pulse from the tip
             tx, ty = td["tip"]
             src = tip if tip[1] < gy else (gx, gy)
@@ -2008,7 +2256,7 @@ class Conclave(_Aura):
         super().__init__(name)
         self.turn = 0.0
 
-    def figure(self, x, y, k, s, P, eyes_k, look, bow, tilt):
+    def figure(self, x, y, k, s, P, eyes_k, look, bow, tilt, lift=0.0, blaze=0.0):
         ops = self.ops
         robe, trim = P["robe"], P["trim"]
         hi = _mix(robe, (1.0, 1.0, 1.0), 0.22)
@@ -2018,7 +2266,7 @@ class Conclave(_Aura):
 
         def L(u, v):                                               # u across, v up (0 = feet)
             return (x + u * W * ca + v * H * sa, y + u * W * sa - v * H * ca)
-        self.shadow(x + SV[0] * 6 * s, y + SV[1] * 6 * s, W * 0.75, W * 0.28, 0.0, 0.35)
+        self.shadow(x + SV[0] * (6 * s + lift), y + lift + SV[1] * (6 * s + lift), W * 0.75, W * 0.28, 0.0, 0.35 * (1 - lift / (45 * s)))
         body = [L(-0.55, 0.0), L(-0.42, 0.45), L(-0.30, 0.70), L(-0.24, 0.84), L(-0.10, 0.97), L(0.0, 1.02 - 0.04 * bow),
                 L(0.10, 0.97), L(0.24, 0.84), L(0.30, 0.70), L(0.42, 0.45), L(0.55, 0.0)]
         hem = [L(0.55 - 0.11 * j, 0.03 * math.sin(j * 1.3)) for j in range(11)]
@@ -2036,8 +2284,10 @@ class Conclave(_Aura):
         if eyes_k > 0.05:
             for sd in (-1, 1):
                 ex, ey = ex0 + (sd * 4.4 + look[0] * 1.6) * s * k, ey0 + look[1] * 1.0 * s
-                ops.append(("radial_ellipse", ex, ey, 5 * s, 5 * s, 0.0, ((0.0, P["eye"] + (_q(0.6 * eyes_k),)), (1.0, P["eye"] + (0.0,)))))
-                ops.append(("ellipse", ex, ey, 1.7 * s * k, 1.2 * s * k * eyes_k, tilt, P["eye"] + (1.0,)))
+                rg = (5 + 6 * blaze) * s
+                ops.append(("radial_ellipse", ex, ey, rg, rg, 0.0, ((0.0, P["eye"] + (_q(min(1.0, 0.6 * eyes_k + 0.4 * blaze)),)), (1.0, P["eye"] + (0.0,)))))
+                ops.append(("ellipse", ex, ey, 1.7 * s * k * (1 + 0.3 * blaze), 1.2 * s * k * eyes_k * (1 + 0.5 * blaze), tilt,
+                            _mix(P["eye"], (1.0, 1.0, 1.0), 0.5 * blaze) + (1.0,)))
         mx, my = L(0.0, 0.47)
         ops.append(("circle", mx, my, 4.2 * s * k, trim + (1.0,)))
         ops.append(("poly", _tri(mx, my + 0.5 * s, 2.8 * s * k, 0.0), _mix(trim, (0.0, 0.0, 0.0), 0.5) + (1.0,)))
@@ -2057,22 +2307,41 @@ class Conclave(_Aura):
         mv = _clamp(self.speed / (100 * s), 0.0, 1.0)
         # the triangle turns with the heading (eased), the front one leads
         hd = ce["angle"] + math.pi / 2
-        self.turn += math.atan2(math.sin(hd - self.turn), math.cos(hd - self.turn)) * min(1.0, self.dt * 3.0)
+        f = self.fz                                                # crazy moment: the rite - they rise, spread out and
+        if f > 0.02:                                               # circle round a burning sigil, eyes blazing
+            self.turn += self.dt * 2.8 * f
+        else:
+            self.turn += math.atan2(math.sin(hd - self.turn), math.cos(hd - self.turn)) * min(1.0, self.dt * 3.0)
         ct, st_ = math.cos(self.turn), math.sin(self.turn)
         eyes = geo.get("eyes") or []
         blink = min(1.0, eyes[0][3]) if eyes else 1.0
         look = geo.get("look", (0.0, 0.0))
         figs = []
+        spread = 1.0 + 0.35 * f
+        ground = []
         for j, (u, v, k) in enumerate(CONCLAVE_SLOTS):
-            ox, oy = u * s * ct - (-v) * s * st_, u * s * st_ + (-v) * s * ct
+            ox, oy = u * s * ct * spread - (-v) * s * st_ * spread, u * s * st_ * spread + (-v) * s * ct * spread
             oy *= -0.55                                            # the triangle lies on the ground: foreshortened
             step = math.sin(self.dist / (9 * s)) * 2.2 * s * mv     # all three in perfect step
-            hop = abs(math.sin(t * 9.0)) * 5 * s * hap
-            figs.append((cy + oy, cx + ox, cy + oy - step - hop, k))
+            hop = abs(math.sin(t * 9.0)) * 5 * s * hap * (1 - f)
+            lift = 13 * s * f * (1.0 + 0.25 * math.sin(t * 2.2 + j * 2.1))
+            figs.append((cy + oy, cx + ox, cy + oy - step - hop - lift, k, lift))
+            ground.append((cx + ox, cy + oy))
         figs.sort()
+        if f > 0.02:                                               # the sigil burning on the ground between them
+            tr, gl = P["trim"], P["glow"]
+            rr = 34 * s * spread
+            ring = _ell_pts(cx, cy - 4 * s, rr, rr * 0.55, 0.0, 40)
+            ops.append(("radial_ellipse", cx, cy - 4 * s, rr * 1.2, rr * 0.7, 0.0, ((0.0, gl + (_q(0.35 * f),)), (1.0, gl + (0.0,)))))
+            ops.append(("line", ring + ring[:1], 1.6 * s, tr + (_q(0.9 * f),)))
+            ops.append(("line", ground + ground[:1], 1.4 * s, _mix(tr, (1.0, 1.0, 1.0), 0.4) + (_q(0.9 * f),)))
+            heads = [(fx, fy - 30 * s * k) for _, fx, fy, k, _l in figs]
+            ops.append(("line", heads + heads[:1], 3.0 * s, gl + (_q(0.25 * f),)))
+            ops.append(("line", heads + heads[:1], 1.0 * s, _mix(tr, (1.0, 1.0, 1.0), 0.5) + (_q(0.8 * f),)))
+            self.keep(cx, cy - 4 * s, rr * 1.2)
         anchors = []
-        for _, fx, fy, k in figs:
-            a = self.figure(fx, fy, k, s, P, blink * (1 - sleep), look, sleep, 0.18 * conf)
+        for _, fx, fy, k, lift in figs:
+            a = self.figure(fx, fy, k, s, P, blink * (1 - sleep) * (1 - f) + f, look, sleep * (1 - f), 0.18 * conf, lift, f)
             anchors.append(a)
         for i, td, a in self.working(geo):                         # gold threads from the nearest figure
             tx, ty = td["tip"]
@@ -2113,6 +2382,7 @@ class Seal(_Aura):
         self.prints = []               # [x, y, age]
         r = _rng(31)
         self.bumps = [(k, r() * TAU, 0.02 + 0.03 * r()) for k in (5, 7, 11, 13)]
+        self.cracks = _crack_paths(33, 7, 0.0, 0.08, 0.98)
 
     def __call__(self, geo):
         ops = self.begin(geo)
@@ -2163,7 +2433,8 @@ class Seal(_Aura):
             for p in pts[::3]:
                 self.keep(p[0], p[1], 8 * s)
         sq = 1.0 + 0.10 * contact
-        bx, by = cx, cy - hop * 0.9
+        f = self.fz                                                # crazy moment: it rises, shakes, the wax cracks open
+        bx, by = cx + math.sin(t * 41.0) * 0.9 * s * f, cy - hop * 0.9 - 6 * s * f    # with light and the eye opens
         # ribbon tails under the seal
         for sd in (-1, 1):
             a0 = math.pi / 2 + sd * 0.45
@@ -2190,7 +2461,7 @@ class Seal(_Aura):
         ops.append(("circle", bx, by, r2, _mix(wax, dk, 0.25) + (1.0,)))
         ops.append(("ring", bx + lx * 1.2 * s, by + ly * 1.2 * s, r2, 1.6 * s, dk + (0.9,)))
         ops.append(("ring", bx - lx * 1.0 * s, by - ly * 1.0 * s, r2, 1.0 * s, hi + (0.6,)))
-        glow = _q((0.25 + 0.6 * hap) * (1 - sleep))
+        glow = _q(max(f, (0.25 + 0.6 * hap) * (1 - sleep)))
 
         def emb(pts_or_ring, w):
             # an embossed (raised) line: light toward the light, dark away
@@ -2208,7 +2479,7 @@ class Seal(_Aura):
             emb([(bx + math.cos(th) * r2 * 0.86, by + math.sin(th) * r2 * 0.86), (bx + math.cos(th) * r2 * 0.98, by + math.sin(th) * r2 * 0.98)], 1.3 * s)
         eyes = geo.get("eyes") or []
         blink = min(1.0, eyes[0][3]) if eyes else 1.0
-        ok = blink * (1 - sleep)
+        ok = max(f, blink * (1 - sleep))
         lu, lv = geo.get("look", (0.0, 0.0))
         ey = by + 3 * s
         lid = [(bx + u * 7 * s, ey - 4.2 * s * ok * (1 - u * u)) for u in [j / 6 - 1 for j in range(13)]]
@@ -2220,6 +2491,11 @@ class Seal(_Aura):
             ops.append(("circle", bx + lu * 2.2 * s, ey + lv * 1.0 * s, 1.0 * s, g + (_q(0.4 + 0.6 * glow),)))
         ops.append(("radial_ellipse", bx + lx * R * 0.5, by + ly * R * 0.5, R * 0.35, R * 0.18, math.atan2(ly, lx) + math.pi / 2,
                     ((0.0, (1.0, 1.0, 1.0, _q(0.35 + 0.4 * P["metal"]))), (1.0, (1.0, 1.0, 1.0, 0.0)))))
+        if f > 0.02:
+            ops.append(("radial_ellipse", bx, ey, 12 * s, 9 * s, 0.0, ((0.0, g + (_q(0.8 * f),)), (1.0, g + (0.0,)))))
+            ops.append(("circle", bx + lu * 2.2 * s, ey + lv * 1.0 * s, 2.2 * s, _mix(g, (1.0, 1.0, 1.0), 0.6) + (_q(f),)))
+            ops.append(("circle", bx + lu * 2.2 * s, ey + lv * 1.0 * s, 0.9 * s, (0.0, 0.0, 0.0, _q(f))))
+            _crack_ops(ops, self.cracks, lambda u, v: (bx + u * R * sq, by + v * R * sq), min(1.0, f * 1.6), g, s, f)
         self.keep(bx, by, R * 1.1)
         return self.finish(geo, g)
 
@@ -2255,9 +2531,10 @@ class Pendulum(_Aura):
             self.pivot = cx
         self.pivot += (cx - self.pivot) * min(1.0, self.dt * 2.5)  # the thread lags behind: it swings when it travels
         busy = geo.get("glow", 0.5)
-        self.ph += self.dt * (1.8 + 2.2 * busy) * (1 - 0.6 * sleep)
-        sw = math.sin(self.ph)
-        amp = (10 + 10 * busy + 8 * hap) * s * (1 - 0.7 * sleep)
+        f = self.fz                                                # crazy moment: hypnosis - it swings wide, rings pour
+        self.ph += self.dt * (1.8 + 2.2 * busy) * (1 - 0.6 * sleep) * (1.0 + 0.8 * f)   # out of it, the crystal splits
+        sw = math.sin(self.ph)                                                         # open round its eye
+        amp = (10 + 10 * busy + 8 * hap) * s * (1 - 0.7 * sleep) * (1.0 + 0.9 * f)
         gx, gy = cx + amp * sw, cy + abs(sw) * amp * 0.08
         g, gem = P["glow"], P["gem"]
         ground_ops(ops, geo, g, self.keep)
@@ -2280,13 +2557,31 @@ class Pendulum(_Aura):
         mid = gem
         dk = _mix(gem, (0.0, 0.0, 0.0), 0.45)
         ops.append(("radial_ellipse", gx, cy, 34 * s, 34 * s, 0.0, ((0.0, g + (_q(0.25 + 0.2 * busy),)), (1.0, g + (0.0,)))))
-        for tri_, col in (((A, B, E), lit), ((A, E, C), mid), ((B, D, E), mid), ((E, D, C), dk)):
+        if f > 0.02:
+            e_ = P["eye"]
+            hx, hy = L(0, h1 + 2 * s)
+            for q in range(6):
+                pr = (geo["t"] * 0.55 + q / 6) % 1.0
+                rr = (10 + 64 * pr) * s
+                ops.append(("ring", hx, hy, rr, (2.6 - 1.2 * pr) * s, (e_ if q % 2 else g) + (_q(0.75 * f * (1 - pr)),)))
+            self.keep(hx, hy, 76 * s)
+
+            def sh(p, d):                                          # the halves move apart along the thread
+                return (p[0] + d * sa, p[1] + d * ca)
+            up_, dn_ = -4 * s * f, 8 * s * f
+            A, Bt, Ct, Et = sh(A, up_), sh(B, up_), sh(C, up_), sh(E, up_)
+            B, D, C, E = sh(B, dn_), sh(D, dn_), sh(C, dn_), sh(E, dn_)
+            facets = (((A, Bt, Et), lit), ((A, Et, Ct), mid), ((B, D, E), mid), ((E, D, C), dk))
+            ops.append(("radial_ellipse", hx, hy, w * 1.4, 9 * s * f + 2 * s, tilt, ((0.0, (1.0, 1.0, 1.0, _q(0.95 * f))), (0.4, e_ + (_q(0.8 * f),)), (1.0, e_ + (0.0,)))))
+        else:
+            facets = (((A, B, E), lit), ((A, E, C), mid), ((B, D, E), mid), ((E, D, C), dk))
+        for tri_, col in facets:
             ops.append(("poly", list(tri_), col + (_q(op),)))
         # the slit eye inside: opens at the ends of the swing
         eyes = geo.get("eyes") or []
         blink = min(1.0, eyes[0][3]) if eyes else 1.0
         ok = _clamp((abs(sw) - 0.55) / 0.4, 0.0, 1.0) * blink * (1 - sleep)
-        ok = max(ok, hap * 0.8, conf * 0.6)
+        ok = max(ok, hap * 0.8, conf * 0.6, f)
         ex, ey = L(0, h1 + 2 * s)
         e = P["eye"]
         ops.append(("radial_ellipse", ex, ey, 10 * s, 10 * s, 0.0, ((0.0, e + (_q(0.25 + 0.6 * ok),)), (1.0, e + (0.0,)))))
@@ -2296,9 +2591,13 @@ class Pendulum(_Aura):
             ops.append(("ellipse", ex + lu * 2.2 * s, ey, 0.9 * s, 2.4 * s * ok, tilt, (0.0, 0.0, 0.0, 1.0)))
         else:
             ops.append(("line", [(ex - 5 * s, ey), (ex + 5 * s, ey)], 1.0 * s, e + (0.7,)))
-        for tri_, col in (((A, B, E), lit), ((A, E, C), mid), ((B, D, E), mid), ((E, D, C), dk)):
+        for tri_, col in facets:
             ops.append(("line", list(tri_) + [tri_[0]], 0.9 * s, _mix(col, (1.0, 1.0, 1.0), 0.5) + (0.55,)))
-        ops.append(("line", [A, B, D, C, A], 1.2 * s, dk + (0.8,)))
+        if f > 0.02:
+            ops.append(("line", [Bt, A, Ct], 1.2 * s, dk + (0.8,)))
+            ops.append(("line", [B, D, C], 1.2 * s, dk + (0.8,)))
+        else:
+            ops.append(("line", [A, B, D, C, A], 1.2 * s, dk + (0.8,)))
         ops.append(("line", [L(-w * 0.55, h1 * 0.35), L(-w * 0.2, h1 * 0.2)], 1.6 * s, (1.0, 1.0, 1.0, 0.8)))
         # brass cap
         cp = P["cap"]
@@ -2377,6 +2676,8 @@ class _Units(_Aura):
     """Base of the unit robots: limb groups, springs, tone buckets, legs, arms and claws."""
     GROUP = 40             # units one leg can take
     TONES = 7
+
+    fz_tail = 0.0
 
     def init_units(self, n, seed):
         r = _rng(seed)
@@ -2606,6 +2907,8 @@ class Swarm(_Units):
         super().__init__(name)
         self.init_units(SWARM_N, 41)
         self.slots = SWARM_SLOTS
+        r = _rng(43)
+        self.burst = [0.5 + 1.3 * r() ** 1.5 for _ in range(SWARM_N)]
         self.spin = self.spin_v = self.spin_goal = 0.0
         self.tick_at = 0.0
 
@@ -2638,11 +2941,14 @@ class Swarm(_Units):
         hidden = [False] * n
         role = [-1] * n
         Lx, Ly, Lz = _UL
+        f = self.fz                                                # crazy moment: it bursts into a cloud of plates
         for k, ((x, y, z), _e, _nn, _he, _hn, ring) in enumerate(self.slots):
             x, z = x * c1 - z * s1, x * s1 + z * c1
             y, z = y * c2 - z * s2, y * s2 + z * c2
             d = abs(ring - band)
             lift = 1.0 + (0.16 * (1.0 - d / 2.5) if d < 2.5 else 0.0)
+            if f > 0.01:
+                lift += f * self.burst[k]
             tx[k], ty[k] = cx + x * R * lift, cy + y * R * lift
             nz_[k] = z
             fac[k] = x * Lx + y * Ly + z * Lz
@@ -2653,7 +2959,9 @@ class Swarm(_Units):
                 hidden[k] = False
         self.springs(tx, ty, hidden, role, cx, cy)
         self.hole = (cx, cy, R * 0.8)
-        bb = [(cx - R * 1.3, cy - R * 1.3), (cx + R * 1.3, cy + R * 1.3)]
+        rb = R * 1.3 + R * 1.9 * max(f, self.fz_tail)              # the cloud (and the plates still flying home)
+        self.fz_tail = max(f, self.fz_tail - self.dt * 0.8)
+        bb = [(cx - rb, cy - rb), (cx + rb, cy + rb)]
         ground_ops(ops, geo, core, self.keep)
         self.shadow(ce["x"] + SV[0] * 30 * s, ce["y"] + SV[1] * 30 * s, R * 1.3, R * 1.0, 0.0, 0.28)
         ops.append(("radial_ellipse", cx, cy, R * 1.9, R * 1.9, 0.0, ((0.0, core + (_q(0.14 + 0.15 * hap),)), (1.0, core + (0.0,)))))
@@ -2664,7 +2972,9 @@ class Swarm(_Units):
         for j in range(3):
             a = t * (0.7 + 0.4 * j) + j * 2.1
             ring = _ell_pts(cx, cy, R * (0.55 + 0.13 * j), R * (0.55 + 0.13 * j) * abs(math.cos(a)) + 0.5 * s, 0.6 * j, 28)
-            ops.append(("line", ring + ring[:1], 1.2 * s, core + (_q(0.35 * (1 - 0.6 * sleep)),)))
+            ops.append(("line", ring + ring[:1], (1.2 + 1.2 * f) * s, core + (_q(min(1.0, 0.35 * (1 - 0.6 * sleep) + 0.6 * f)),)))
+        if f > 0.02:                                               # the bare heart blazes
+            ops.append(("radial_ellipse", cx, cy, R * 1.1, R * 1.1, 0.0, ((0.0, (1.0, 1.0, 1.0, _q(0.9 * f))), (0.3, core + (_q(0.7 * f),)), (1.0, core + (0.0,)))))
         # the shell: one fill per tone
         T = self.TONES
         buckets = [[] for _ in range(T + 1)]
@@ -2705,7 +3015,10 @@ class Swarm(_Units):
         for sd in (-1, 1):
             ex, ey = fx + sd * 8.5 * s, fy
             ops.append(("radial_ellipse", ex, ey, 11 * s, 10 * s, 0.0, ((0.0, core + (_q(0.55 * gl),)), (1.0, core + (0.0,)))))
-            if hap > 0.5:
+            if f > 0.3:                                            # wide open, round
+                ops.append(("poly", _rrect(ex, ey, 9.5 * s, 9.5 * s, 4.7 * s), _mix(core, (1.0, 1.0, 1.0), 0.6) + (1.0,)))
+                ops.append(("circle", ex + lu * 1.5 * s, ey + lv * 1.5 * s, 1.8 * s, (0.0, 0.0, 0.0, 1.0)))
+            elif hap > 0.5:
                 ops.append(("line", [(ex - 4 * s, ey + 2 * s), (ex, ey - 2.5 * s), (ex + 4 * s, ey + 2 * s)], 2.2 * s,
                             _mix(core, (1.0, 1.0, 1.0), 0.4) + (1.0,)))
             else:
@@ -2747,6 +3060,13 @@ def _alt_tile(pattern, i, j, g):
     return i in (0, g - 1) or j in (0, g - 1)
 
 
+def _octant(face, u, v):
+    """Which of the cube's eight blocks (bits x, y, z) a point u, v of a face belongs to."""
+    (N, A, B) = face
+    p = [N[i] + A[i] * u + B[i] * v for i in range(3)]
+    return (p[0] > 0) | (p[1] > 0) << 1 | (p[2] > 0) << 2
+
+
 class Mech(_Units):
     PALETTES = MECH_PALETTES
 
@@ -2756,6 +3076,7 @@ class Mech(_Units):
         g = MECH_G
         self.slots = [(f, -1.0 + (2 * i + 1) / g, -1.0 + (2 * j + 1) / g, _alt_tile(self.P["pattern"], i, j, g))
                       for f in range(6) for j in range(g) for i in range(g)]
+        self.octant = [_octant(MECH_FACES[f], u, v) for (f, u, v, _al) in self.slots]
         self.yaw = self.yaw_v = 0.0
         self.yaw_goal = 0.0
         self.turn_at = 8.0
@@ -2788,6 +3109,10 @@ class Mech(_Units):
             x, z = x * cy_ - z * sy_, x * sy_ + z * cy_
             return (x, y * cp - z * sp, y * sp + z * cp)
         F = [(rot(N), rot(A), rot(B)) for (N, A, B) in MECH_FACES]
+        f_ = self.fz                                               # crazy moment: it flies apart into eight blocks
+        ex_ = 0.5 * H * f_
+        OCT = [rot(((o & 1) * 2 - 1, (o >> 1 & 1) * 2 - 1, (o >> 2 & 1) * 2 - 1)) for o in range(8)]
+        OCT = [(x * ex_, y * ex_) for (x, y, _z) in OCT]
         Lx, Ly, Lz = _UL
         vis = [Nr[2] > 0.02 for (Nr, _a, _b) in F]
         front = max(range(6), key=lambda f: F[f][0][2])
@@ -2807,8 +3132,9 @@ class Mech(_Units):
             d = abs(u + v - wave)
             lift = 0.14 * (1.0 - d / 0.35) if d < 0.35 else 0.0
             pop[k] = lift
-            tx[k] = cx + (Nx * (1.0 + lift) + Ax * u + Bx * v) * H
-            ty[k] = cy + (Ny * (1.0 + lift) + Ay * u + By * v) * H
+            ox, oy = OCT[self.octant[k]]
+            tx[k] = cx + (Nx * (1.0 + lift) + Ax * u + Bx * v) * H + ox
+            ty[k] = cy + (Ny * (1.0 + lift) + Ay * u + By * v) * H + oy
             hidden[k] = not vis[f]
         lay = self.limb_targets(geo, tx, ty, role, s, mv)
         for k in range(n):
@@ -2816,18 +3142,40 @@ class Mech(_Units):
                 hidden[k] = False
         self.springs(tx, ty, hidden, role, cx, cy)
         self.hole = (cx, cy, H * 0.95)
-        bb = [(cx - H * 1.9, cy - H * 1.9), (cx + H * 1.9, cy + H * 1.9)]
+        rb = H * 1.9 + H * 0.9 * max(f_, self.fz_tail)
+        self.fz_tail = max(f_, self.fz_tail - self.dt * 0.8)
+        bb = [(cx - rb, cy - rb), (cx + rb, cy + rb)]
         ground_ops(ops, geo, led, self.keep)
         self.shadow(ce["x"] + SV[0] * 28 * s, ce["y"] + SV[1] * 28 * s, H * 1.5, H * 1.1, 0.0, 0.32)
         ops.append(("radial_ellipse", cx, cy, H * 2.4, H * 2.4, 0.0, ((0.0, led + (_q(0.12 + 0.12 * hap),)), (1.0, led + (0.0,)))))
         self.keep(cx, cy, H * 2.4)
         self.draw_limbs(ops, lay, role, "legs", s, P, frame, tones, led, bb)
-        # the frame: each visible face a dark square the plates sit on
+        if f_ > 0.02:                                              # the reactor inside, showing through the gaps
+            ops.append(("radial_ellipse", cx, cy, H * 1.5, H * 1.5, 0.0,
+                        ((0.0, (1.0, 1.0, 1.0, _q(f_))), (0.25, led + (_q(0.9 * f_),)), (1.0, led + (0.0,)))))
+            arcs = []
+            for m in range(5):
+                a = t * 3.0 + m * TAU / 5
+                pts = [(cx + math.cos(a + 0.4 * math.sin(t * 13 + m + j)) * H * 0.3 * j, cy + math.sin(a + 0.4 * math.sin(t * 11 + m * 2 + j)) * H * 0.3 * j)
+                       for j in range(5)]
+                arcs.append(pts)
+            for pts in arcs:
+                ops.append(("line", pts, 1.2 * s, _mix(led, (1.0, 1.0, 1.0), 0.6) + (_q(0.9 * f_),)))
+        # the frame: each visible face a dark square the plates sit on (a quarter per block when it flies apart)
         for f in range(6):
             if vis[f]:
                 (Nx, Ny, _nz), (Ax, Ay, _az), (Bx, By, _bz) = F[f]
-                ops.append(("poly", [(cx + (Nx + Ax * a + Bx * b) * H, cy + (Ny + Ay * a + By * b) * H)
-                                     for a, b in ((1.04, 1.04), (-1.04, 1.04), (-1.04, -1.04), (1.04, -1.04))], frame + (1.0,)))
+                if f_ <= 0.02:
+                    ops.append(("poly", [(cx + (Nx + Ax * a + Bx * b) * H, cy + (Ny + Ay * a + By * b) * H)
+                                         for a, b in ((1.04, 1.04), (-1.04, 1.04), (-1.04, -1.04), (1.04, -1.04))], frame + (1.0,)))
+                    continue
+                quads = []
+                for qa in (-1, 1):
+                    for qb in (-1, 1):
+                        ox, oy = OCT[_octant(MECH_FACES[f], qa * 0.5, qb * 0.5)]
+                        quads.append([(cx + (Nx + Ax * a + Bx * b) * H + ox, cy + (Ny + Ay * a + By * b) * H + oy)
+                                      for a, b in ((qa * 1.04, qb * 1.04), (0.0, qb * 1.04), (0.0, 0.0), (qa * 1.04, 0.0))])
+                ops.append(("polys", quads, frame + (1.0,)))
         # the lit plates of the face: two eyes and a grille, on whichever side looks at you
         blink = (min(1.0, (geo.get("eyes") or [(0, 0, 0, 1.0)])[0][3])) * (1.0 - sleep)
         eyes = []
@@ -2837,7 +3185,10 @@ class Mech(_Units):
         def lit_tile(u, v):
             for eu, ev in eyes:
                 du, dv = abs(u - eu), v - ev
-                if hap > 0.5:
+                if f_ > 0.3:                                       # wide square eyes
+                    if du < 0.24 and abs(dv) < 0.24:
+                        return 2 if (du < 0.12 and abs(dv) < 0.12) else 1
+                elif hap > 0.5:
                     if du < 0.3 and abs(dv + 0.5 * du - 0.06) < 0.1:
                         return 2
                 elif sleep > 0.5:
@@ -2884,7 +3235,8 @@ class Mech(_Units):
         gl = 1.0 - 0.6 * sleep
         (Nx, Ny, _nz), (Ax, Ay, _az), (Bx, By, _bz) = F[front]
         for eu, ev in eyes:
-            ex, ey = cx + (Nx + Ax * eu + Bx * ev) * H, cy + (Ny + Ay * eu + By * ev) * H
+            ox, oy = OCT[_octant(MECH_FACES[front], eu, ev)]
+            ex, ey = cx + (Nx + Ax * eu + Bx * ev) * H + ox, cy + (Ny + Ay * eu + By * ev) * H + oy
             ops.append(("radial_ellipse", ex, ey, 12 * s, 12 * s, 0.0, ((0.0, led + (_q(0.5 * gl),)), (1.0, led + (0.0,)))))
         if leds[3]:
             ops.append(("polys", leds[3], led + (_q(0.35 + 0.3 * abs(math.sin(t * 4.0)) * (1 - sleep)),)))
