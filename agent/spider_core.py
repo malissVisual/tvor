@@ -93,12 +93,17 @@ FEMUR, TIBIA = 42.0, 53.0               # -> reach ~95 px (~3,3x menšího těla
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
 WALK_SPEED, WANDER_SPEED, REST_SPEED = 780.0, 220.0, 620.0
-HOP_DIST, HOP_TIME = 380.0, 0.42          # farther than this = hop (s for the whole leap)
+HOP_DIST = 380.0                        # px - dál než tohle = daleký cíl: rychlejší chůze (FAR_SPEED), žádný skok
 ACCEL = 1900.0
 # Locomotion has two regimes.  Stepping looks smooth only while the tips move slowly, so the
 # creature STEPS at up to STEP_SPEED and covers longer trips in a FLOW: the tendrils let go and
 # stream behind the core (no stepping -> no strobing tips), then it lands and re-plants.
-STEP_SPEED = 760.0                      # px/s - fastest walk on planted tendrils
+STEP_SPEED = 1000.0                     # px/s - fastest walk on planted tendrils
+FAR_SPEED = 1000.0                      # px/s - chůze na daleký cíl (dál než HOP_DIST): víc krůčků, žádný skok
+STEP_LEN = (30.0, 38.0)                 # px - délka kroku špičky pomalu / při STEP_SPEED (0,52–0,66 průměru těla
+                                        # 2*CORE_RX = 58 px; zadání: 0,4–0,8)
+STEP_T_MIN = 0.018                      # s - nejkratší přenos nožičky (kadence při plné rychlosti)
+STEP_TIP_MAX = 2000.0                   # px/s - průměrná rychlost špičky v přenosu nejvýš (špička ×1,5)
 FLOW_ON, FLOW_OFF = 1e9, 1e9 - 1.0      # tekuté „plazení“ vypnuto: tvor vždycky kráčí po nožičkách
 FLOW_DIST = 1e9                         # (dlouhé cesty: rychlé krůčky, opravdu daleko skok)
 TURN_RATE = 5.2                         # rad/s - fastest turn towards a task target (tendrils swirl along)
@@ -108,6 +113,7 @@ SPIN_R = 110.0                          # px - tip radius that converts turn rat
 MAX_SCROLL = 260.0
 CLICK_AIM_TOL = 0.12                    # rad - heading error accepted before a tap strike
 SCROLL_AIM_TOL = 0.20                   # rad - heading error accepted before planting for a drag
+CLICK_HOLD = 0.08                       # s - špička kliku leží na cíli (od ack 'tap'); zadání 60–110 ms
 PLANT_T = 0.16                          # s - tendril plants on the page before a drag ('start')
 RIPPLE_LIFE = 0.75
 N_TEND = 18                             # samples along a tendril
@@ -140,8 +146,10 @@ HIGHLIGHT_LIMIT = 6                     # at most this many frames at once (the 
 HIGHLIGHT_PAD = 6.0                     # px at size 1 the glow reaches outside the frame
 
 # ---- typing ("type" command)
-TYPE_RATE = 12.0                        # taps/s for short texts (one character per tap)
-TYPE_MAX_RATE = 14.0                    # never drum faster than this
+TYPE_RATE = 5.5                         # taps/s for short texts (one character per tap); zadání 4–7 dotyků/s
+TYPE_RATE_LONG = 7.0                    # taps/s for texts longer than TYPE_LONG (chunks of several characters)
+TYPE_LONG = 40                          # characters - from here on the faster cadence above
+TYPE_MAX_RATE = 7.0                     # never drum faster than this (also with an explicit cps: chunks grow)
 TYPE_MAX_DUR = 4.0                      # s - default typing never takes longer (chunks grow instead)
 TYPE_CW = 8.0                           # px per character (page font) - caret advance model
 TYPE_WINDUP = 0.14                      # s - both front tendrils rise before the first strike
@@ -238,14 +246,20 @@ def type_plan(text, cps=None):
         k = max(1, int(math.ceil(cps / TYPE_MAX_RATE - 1e-9)))
         chunks = type_chunks(text, k)
         total = n / cps
+        # a space ends a chunk early -> more chunks than n/k; grow them until the cadence fits
+        while len(chunks) > 1 and len(chunks) > TYPE_MAX_RATE * total + 1e-9 and k < n:
+            k += 1
+            chunks = type_chunks(text, k)
+        total = max(total, len(chunks) / TYPE_MAX_RATE)          # (very short text at a huge cps)
     else:
-        max_taps = int(TYPE_MAX_DUR * TYPE_RATE)
+        rate = TYPE_RATE_LONG if n > TYPE_LONG else TYPE_RATE
+        max_taps = int(TYPE_MAX_DUR * rate)
         k = max(1, int(math.ceil(n / max_taps)))
         chunks = type_chunks(text, k)
         while len(chunks) > max_taps:
             k = max(k + 1, int(k * len(chunks) / max_taps))
             chunks = type_chunks(text, k)
-        total = len(chunks) / TYPE_RATE
+        total = len(chunks) / rate
     m = len(chunks)
     if m < 2:
         return chunks, []
@@ -366,7 +380,6 @@ class SpiderSim:
         self.goal_speed = WALK_SPEED * s
         self.face = None
         self.leap = 0.0
-        self.hop = False                   # a quick leap to a far target (another window) is under way
         self.flow = False                  # tendrils streaming behind the core (fast travel)
         self.flow_t = 1.0                  # s since the current flow began
         self.grip = None                   # [x, y, alpha, holding(1/0), vy] - where a tendril grips the page
@@ -1072,16 +1085,15 @@ class SpiderSim:
             sp = _num(t.get("speed")) if t.get("speed") is not None else default
         except (TypeError, ValueError):
             sp = default
+        # Žádný skok na daleký cíl (zadání, oddíl 11: „Nepřeskakuj mezi body. Na delší vzdálenost udělej
+        # několik kroků.“): přes celé okno tvor jen zrychlí chůzi (vyšší kadence krůčků), nepřeskakuje.
         if t.get("speed") is None and t.get("x") is not None and t.get("y") is not None:
-            # far away (another window): a hop - one quick leap across the screen instead of a long walk
             try:
                 d = math.hypot(_num(t["x"]) - self.x, _num(t["y"]) - self.y)
             except (TypeError, ValueError):
                 d = 0.0
             if d > HOP_DIST * self.s:
-                sp = max(sp, d / HOP_TIME)
-                self.leap = max(self.leap, 0.45)  # legs tuck in, tendrils stream behind
-                self.hop = True
+                sp = max(sp, FAR_SPEED * self.s)
         return clamp(sp, 40.0, 3600.0)
 
     def _clamp_screen(self, x, y, m=0.0):
@@ -1241,7 +1253,7 @@ class SpiderSim:
                 t["age"] = 0.0
         elif ph == "hold":
             t["tt"] += h
-            if t["tt"] >= 0.13:
+            if t["tt"] >= CLICK_HOLD:
                 t["ph"] = "retract"
                 t["tt"] = 0.0
                 t["sx"], t["sy"] = tx, ty
@@ -2354,9 +2366,7 @@ class SpiderSim:
         if self.leap > 0:
             self.leap = max(0.0, self.leap - h)
             boost = 1.7
-        if self.hop and self.goal is None:
-            self.hop = False
-        acc = ACCEL * s * (boost * 3.2 if self.hop else boost)
+        acc = ACCEL * s * boost
         dvx = dvy = 0.0
         if self.goal is not None:
             dx, dy = self.goal[0] - self.x, self.goal[1] - self.y
@@ -2455,6 +2465,11 @@ class SpiderSim:
         l.emerg = emerg
         l.sw_t = 0.0
         l.sw_T = self.step_T
+        if not l.locked:
+            # krátký rychlý krok je v pořádku, ale daleko odbloudilá špička (otočka, nouzový krok) se
+            # nepřenese „teleportem“: přenos trvá aspoň tak dlouho, aby špička nepřekročila STEP_TIP_MAX
+            tx, ty = self._desired(l)
+            l.sw_T = max(l.sw_T, 1.5 * math.hypot(tx - l.fx, ty - l.fy) / (STEP_TIP_MAX * self.s))
         l.sx, l.sy = l.fx, l.fy
         l.sz = l.z
         l.sw_lift = lift if lift is not None else self._lift
@@ -2552,12 +2567,10 @@ class SpiderSim:
             self._gait_flow(h, speed)
             return
         spe = speed + abs(self.omega) * 80 * s
-        # rychlá chůze = cval: všech 8 nožiček najednou, dlouhé pomalé kroky, tělo poskakuje (žádné kmitání)
-        self._hop = spe > 300 * s
-        if self._hop:
-            self.step_T = clamp(210 * s / max(spe, 1e-3), 0.24, 0.34)
-        else:
-            self.step_T = clamp(80 * s / max(spe, 1e-3), 0.14, 0.30)
+        # krok = STEP_LEN (0,4–0,8 průměru těla); rychlejší chůze = vyšší kadence, ne delší krok ani cval
+        # (nikdy se nepřekládají všechny nožičky najednou – střídají se dvě skupiny po čtyřech)
+        slen = STEP_LEN[0] + (STEP_LEN[1] - STEP_LEN[0]) * min(1.0, spe / (STEP_SPEED * s))
+        self.step_T = clamp(slen * s / (2.0 * max(spe, 1e-3)), STEP_T_MIN, 0.30)
         self._lift = (16 + 12 * min(1.0, spe / (450 * s))) * s      # nožičky se zvedají a ťukají shora
         prog = {}
         for l in self.legs:
@@ -2586,7 +2599,7 @@ class SpiderSim:
             elif not l.locked and l.z > 0.0:        # landed without a step: the tip sinks to the ground
                 l.z = max(0.0, l.z - h * 150.0 * s)
         moving = speed > 6 * s or abs(self.omega) > 0.25
-        if not prog or (len(prog) == 1 and min(prog.values()) >= 0.8):
+        if not prog:                                # druhá skupina se zvedne, až první dosedne (opora)
             thr = 14 * s if moving else 5 * s
             best = None
             for g in (0, 1):
@@ -2605,7 +2618,7 @@ class SpiderSim:
                 g = best[1]
                 self.last_group = g
                 for l in self.legs:
-                    if (l.group == g or (self._hop and not prog)) and not l.locked and not l.swing:
+                    if l.group == g and not l.locked and not l.swing:
                         tx, ty = self._desired(l)
                         if moving or math.hypot(l.fx - tx, l.fy - ty) > 2 * s:
                             self._start_swing(l)
@@ -2636,7 +2649,7 @@ class SpiderSim:
                 bob_t = max(bob_t, v)
                 sway_t = v if l.group == 0 else -v
         k = min(1.0, h * 18)
-        self.bob += (bob_t * (6.0 if getattr(self, "_hop", False) else 2.4) * s - self.bob) * k
+        self.bob += (bob_t * 2.4 * s - self.bob) * k
         self.sway += (sway_t * 1.6 * s - self.sway) * k
 
     def _secondary(self, h):
@@ -3073,6 +3086,10 @@ class SpiderSim:
             for (px, py), w in zip(td["shadow"], td["widths"]):
                 xs += [px - w, px + w]
                 ys += [py - w, py + w]
+            if td.get("work", 0.0) > 0.0:             # skins draw a glow / whirlpool around a working tip
+                tx_, ty_ = td["tip"]
+                xs += [tx_ - 22 * s, tx_ + 22 * s]
+                ys += [ty_ - 22 * s, ty_ + 22 * s]
         xs += [shadow["x"] - shadow["rx"] - 4, shadow["x"] + shadow["rx"] + 4]
         ys += [shadow["y"] - shadow["rx"] - 4, shadow["y"] + shadow["rx"] + 4]
         for r in self.ripples:

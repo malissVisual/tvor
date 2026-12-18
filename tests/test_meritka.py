@@ -4,7 +4,7 @@ Automatizovaná měření na čistě pythonové simulaci těla (agent/spider_cor
 Nic se nemockuje: povely jdou přes `sim.handle({...})`, čas přes `sim.update(dt)`, události jsou `_ack`.
 
 Každý test naměřené hodnoty vypíše (`pytest -s`) a tam, kde zadání dává tvrdou hranici, je i ověří.
-Výchozí hodnoty z oddílu 6 jsou „první nastavení“, ne tvrdá hranice – když se liší, test je xfail s důvodem.
+Výchozí hodnoty z oddílu 6 (kontakt kliku, délka kroku, tempo psaní, dvě opory) se ověřují assertem.
 
 Prostředí: simulace běží s pevným krokem SUBSTEP (1/240 s); „snímek“ je volání update(dt).
 Zatížená špička (opora) = noha, která NEswinguje (`swing == False`), NENÍ pracovní/gestem držená
@@ -202,7 +202,7 @@ def test_opory_zatizena_spicka_neklouze():
     sim = nova_sim(SEED, 700, 450)
     z = Zaznam(sim)
     vse = []
-    # chůze na různé vzdálenosti (krátké, střední, dlouhé = „hop“) a kliky
+    # chůze na různé vzdálenosti (krátké, střední, přes celé okno) a kliky
     for i in range(14):
         tx, ty = rng.uniform(80, W_SCR - 80), rng.uniform(80, H_SCR - 80)
         if i % 3 == 0:
@@ -527,18 +527,19 @@ def test_vychozi_kontakt_kliku_60_110ms():
     ms = [1000 * _kontakt_kliku(sim, *c, "k%d" % i) for i, c in enumerate(_nahodne_cile(rng, 8))]
     lo, hi = min(ms), max(ms)
     print("\n=== Oddíl 6 – kliknutí: kontakt %.1f–%.1f ms (medián %.1f), první nastavení 60–110 ms;"
-          " fáze 'hold' v kódu = 130 ms ===" % (lo, hi, statistics.median(ms)))
-    if not (60.0 <= lo and hi <= 110.0):
-        pytest.xfail("kontakt kliku %.0f–%.0f ms je mimo výchozí 60–110 ms (spider_core: hold 0,13 s)" % (lo, hi))
+          " fáze 'hold' v kódu = %.0f ms ===" % (lo, hi, statistics.median(ms), 1000 * SC.CLICK_HOLD))
+    assert 60.0 <= lo and hi <= 110.0, "kontakt kliku %.0f–%.0f ms je mimo 60–110 ms" % (lo, hi)
 
 
 def test_vychozi_delka_kroku_04_08_prumeru():
+    """Krok 0,4–0,8 průměru těla i přes celé okno (žádný skok); vždy aspoň dvě zatížené špičky."""
     rng = random.Random(SEED + 7)
     sim = nova_sim(SEED, 700, 450)
     z = Zaznam(sim)
-    kroky = {"chuze": [], "hop": []}
+    kroky = {"chuze": [], "daleko": [], "klik": []}
     start = {}
     druh = ["chuze"]
+    st = {"min_opor": 8, "kde": None, "v_max": 0.0, "kroku_daleko": []}
 
     def hook(_ev):
         for l in sim.legs:
@@ -548,6 +549,10 @@ def test_vychozi_delka_kroku_04_08_prumeru():
                 sx, sy, em = start.pop(l.name)
                 if not em:
                     kroky[druh[0]].append(math.hypot(l.fx - sx, l.fy - sy))
+        n = sum(1 for l in sim.legs if zatizena(l))
+        if n < st["min_opor"]:
+            st["min_opor"], st["kde"] = n, (druh[0], round(sim.t, 3))
+        st["v_max"] = max(st["v_max"], math.hypot(sim.vx, sim.vy))
     for i in range(12):
         if i % 2 == 0:            # krátká/střední chůze (pod HOP_DIST)
             ang = rng.uniform(0, math.tau)
@@ -555,11 +560,19 @@ def test_vychozi_delka_kroku_04_08_prumeru():
             tx = clamp(sim.x + d * math.cos(ang), 80, W_SCR - 80)
             ty = clamp(sim.y + d * math.sin(ang), 80, H_SCR - 80)
             druh[0] = "chuze"
-        else:                     # přes celé okno (hop)
+        else:                     # přes celé okno (dřív skok, teď víc krůčků)
             tx, ty = rng.uniform(80, W_SCR - 80), rng.uniform(80, H_SCR - 80)
-            druh[0] = "hop" if math.hypot(tx - sim.x, ty - sim.y) > SC.HOP_DIST else "chuze"
+            druh[0] = "daleko" if math.hypot(tx - sim.x, ty - sim.y) > SC.HOP_DIST else "chuze"
+        n0 = len(kroky["daleko"])
         sim.handle({"cmd": "walk", "id": "w%d" % i, "x": tx, "y": ty})
-        z.dokud(lambda: z.done("w%d" % i), max_t=8.0, hook=hook)
+        assert z.dokud(lambda: z.done("w%d" % i), max_t=8.0, hook=hook)
+        if druh[0] == "daleko":
+            st["kroku_daleko"].append(len(kroky["daleko"]) - n0)
+    # kliky: pracovní noha je „locked“, opory počítá zbytek
+    for i, (tx, ty) in enumerate(_nahodne_cile(rng, 6)):
+        sim.handle({"cmd": "click", "id": "k%d" % i, "x": tx, "y": ty})
+        druh[0] = "klik"
+        assert z.dokud(lambda: z.done("k%d" % i), max_t=8.0, hook=hook)
     prumer = 2 * SC.CORE_RX * sim.s        # průměr jádra podél hlavy (58 px); napříč 2*CORE_RY = 48 px
     radky = []
     mimo = []
@@ -570,11 +583,18 @@ def test_vychozi_delka_kroku_04_08_prumeru():
         med = statistics.median(v) / prumer
         radky.append((k, "%d kroků, medián %.2f, 10.–90. pct %.2f–%.2f průměru těla"
                       % (len(v), med, sorted(v)[len(v) // 10] / prumer, sorted(v)[(9 * len(v)) // 10] / prumer)))
-        if not (0.4 <= med <= 0.8):
+        if k != "klik" and not (0.4 <= med <= 0.8):      # (klik: jen přísun k cíli, často pár krůčků)
             mimo.append("%s %.2f" % (k, med))
+    radky.append(("nejméně zatížených špiček", "%d (%s)" % (st["min_opor"], st["kde"])))
+    radky.append(("max rychlost těla", "%.0f px/s (STEP_SPEED %.0f)" % (st["v_max"], SC.STEP_SPEED)))
+    radky.append(("kroků na jeden daleký přesun", st["kroku_daleko"]))
     tabulka("Oddíl 6 – délka kroku (průměr těla = %.0f px), první nastavení 0,4–0,8" % prumer, radky)
-    if mimo:
-        pytest.xfail("medián délky kroku mimo 0,4–0,8 průměru těla: %s" % ", ".join(mimo))
+    assert kroky["chuze"] and kroky["daleko"]
+    assert not mimo, "medián délky kroku mimo 0,4–0,8 průměru těla: %s" % ", ".join(mimo)
+    assert st["min_opor"] >= 2, "méně než dvě zatížené špičky: %s" % (st,)
+    # nepřeskakuje: tělo nejede rychleji než chůze po nožičkách a daleký přesun má řadu krůčků
+    assert st["v_max"] <= SC.STEP_SPEED * sim.s * 1.01
+    assert min(st["kroku_daleko"]) >= 8
 
 
 def test_vychozi_hodnoty_ktere_simulace_nevystavuje():
@@ -591,22 +611,23 @@ def test_vychozi_psani_4_7_dotyku_za_s():
     sim = nova_sim(SEED, 700, 450)
     z = Zaznam(sim)
     radky, mimo = [], []
-    for i, text in enumerate(("ahoj svete", "Dobrý den, posílám slíbený přehled.")):
+    dlouhy = "Dobrý den, posílám slíbený přehled za listopad. Čísla jsou v tabulce, komentář níže. " * 2
+    for i, (text, cps) in enumerate((("ahoj svete", None), ("Dobrý den, posílám slíbený přehled.", None),
+                                     (dlouhy, None), ("Dobrý den, posílám slíbený přehled.", 14))):
         aid = "t%d" % i
-        sim.handle({"cmd": "type", "id": aid, "x": 900, "y": 400, "w": 300, "text": text})
+        sim.handle({"cmd": "type", "id": aid, "x": 900, "y": 400, "w": 300, "text": text, "cps": cps})
         z.acks.clear()
         z.dokud(lambda: z.done(aid), max_t=12.0)
         keys = [(tt, a) for tt, a in z.acks if a.get("ack") == aid and a.get("event") == "keys"]
         doteku = len(keys)
         rate = (doteku - 1) / (keys[-1][0] - keys[0][0]) if doteku >= 2 else None
-        radky.append(("%d znaků" % len(text), "%d dotyků, %s dotyků/s" % (doteku, None if rate is None
-                                                                            else round(rate, 1))))
+        radky.append(("%d znaků%s" % (len(text), "" if cps is None else ", cps %s" % cps),
+                      "%d dotyků, %s dotyků/s" % (doteku, None if rate is None else round(rate, 1))))
         if rate is None or not (4.0 <= rate <= 7.0):
             mimo.append("%d znaků: %s/s" % (len(text), None if rate is None else round(rate, 1)))
-    tabulka("Oddíl 6 – psaní, první nastavení 4–7 dotyků/s (TYPE_RATE=%s, TYPE_MAX_DUR=%s s)"
-            % (SC.TYPE_RATE, SC.TYPE_MAX_DUR), radky)
-    if mimo:
-        pytest.xfail("tempo psaní mimo 4–7 dotyků/s: %s" % "; ".join(mimo))
+    tabulka("Oddíl 6 – psaní, první nastavení 4–7 dotyků/s (TYPE_RATE=%s, TYPE_RATE_LONG=%s, TYPE_MAX_DUR=%s s)"
+            % (SC.TYPE_RATE, SC.TYPE_RATE_LONG, SC.TYPE_MAX_DUR), radky)
+    assert not mimo, "tempo psaní mimo 4–7 dotyků/s: %s" % "; ".join(mimo)
 
 
 def test_presnost_premisteny_prvek_bez_vstupu_na_puvodni_misto():

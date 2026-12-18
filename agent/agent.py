@@ -1131,6 +1131,26 @@ SEARCH_ENGINES = (
 # ====================================================================================
 #  Overlay – animační engine (samostatný proces), protokol viz SPEC.md
 # ====================================================================================
+def _rozpracovano(attr):
+    """Overlay: po dobu volání drží čítač attr > 0 – restart po aktualizaci tak pozná rozpracovaný povel
+    (klik, chůze, skrol, tah, psaní) nebo otázku, na kterou se čeká odpověď majitele (ask, confirm)."""
+    def deco(fn):
+        def wrap(self, *a, **kw):
+            with _ROZPRAC_LOCK:
+                setattr(self, attr, getattr(self, attr, 0) + 1)
+            try:
+                return fn(self, *a, **kw)
+            finally:
+                with _ROZPRAC_LOCK:
+                    setattr(self, attr, max(0, getattr(self, attr, 1) - 1))
+        wrap.__name__, wrap.__doc__, wrap.__wrapped__ = fn.__name__, fn.__doc__, fn
+        return wrap
+    return deco
+
+
+_ROZPRAC_LOCK = threading.Lock()
+
+
 class Overlay:
     """Proces overlay.py: pavouk přes celou plochu + jeho okno (doupě, nebo nativní panel). Povely na stdin,
     potvrzení ze stdout."""
@@ -1375,6 +1395,16 @@ class Overlay:
                     self._forget.clear()
                 self._forget.add(key)
 
+    @property
+    def rozpracovano(self):
+        """Běží povel s potvrzením (klik, chůze, skrol, tah, psaní)?"""
+        return getattr(self, "_povely", 0) > 0
+
+    @property
+    def ceka_na_majitele(self):
+        """Visí otázka majiteli (ask / Ano-Ne), na kterou ještě nepřišla odpověď?"""
+        return getattr(self, "_otazky", 0) > 0
+
     def wake(self):
         with self._cond:
             self._cond.notify_all()
@@ -1399,6 +1429,7 @@ class Overlay:
         self.status("Zastavuji… ⏹")
 
     # ---------- psaní chapadly ----------
+    @_rozpracovano("_povely")
     def type_text(self, text, x, y, w=None, sink=None, stop=None, cps=None, cw=None, caret=None):
         """Viditelné psaní (SPEC „Psaní“): chapadla ťukají text u (x, y) = začátek textu v poli (svisle střed
         řádku), pole široké w; overlay pošle 'start' (taps, ms), při každém ťuknutí
@@ -1500,6 +1531,7 @@ class Overlay:
         return typed
 
     # ---------- dotaz majiteli ----------
+    @_rozpracovano("_otazky")
     def confirm(self, question, timeout=None):
         """„Smí tvor …?“ – Ano/Ne v panelu. True/False; None = panel to neumí (bez panelu / overlay neběží).
         Timeout, Stop/Esc nebo pád overlaye = False (dialog se zavře)."""
@@ -1527,6 +1559,7 @@ class Overlay:
             out, self._hints = self._hints, []
         return out
 
+    @_rozpracovano("_otazky")
     def ask(self, question, timeout=600.0, options=None, cancel=None, show_wait=True):
         """Tvor se majitele na něco zeptá přímo v okně (doupěti) a v bublině u sebe; majitel odpoví tamtéž
         (klikem na možnost, „Najdi sám“ = prázdná odpověď, nebo vlastním textem). Vrací text odpovědi,
@@ -1556,6 +1589,7 @@ class Overlay:
         self.send("mood", mood=mood)
 
     # ---------- povely (SPEC) ----------
+    @_rozpracovano("_povely")
     def walk(self, x, y):
         kw = {"speed": round(WALK_PX_S * SPEED)} if SPEED_SET else {}   # overlay: px/s
         i = self.send("walk", ack=True, x=round(x, 1), y=round(y, 1), **kw)
@@ -1565,21 +1599,84 @@ class Overlay:
         self._acks.pop(str(i), None)
         return ok
 
-    def click(self, x, y, on_tap=None, cmd="click"):
+    TRACK_S = 0.1          # jak často se během cesty k cíli ptá track(), kde cíl je (s)
+    TRACK_PX = 3.0         # o kolik px se cíl musí posunout, aby se trajektorie opravila (retarget)
+
+    def _wait_tap(self, i, limit, track, x, y):
+        """Čeká na 'tap' povelu i a mezitím (každých TRACK_S) se ptá track(), kde je cíl: posun > TRACK_PX →
+        povel 'retarget' (stejné id, nový bod); None = prvek zmizel / vyměnil se → 'abort' a konec.
+        → (zpráva 'tap' nebo None, zrušeno?).  Stop / pád overlaye / konečné potvrzení čekání hned ukončí."""
+        key = str(i)
+        last = (float(x), float(y))
+        t0 = time.monotonic()
+        end = t0 + limit
+        hard_end = t0 + 2.0 * limit               # retargety cestu prodlouží, ale nejvýš na dvojnásobek
+        while True:
+            with self._cond:
+                def got():
+                    a = self._acks.get(key, {})
+                    return "tap" in a or any(f in a for f in self.FINAL)
+                self._cond.wait_for(lambda: got() or self._dead or _stopping(),
+                                    max(0.0, min(self.TRACK_S, end - time.monotonic())))
+                a = self._acks.get(key, {})
+                if "tap" in a:
+                    return a["tap"], False
+                if any(f in a for f in self.FINAL) or self._dead or _stopping():
+                    return None, False
+            if time.monotonic() >= end:
+                return None, False
+            try:
+                p = track()
+            except Stop as e:                     # zavřený prohlížeč / Stop uvnitř dotazu → nic neťukat
+                dlog("[track] přerušeno:", repr(e)[:160])
+                self.send("abort", id=i)
+                return None, True
+            except Exception as e:                # kontrola selhala → cíl neznámý, letí se dál na poslední bod
+                dlog("[track]", repr(e)[:160])
+                continue
+            if _stopping():
+                return None, False
+            if p is None:                         # prvek zmizel / vyměnil se → původní záměr se ruší
+                self.send("abort", id=i)
+                dlog("[track] cíl zmizel – abort", key)
+                return None, True
+            try:
+                nx, ny = float(p[0]), float(p[1])
+            except (TypeError, ValueError, IndexError):
+                continue
+            if math.hypot(nx - last[0], ny - last[1]) > self.TRACK_PX:
+                with self._cond:                  # starší 'retargeted' by jinak vypadalo jako odpověď na nový
+                    self._acks.get(key, {}).pop("retargeted", None)
+                self.send("retarget", id=i, x=round(nx, 1), y=round(ny, 1))
+                last = (nx, ny)
+                self.last_pt = (nx, ny, time.monotonic())
+                end = min(hard_end, max(end, time.monotonic() + 0.5 * limit))
+
+    @_rozpracovano("_povely")
+    def click(self, x, y, on_tap=None, cmd="click", track=None):
         """Pavouk ťukne nohou do (x, y). on_tap() se zavolá v okamžiku dotyku – a jen tehdy (kontaktní brána):
         když overlay běží a dotyk nepotvrdí, skutečný klik se naslepo nevydá; po Stop / v nové generaci taky ne.
-        Bez overlaye (neběží / spadl) není co synchronizovat a on_tap() proběhne hned."""
+        Bez overlaye (neběží / spadl) není co synchronizovat a on_tap() proběhne hned.
+        track() (volitelně): během cesty vrací aktuální bod cíle na obrazovce (x, y), nebo None = prvek
+        zmizel / vyměnil se.  Posun → 'retarget' (trajektorie se opraví), None → 'abort' a on_tap se nezavolá."""
         self.last_pt = (float(x), float(y), time.monotonic())
         k = kontakt.Kontakt(cmd)
         i = self.send(cmd, ack=True, x=round(x, 1), y=round(y, 1))
         t0 = time.monotonic()
         limit = self.T_CLICK * self.scale
-        tap = self._wait(i, "tap", limit) if i is not None else None
+        zruseno = False
+        if i is None:
+            tap = None
+        elif track is not None:
+            tap, zruseno = self._wait_tap(i, limit, track, x, y)
+        else:
+            tap = self._wait(i, "tap", limit)
         try:
             if not on_tap:
                 return None
-            vysl, hodnota = kontakt.provest(k, on_tap, potvrzeno=tap is not None,
-                                            overlay_bezi=i is not None and self.on, stop=_stopping)
+            vysl, hodnota = kontakt.provest(k, on_tap, potvrzeno=tap is not None or zruseno,
+                                            overlay_bezi=i is not None and self.on, stop=_stopping,
+                                            over=(lambda: "cíl zmizel nebo se vyměnil") if zruseno else None)
             if vysl != kontakt.SPLNENO:
                 dlog("kontakt", k.klic, vysl)
                 return None
@@ -1589,6 +1686,7 @@ class Overlay:
                 self._wait(i, "done", max(0.5 * min(1.0, self.scale), limit - (time.monotonic() - t0)))
                 self._acks.pop(str(i), None)
 
+    @_rozpracovano("_povely")
     def scroll(self, dy, ms, x=None, y=None, leg=None, on_start=None, band=None, on_grip=None):
         """Chapadlo se zapře o stránku a táhne (nebo tlačí) ji; on_start(dy, ms) – JS skrol stejné délky –
         se zavolá při 'start'; těsně před ním on_grip((x, y)) s bodem úchopu na obrazovce (když ho overlay
@@ -1625,6 +1723,7 @@ class Overlay:
                 self._wait(i, "done", max(0.3 * min(1.0, self.scale), total - (time.monotonic() - t0)))
                 self._acks.pop(str(i), None)
 
+    @_rozpracovano("_povely")
     def drag(self, x, y, dx, dy, ms, on_start=None):
         """Chapadlo uchopí věc na obrazovce v (x, y) a odnese ji o (dx, dy). on_start(ms) se zavolá v okamžiku
         úchopu (nebo po timeoutu – vždy): skutečný posun musí běžet stejně dlouho a stejnou křivkou."""
@@ -2176,6 +2275,18 @@ SF_COOKIE_FIND_JS = (COOKIE_JS
 PW_CIL_JS = ("([x, y, s]) => { const a = document.querySelector(s); const e = document.elementFromPoint(x, y);"
              " if (!a || !e) return false; const l = e.closest('label');"
              " return a === e || a.contains(e) || !!(l && (l.contains(a) || l.control === a)); }")
+# kde je TEĎ označený prvek (Playwright, souřadnice výřezu); null = zmizel / vyměnil se (jiný uzel se stejným
+# označením) / je neviditelný.  Bod kliku z něj počítá Spider._click_target stejně jako na začátku.
+PW_TRACK_JS = ("s => { const a = window.__spiderTrackEl, b = document.querySelector(s);"
+               " if (!a || !a.isConnected || a !== b) return null; const r = a.getBoundingClientRect();"
+               " if (r.width < 1 || r.height < 1) return null;"
+               " return {left: r.left, top: r.top, width: r.width, height: r.height}; }")
+# totéž v Safari / klonu (JS přes AppleScript / CDP): bod na obrazovce stejným vzorcem jako SF_LINK_JS
+SF_TRACK_JS = ("(function(){var a=document.querySelector('[data-tvor-target]');"
+               "if(!a||!a.isConnected)return 'null';var r=a.getBoundingClientRect();"
+               "if(r.width<1||r.height<1||r.bottom<0||r.top>innerHeight)return 'null';"
+               "var l=screenX+(outerWidth-innerWidth)/2+r.left,tp=screenY+(outerHeight-innerHeight)+r.top;"
+               "return JSON.stringify({x:l+Math.min(r.width/2,80),y:tp+r.height/2})})()")
 SF_CLICK_MARKED_JS = ("(function(){var a=window.__tvorTarget||document.querySelector('[data-tvor-target]');"
                       "if(a){a.click();window.__tvorTarget=null;return 1}return 0})()")
 
@@ -3128,6 +3239,50 @@ class Spider:
             return vstup()
         return tap
 
+    def _pw_track(self, sel, cil):
+        """track() pro Overlay.click (Playwright): kde je označený prvek TEĎ → bod na obrazovce stejnou cestou
+        jako bod kliku (rámeček → bod ve výřezu → to_screen); cil [x, y] ve výřezu se přepíše, ať skutečný klik
+        i kontrola prvku míří na nové místo.  None = prvek zmizel, vyměnil se nebo odjel z výřezu.  Když se
+        stránka zrovna nedá zeptat (navigace, chyba JS), vrátí poslední známý bod – nic se neruší naslepo."""
+        def track():
+            r = self._js(PW_TRACK_JS, sel, "?")
+            if r == "?":
+                return self.to_screen(cil[0], cil[1])
+            if not isinstance(r, dict):
+                return None
+            try:
+                x = float(r["left"]) + min(float(r["width"]) / 2, 60)
+                y = float(r["top"]) + float(r["height"]) / 2
+            except (KeyError, TypeError, ValueError):
+                return self.to_screen(cil[0], cil[1])
+            if not (0 <= x < self.vw and 0 <= y < self.vh):
+                return None
+            cil[0], cil[1] = x, y
+            return self.to_screen(x, y)
+        return track
+
+    @staticmethod
+    def _sf_track(sf, last):
+        """track() pro Overlay.click v Safari / klonu (JS klik na [data-tvor-target]): bod na obrazovce ze
+        SF_TRACK_JS; None = odkaz zmizel / vyměnil se.  Chyba dotazu → poslední známý bod (last [x, y])."""
+        def track():
+            try:
+                p = json.loads(sf.js(SF_TRACK_JS) or "\"?\"")
+            except (Stop, SF.NotAllowed):
+                raise
+            except Exception:
+                return tuple(last)
+            if p is None:
+                return None
+            if not isinstance(p, dict):
+                return tuple(last)
+            try:
+                last[0], last[1] = float(p["x"]), float(p["y"])
+            except (KeyError, TypeError, ValueError):
+                pass
+            return tuple(last)
+        return track
+
     def _pw_na_miste(self, x, y, sel):
         """Playwright: v bodě kliku je pořád označený prvek (nebo jeho potomek / jeho popisek)?"""
         return self._js(PW_CIL_JS, [x, y, sel], False) is True or "prvek už není na místě kliku"
@@ -3176,7 +3331,7 @@ class Spider:
         if self._sf_shown(sf):
             look(self.overlay, js_rect(pt), 1.4)                # tlačítko, na které chapadlo sáhne
             self.overlay.click(float(pt["x"]), float(pt["y"]),
-                               on_tap=self._na_dotyk(k, lambda: sf.js(SF_CLICK_MARKED_JS)))
+                               on_tap=Spider._na_dotyk(k, lambda: sf.js(SF_CLICK_MARKED_JS)))
         else:
             self._brana_web(k, lambda: sf.js(SF_CLICK_MARKED_JS))
         return True
@@ -3201,7 +3356,8 @@ class Spider:
                     "if(a){a.click();return 1}return 0})()")
         if self._sf_shown(sf):
             look(self.overlay, js_rect(pt), 1.4)                # odkaz, na který tvor klikne
-            self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=self._na_dotyk(k, lambda: sf.js(js_click)))
+            self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=Spider._na_dotyk(k, lambda: sf.js(js_click)),
+                               track=Spider._sf_track(sf, [float(pt["x"]), float(pt["y"])]))
         else:
             self._brana_web(k, lambda: sf.js(js_click))
         t0 = time.monotonic()
@@ -3480,7 +3636,7 @@ class Spider:
                 self.fx("press")
                 self.fx("ring", x, y)
                 return self._mouse_click(x, y)
-            self.overlay.click(*self.to_screen(x, y), on_tap=self._na_dotyk(
+            self.overlay.click(*self.to_screen(x, y), on_tap=Spider._na_dotyk(
                 k, tap, over=lambda: self._pw_na_miste(x, y, '[data-spider-field="1"]')))
             self.fx("untarget")
             self.pos = (x, _clamp(y + 90, 24, self.vh - 24))
@@ -3700,17 +3856,20 @@ class Spider:
         y = r["top"] + r["height"] / 2
         if not (0 <= x < self.vw and 0 <= y < self.vh):
             return False
-        self._js("s => { const e = document.querySelector(s); if (e) e.classList.add('__spider_mark'); }", sel)
+        self._js("s => { const e = document.querySelector(s); window.__spiderTrackEl = e || null;"
+                 " if (e) e.classList.add('__spider_mark'); }", sel)
         self.say(f"Klikám: {url[:70]}")
-        na_miste = lambda: self._pw_na_miste(x, y, sel)               # noqa: E731
+        cil = [x, y]                                   # bod kliku ve výřezu; track() ho posouvá s prvkem
+        na_miste = lambda: self._pw_na_miste(cil[0], cil[1], sel)     # noqa: E731
         if self.overlay.on:
             self.fx("target", {"left": r["left"], "top": r["top"], "width": r["width"], "height": r["height"]})
 
             def tap():
                 self.fx("press")
-                self.fx("ring", x, y)
-                return self._real_click(x, y, url)
-            ok = self.overlay.click(*self.to_screen(x, y), on_tap=self._na_dotyk(k, tap, over=na_miste))
+                self.fx("ring", cil[0], cil[1])
+                return self._real_click(cil[0], cil[1], url)
+            ok = self.overlay.click(*self.to_screen(x, y), on_tap=Spider._na_dotyk(k, tap, over=na_miste),
+                                    track=self._pw_track(sel, cil))
             self.fx("untarget")
             self.pos = (x, _clamp(y + 90, 24, self.vh - 24))
         else:
@@ -5471,12 +5630,73 @@ class App:
                 pass
             self._esc = None
 
+    UNFINISHED_RESTART_S = 2 * 3600    # přerušený úkol (paměť jen v procesu) brání restartu nejvýš tak dlouho
+
+    def _restart_brani(self):
+        """Proč se teď Tvor NESMÍ restartovat po aktualizaci (zadání, oddíl 11: jen v nečinnosti, bez neuložené
+        práce a bez čekajících vstupů) – text důvodu, nebo None = smí."""
+        ov = self.overlay
+        try:
+            if self.running or socialni.bezi():
+                return "běží úkol"
+        except Exception:
+            return "běží úkol"
+        if getattr(ov, "ceka_na_majitele", False):
+            return "čeká se na odpověď majitele"
+        if getattr(ov, "rozpracovano", False):
+            return "chapadla mají rozpracovaný povel"
+        if getattr(self, "_ukol_ceka", False):
+            return "ve frontě čeká úkol"
+        q = getattr(ov, "inbox", None)
+        try:
+            with q.mutex:
+                if any(isinstance(m, dict) and (m.get("task") or "key" in m) for m in list(q.queue)):
+                    return "ve frontě čeká úkol"
+        except AttributeError:
+            pass
+        u = self.unfinished
+        if u and time.monotonic() - u.get("t", 0.0) < self.UNFINISHED_RESTART_S:
+            return "rozpracovaný úkol (pokračuj) by se ztratil"
+        try:
+            if any(x.get("stav") == "odesila" for x in prodej.fronta()):
+                return "odesílá se schválená zpráva"
+        except Exception:
+            pass
+        return None
+
+    def _aktualizace_hlas(self, text):
+        """Stav aktualizace do Doupěte (u přepínače „Aktualizovat se sám“) a do konzole – jen když se změní."""
+        text = " ".join(str(text or "").split())[:300]
+        if text == getattr(self, "_akt_text", None):
+            return
+        self._akt_text = text
+        if text:
+            console.print("[dim]🔄 Aktualizace: %s[/]" % text)
+        if not self.running:                       # busy=False je v nečinnosti pravda; nese jen stav aktualizace
+            try:
+                self.overlay.send("busy", on=False, aktualizace=text)
+            except Exception:
+                pass
+
     def _aktualizace_tik(self):
-        """Sám se aktualizuje z GitHubu, když nic nedělá a majitel nesahá na Mac (aktualizace.py)."""
+        """Sám se aktualizuje z GitHubu, když nic nedělá a majitel nesahá na Mac (aktualizace.py).  Restart jen
+        v nečinnosti, bez neuložené práce a bez čekajících vstupů (_restart_brani); stažená verze jinak počká."""
         try:
             import aktualizace
-            if aktualizace.tik(klid_s=socialni.klid_s(), bezi=bool(self.running or socialni.bezi())) != "restart":
+            brani = self._restart_brani()
+            if not getattr(self, "_restart_ceka", False):
+                if aktualizace.tik(klid_s=socialni.klid_s(),
+                                   bezi=bool(self.running or socialni.bezi()) or brani is not None) != "restart":
+                    self._aktualizace_hlas(aktualizace.hlaseni())
+                    return
+                self._restart_ceka = True          # nová verze je na disku – restart, až bude klid
+                brani = self._restart_brani()      # stahování chvíli trvalo: mezitím mohl přijít úkol
+            if brani is None and not aktualizace.zapnuto():
+                brani = "samo-aktualizace je vypnutá"
+            if brani is not None:
+                self._aktualizace_hlas("Nová verze je stažená – restartuju se, až bude klid (%s)." % brani)
                 return
+            self._aktualizace_hlas("Nová verze – restartuju se.")
             try:
                 self.overlay.say("Mám novou verzi – hned jsem zpátky.", for_=3.0)
             except Exception:
@@ -6538,7 +6758,8 @@ class App:
         if prev:                                   # přerušené navázání = pořád ten původní úkol (+ nový pokyn)
             orig = prev["task"] if is_continue(msg) else "%s – %s" % (prev["task"], msg)
             pr = _merge_progress(prev.get("progress"), pr)
-        self.unfinished = {"task": orig, "progress": pr if isinstance(pr, dict) else None, "why": why, "age": 0}
+        self.unfinished = {"task": orig, "progress": pr if isinstance(pr, dict) else None, "why": why, "age": 0,
+                           "t": time.monotonic()}
         done = progress_text(self.unfinished["progress"], limit=8)
         self.history += [{"role": "user", "content": msg},
                          {"role": "assistant", "content": ("⏹ Úkol „%s“ jsem NEDOKONČIL (%s). %s" % (
@@ -6578,6 +6799,7 @@ class App:
                 m = ov.next_message(timeout=0.3)
                 if STOP.is_set() or ov.quit_requested or (m and m.get("quit")):
                     raise UserQuit()
+                self._ukol_ceka = pending is not None or bool(m and m.get("task"))   # restart po aktualizaci počká
                 self._idle_tick()
                 if m is None:
                     if not ov.on:
