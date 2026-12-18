@@ -2173,6 +2173,9 @@ SF_COOKIE_FIND_JS = (COOKIE_JS
              "                           t: (e.innerText || e.value || '').trim().slice(0, 40)}); };", 1)
     .replace("if (e && vis(e)) { e.click(); return s; }", "if (e && vis(e)) return __mark(e);", 1)
     .replace("if (b) { const t = txt(b); b.click(); return t; }", "if (b) return __mark(b);", 1))
+PW_CIL_JS = ("([x, y, s]) => { const a = document.querySelector(s); const e = document.elementFromPoint(x, y);"
+             " if (!a || !e) return false; const l = e.closest('label');"
+             " return a === e || a.contains(e) || !!(l && (l.contains(a) || l.control === a)); }")
 SF_CLICK_MARKED_JS = ("(function(){var a=window.__tvorTarget||document.querySelector('[data-tvor-target]');"
                       "if(a){a.click();window.__tvorTarget=null;return 1}return 0})()")
 
@@ -3082,6 +3085,53 @@ class Spider:
             dlog("safari: souhlasové okno nejde zavřít:", e)
             return None
 
+    # ---------- kontaktní brána pro web (Playwright, Safari/Chrome přes JavaScript) ----------
+    def _brana_web(self, k, vstup, over=None):
+        """Vstup MIMO Overlay.click (overlay neběží, okno není vidět): projde kontakt.provest právě jednou, jen
+        v generaci zachycené na začátku akce (k) a po kontrole cíle (over).  Výjimky vstupu (BrowserClosed…)
+        projdou beze změny.  → hodnota vstupu; None = nevydáno (cíl se změnil / duplicita); Stop → TaskStopped."""
+        chyba = []
+
+        def obal():
+            try:
+                return vstup()
+            except BaseException as e:           # noqa: BLE001 – předat volajícímu původní výjimku
+                chyba.append(e)
+                return None
+        vysl, hodnota = kontakt.provest(k, obal, potvrzeno=True, overlay_bezi=False, over=over, stop=_stopping)
+        if chyba:
+            raise chyba[0]
+        if vysl == kontakt.SPLNENO:
+            return hodnota
+        dlog("kontakt", k.klic, vysl)
+        if vysl == kontakt.PRERUSENO:
+            self.check_quit()
+            raise TaskStopped(CA.STOP_WHY[0] or "Stop")
+        return None
+
+    @staticmethod
+    def _na_dotyk(k, vstup, over=None):
+        """on_tap pro Overlay.click: brána tam už běží (vlastní Kontakt, žádné druhé provest) – tady jen generace
+        zachycená na ZAČÁTKU akce (k.gen) a kontrola, že cíl je pořád na místě.  Jinak se vstup nevydá (None)."""
+        def tap():
+            if not kontakt.platna(k.gen) or _stopping():
+                dlog("kontakt", k.klic, kontakt.PRERUSENO)
+                return None
+            if over is not None:
+                try:
+                    ok = over()
+                except Exception as e:
+                    ok = "kontrola cíle selhala: %s" % e
+                if ok is not True:
+                    dlog("kontakt", k.klic, kontakt.ZAMITNUTO, ok)
+                    return None
+            return vstup()
+        return tap
+
+    def _pw_na_miste(self, x, y, sel):
+        """Playwright: v bodě kliku je pořád označený prvek (nebo jeho potomek / jeho popisek)?"""
+        return self._js(PW_CIL_JS, [x, y, sel], False) is True or "prvek už není na místě kliku"
+
     def _sf_tap(self, sf, fx, fy):
         """Tvor dojde k oknu Safari a ťukne na místo v něm (fx, fy = podíl šířky a výšky okna)."""
         try:
@@ -3112,6 +3162,7 @@ class Spider:
         """Cookie / souhlasové okno: pavouk doběhne přesně na tlačítko (Přijmout vše …) a klikne. True = zavřeno."""
         if sf.js_ok is False:
             return False
+        k = kontakt.Kontakt("click")                       # generace na začátku akce (před hledáním a během)
         try:
             pt = json.loads(sf.js("(function(){try{return String((%s)(null)||'')}catch(e){return ''}})()"
                                   % SF_COOKIE_FIND_JS) or "null")
@@ -3124,15 +3175,17 @@ class Spider:
         self.say("Cookies pryč: %s" % (pt.get("t") or "zavřít"))
         if self._sf_shown(sf):
             look(self.overlay, js_rect(pt), 1.4)                # tlačítko, na které chapadlo sáhne
-            self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(SF_CLICK_MARKED_JS))
+            self.overlay.click(float(pt["x"]), float(pt["y"]),
+                               on_tap=self._na_dotyk(k, lambda: sf.js(SF_CLICK_MARKED_JS)))
         else:
-            sf.js(SF_CLICK_MARKED_JS)
+            self._brana_web(k, lambda: sf.js(SF_CLICK_MARKED_JS))
         return True
 
     def _sf_click_link(self, sf, url):
         """Je-li na stránce odkaz na url (výsledky hledání), pavouk k němu doběhne a skutečně na něj klikne."""
         if sf.js_ok is False:
             return False
+        k = kontakt.Kontakt("click")                       # generace na začátku akce
         cands = [url] + ([self.last_results[norm_url(url)]] if self.last_results.get(norm_url(url)) else [])
         try:
             pt = json.loads(sf.js(SF_LINK_JS % json.dumps(cands)) or "null")
@@ -3148,9 +3201,9 @@ class Spider:
                     "if(a){a.click();return 1}return 0})()")
         if self._sf_shown(sf):
             look(self.overlay, js_rect(pt), 1.4)                # odkaz, na který tvor klikne
-            self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=lambda: sf.js(js_click))
+            self.overlay.click(float(pt["x"]), float(pt["y"]), on_tap=self._na_dotyk(k, lambda: sf.js(js_click)))
         else:
-            sf.js(js_click)
+            self._brana_web(k, lambda: sf.js(js_click))
         t0 = time.monotonic()
         while time.monotonic() - t0 < 4:
             self.check_quit()
@@ -3410,6 +3463,7 @@ class Spider:
 
     def _search_via_form(self, eng, query):
         """Domovská stránka vyhledávače → chapadlo ťukne do pole → napíše dotaz → Enter. True = výsledky načteny."""
+        k = kontakt.Kontakt("click")                       # generace na začátku akce: Stop → žádný klik ani úhoz
         self._goto(eng["home"])
         r = self._js(SEARCH_FIELD_JS)
         if not r:
@@ -3426,20 +3480,26 @@ class Spider:
                 self.fx("press")
                 self.fx("ring", x, y)
                 return self._mouse_click(x, y)
-            self.overlay.click(*self.to_screen(x, y), on_tap=tap)
+            self.overlay.click(*self.to_screen(x, y), on_tap=self._na_dotyk(
+                k, tap, over=lambda: self._pw_na_miste(x, y, '[data-spider-field="1"]')))
             self.fx("untarget")
             self.pos = (x, _clamp(y + 90, 24, self.vh - 24))
         else:
             self._walk(x, y)
             self._js("p => window.__spiderRipple && window.__spiderRipple(p[0], p[1])", [x, y])
             time.sleep(0.12 / SPEED)
-            self._mouse_click(x, y)
+            self._brana_web(k, lambda: self._mouse_click(x, y),
+                            over=lambda: self._pw_na_miste(x, y, '[data-spider-field="1"]'))
         self.check_quit()
+        if not kontakt.platna(k.gen):
+            raise TaskStopped(CA.STOP_WHY[0] or "Stop")
         if not self._js(FIELD_FOCUS_JS, True, False):
             return False
         self.say(f"Píšu: {query}")
-        self._type_into_field(query, r)
+        self._type_into_field(query, r, gen=k.gen)
         self.check_quit()
+        if not kontakt.platna(k.gen):                  # Stop během psaní → Enter už ne
+            raise TaskStopped(CA.STOP_WHY[0] or "Stop")
         val = self._js(FIELD_VALUE_JS)
         if val != query:                         # fokus utekl apod. → nic neztratit, nic nezdvojit
             console.print(f"[dim]Pole obsahuje {str(val)[:60]!r} místo dotazu – opravuji[/]")
@@ -3457,7 +3517,9 @@ class Spider:
         sx, sy = self.to_screen(c["x"], c["y"])
         return sx, sy, self.offset[0] + c["x1"]
 
-    def _type_into_field(self, query, r):
+    def _type_into_field(self, query, r, gen=None):
+        gen = kontakt.generace() if gen is None else gen
+        stop = lambda: _stopping() or not kontakt.platna(gen)          # noqa: E731 – Stop / stará generace
         if self.overlay.on:
             mt = self._js(FIELD_METRICS_JS, query) or {}
             cw = mt.get("cw") if 2 <= (mt.get("cw") or 0) <= 40 else None
@@ -3474,10 +3536,10 @@ class Spider:
             self.fx("typing", True)
             try:
                 self.overlay.type_text(query, sx, sy, w, sink=self._kb_type, cps=TYPE_CPS, cw=cw,
-                                       caret=self._caret_screen)
+                                       caret=self._caret_screen, stop=stop)
             finally:
                 self.fx("typing", False)
-        else:
+        elif not stop():
             self._kb_type(query, delay=int(45 / SPEED))
 
     def _kb_type(self, chunk, delay=0):
@@ -3628,6 +3690,7 @@ class Spider:
         return pomocnici.report(res)
 
     def _click_target(self, url):
+        k = kontakt.Kontakt("click")                       # generace na začátku akce (před _reveal a chůzí)
         sel = '[data-spider-target="1"]'
         self.keep_visible()
         r = self._reveal(sel)
@@ -3639,6 +3702,7 @@ class Spider:
             return False
         self._js("s => { const e = document.querySelector(s); if (e) e.classList.add('__spider_mark'); }", sel)
         self.say(f"Klikám: {url[:70]}")
+        na_miste = lambda: self._pw_na_miste(x, y, sel)               # noqa: E731
         if self.overlay.on:
             self.fx("target", {"left": r["left"], "top": r["top"], "width": r["width"], "height": r["height"]})
 
@@ -3646,15 +3710,15 @@ class Spider:
                 self.fx("press")
                 self.fx("ring", x, y)
                 return self._real_click(x, y, url)
-            ok = self.overlay.click(*self.to_screen(x, y), on_tap=tap)
+            ok = self.overlay.click(*self.to_screen(x, y), on_tap=self._na_dotyk(k, tap, over=na_miste))
             self.fx("untarget")
             self.pos = (x, _clamp(y + 90, 24, self.vh - 24))
         else:
             self._walk(x, y)
             self._js("p => window.__spiderRipple && window.__spiderRipple(p[0], p[1])", [x, y])
             time.sleep(0.18 / SPEED)
-            ok = self._real_click(x, y, url)
-        return ok
+            ok = self._brana_web(k, lambda: self._real_click(x, y, url), over=na_miste)
+        return bool(ok)
 
     def _real_click(self, x, y, url):
         """Skutečný klik myši do stránky; počká na navigaci (nebo popup)."""
@@ -4143,12 +4207,16 @@ class Spider:
                     self._pred_okno = D.get_desktop().frontmost_app()
                 except Exception:
                     self._pred_okno = None
+            if karta is not None:                      # kontaktní brána: vstupy okna patří k generaci úkolu
+                karta.gen = ex._gen                    # (Stop → žádný klik ani úhoz z tohohle kola)
             with KL.ruce_pro(self):                    # klon bez vlastní myši počká, až ji pustí ostatní
                 return self._pc_run(client, ex, pc_task, skills, biz, soc, karta)
         except D.DesktopError as e:
             self.mood("confused")
             return f"Chyba: {e}"
         finally:
+            if karta is not None:
+                karta.gen = None
             if soc_mode is not None:
                 if ex.owner_busy:
                     soc_mode.majitel = True
@@ -6145,14 +6213,19 @@ class App:
             return False
         jm = KL.JMENA.get(klon.sit, klon.sit).capitalize()
         klon.nastav("prihlasuje")
+        karta = klon.spider.sf
         try:
-            vysl = KL.prihlas_sam(klon.spider.sf, klon.sit, udaje, lambda: KL.susenky_chromu(chrome),
+            if getattr(karta, "vlastni_mys", False):
+                karta.gen = kontakt.generace()     # celé přihlášení = jedna generace (Stop → už ani úhoz)
+            vysl = KL.prihlas_sam(karta, klon.sit, udaje, lambda: KL.susenky_chromu(chrome),
                                   stop=CA.STOP)
         except Exception as e:
             dlog("[klony] přihlášení:", klon.sit, type(e).__name__, str(e)[:160])
             vysl = "chyba"
         finally:
             udaje = None
+            if getattr(karta, "vlastni_mys", False):
+                karta.gen = None
         dlog("[klony] přihlášení:", klon.sit, vysl)
         if vysl == "ok":
             KL.ohlas_klona(klon, "✓ přihlášeno")

@@ -53,8 +53,13 @@ CONFIRM_MODES = ("always", "sensitive", "never")
 # mazání. Citlivé věci jen napřed ukáže a nechá majitele kývnout (okno „Ano/Ne“), aby ho nezneužila cizí stránka.
 # TVOR_PLNE_SCHOPNOSTI=0 vrátí přísný režim (tyhle věci pak tvor vůbec nedělá).
 PLNE_SCHOPNOSTI = os.getenv("TVOR_PLNE_SCHOPNOSTI", "1").strip().lower() not in ("0", "ne", "no", "false", "off")
-DEFAULT_BLOCKED = [] if PLNE_SCHOPNOSTI else ["Klíčenka", "Keychain Access", "Terminál", "Terminal",
-                                              "Nastavení systému", "System Settings", "Hesla", "Passwords"]
+# Výchozí zákaz (zadání, odd. 11): Klíčenka, Terminál, Nastavení systému a Hesla – v obou režimech. Platí pro NOVOU
+# instalaci (settings.json chybí, nebo v něm chybí klíč blocked_apps). Uložený seznam majitele (i prázdný) se nikdy
+# nepřepisuje. Zakázanou aplikaci odemkne jen majitel tím, že ji sám ze seznamu smaže – potvrzení Ano zákaz neruší
+# (_owner_rules běží před pevným „zeptej se“). Další jména týchž aplikací (System Preferences, bundle id…) chytá
+# BUNDLE_ALIASES přes app_keys().
+DEFAULT_BLOCKED = ["Klíčenka", "Keychain Access", "Terminál", "Terminal",
+                   "Nastavení systému", "System Settings", "Hesla", "Passwords"]
 DEFAULTS = {
     "web": True,                 # hledat a číst na internetu (Playwright)
     "open_apps": True,           # spouštět aplikace
@@ -72,6 +77,8 @@ DEFAULTS = {
 # co nechce. DEFAULTS výš jsou jen nouzové hodnoty pro poškozený soubor / chybějící klíč (opatrné).
 FACTORY = {"web": True, "open_apps": True, "files": True, "see_screen": True, "computer_control": True,
            "typing": True, "confirm": "never", "publish_own": True}
+# Pozor: FACTORY záměrně NEobsahuje blocked_apps – přechod ze starší verze (raw.update(FACTORY)) tak seznam
+# majitele nechá být; nový soubor dostane DEFAULT_BLOCKED přes DEFAULTS v sanitize().
 SETTINGS_VERSION = 3
 # Jednoduché přepínače v panelu → která pole nastavují
 SIMPLE = {
@@ -87,8 +94,9 @@ SIMPLE_LABELS_CS = {
     "default_targets": "Kam dávat příspěvky, když neřeknu kam (např. Facebook – můj profil)",
     "blocked_apps": "Sem nikdy nesahej (aplikace oddělené čárkou)",
 }
-HARD_SHORT_CS = (("Umí všechno jako ty: Terminál, Nastavení, hesla, platby, mazání. U hesel, plateb, trvalého mazání "
-                  "a zabezpečení macOS se tě napřed krátce zeptá. Stop nebo Esc ho hned zastaví.") if PLNE_SCHOPNOSTI else
+HARD_SHORT_CS = (("Umí skoro všechno jako ty. Klíčenka, Terminál, Nastavení systému a Hesla jsou ze začátku zakázané – "
+                  "povolíš je jen ty (smaž je ze seznamu zakázaných), pouhé Ano zákaz neruší. U hesel, plateb, "
+                  "trvalého mazání a zabezpečení macOS se tě napřed krátce zeptá. Stop nebo Esc ho hned zastaví.") if PLNE_SCHOPNOSTI else
                  ("Vždy platí: nezadává hesla ani platební údaje, nemaže soubory, nemění zabezpečení macOS; "
                   "odeslat zprávu nebo něco koupit smí jen s tvým výslovným Ano. Stop nebo Esc ho hned zastaví."))
 BOOL_FIELDS = ("web", "open_apps", "files", "see_screen", "computer_control", "typing", "publish_own")
@@ -116,6 +124,7 @@ HARD_RULES_CS = [
     "Hesla, platby, bankovnictví, trvalé mazání, rizikové příkazy v Terminálu, správci hesel a zabezpečení macOS: "
     "tvor to umí, ale napřed se tě zeptá (Ano/Ne).",
     "Na svůj vlastní panel a soubor settings.json nesahá – sám si nic nepovolí.",
+    "Aplikaci ze seznamu zakázaných nepoužije, dokud ji ze seznamu sám nesmažeš – potvrzení Ano zákaz neruší.",
 ] if PLNE_SCHOPNOSTI else [
     "Nikdy nepíše do polí pro hesla ani do jiných zabezpečených polí.",
     "Nikdy nezadává údaje platebních karet ani přihlašovací údaje do bankovnictví.",
