@@ -11,6 +11,16 @@ render_preview.py (cairo) look identical.
 
 Protocol (one JSON object per line, see SPEC.md):
   {"cmd":"walk","id":..,"x":..,"y":..[,"speed":px/s]}         -> done
+  {"cmd":"walk","id":..,"x":..,"y":..,"via":[[x,y],...]}  or  {"cmd":"path","id":..,"points":[[x,y],...]}
+                                                              -> via(i)..., done   (z okna do okna přes
+                                             společnou hranu / po viditelné ploše: projde body plynule, nestaví)
+  {"cmd":"hop_edge","id":..,"out":[x,y],"in":[x,y][,"out_edge"|"in_edge":"L|R|T|B"][,"out_rect"|"in_rect":[x,y,w,h]]}
+                                                              -> via, crossed, anchored, done   (krátký odchod
+                                             za hranu jednoho displeje a příchod na hraně druhého; přenos jen
+                                             mimo viditelnou plochu; povely přijaté mezitím (tap…) čekají ve
+                                             frontě – jejich acky přijdou až po 'anchored')
+  {"cmd":"omezit_pohyb","on":true|false}     omezený pohyb (zadání odd. 9): žádné toulání, hry, gesta ani bláznivé
+                                             chvilky skinů, menší dech; krok, dotyk a pohled zůstanou čitelné
   {"cmd":"click"|"tap","id":..,"x":..,"y":..[,"leg":"L"|"R"]} -> tap, done
   {"cmd":"scroll","id":..,"dy":..,"ms":..[,"x":..,"y":..][,"leg":"L"|"R"]}
                                                               -> start, done
@@ -93,6 +103,13 @@ FEMUR, TIBIA = 42.0, 53.0               # -> reach ~95 px (~3,3x menšího těla
 MAX_STRETCH = 1.5                       # task tendrils may stretch this much
 BASE_W, TIP_W = 16.0, 2.3              # the tip is a visible pad, not a needle
 WALK_SPEED, WANDER_SPEED, REST_SPEED = 780.0, 220.0, 620.0
+CALM_HAPPY = 0.5                        # omezený pohyb: radost ve tváři nejvýš takhle (výraz ano, bláznění ne)
+CALM_DIP_EVERY = 3.0                    # s - viz geometry(): skiny si bláznivou chvilku nenaplánují
+PATH_PASS = 14.0                        # px - průjezdní bod cesty (walk via) je „projitý“ v téhle blízkosti
+PATH_CORNER_MIN = 150.0                 # px/s - nejnižší rychlost v ostré zatáčce cesty (nezastaví se)
+HOP_HIDE = 170.0                        # px - jak daleko za hranu displeje tvor odejde (celé tělo i chapadla zmizí)
+HOP_SETTLE = 0.12                       # s - po příchodu stojí na všech oporách tak dlouho, pak 'anchored'
+HOP_ANCHOR_MAX = 2.5                    # s - pojistka: 'anchored' nejpozději takhle po příchodu
 HOP_DIST = 380.0                        # px - dál než tohle = daleký cíl: rychlejší chůze (FAR_SPEED), žádný skok
 ACCEL = 1900.0
 # Locomotion has two regimes.  Stepping looks smooth only while the tips move slowly, so the
@@ -462,6 +479,11 @@ class SpiderSim:
         self._next_curious = 8.0
         self._last_flinch = -1e9
         self._last_peek = -1e9
+        self._calm_dip = -1e9
+        self._geo_t = 0.0
+        self.omezit = False                 # omezit pohyb (zadání, odd. 9): žádné toulání, hry ani ozdobné akce
+        self._goal_vc = None                # (goal, v) – průjezdní bod cesty: tělo jím projde rychlostí v, nezastaví
+        self.hop = None                     # běžící přechod za hranu displeje (hop_edge) – vstupy čekají na 'anchored'
         self.reset_legs()
 
     # ------------------------------------------------------------ helpers --
@@ -642,9 +664,27 @@ class SpiderSim:
             self.think_kind = "wait" if m.get("kind") == "wait" else "think"   # wait = čeká na načtení stránky
             self._think_t = 0.0
             self._think_wait = 0.25
-        elif c in ("walk", "jump"):
-            self._enqueue({"kind": "walk", "id": aid, "x": _num(m["x"]), "y": _num(m["y"]),
-                           "speed": m.get("speed"), "jump": c == "jump" or bool(m.get("jump")), "legacy": False})
+        elif c in ("walk", "jump", "path"):
+            via = m.get("via") if m.get("via") is not None else m.get("points", m.get("path"))
+            pts = self._pts(via) if via is not None else []
+            if m.get("x") is not None or m.get("y") is not None or c != "path":
+                pts.append(self._pt((m.get("x"), m.get("y"))))
+            if not pts:
+                raise ValueError("path needs points")
+            t = {"kind": "walk", "id": aid, "x": pts[-1][0], "y": pts[-1][1],
+                 "speed": m.get("speed"), "jump": c == "jump" or bool(m.get("jump")), "legacy": False}
+            if len(pts) > 1 and not t["jump"]:
+                t["pts"] = pts
+            self._enqueue(t)
+        elif c == "hop_edge":
+            o, i = self._pt(m.get("out")), self._pt(m.get("in"))
+            self._enqueue({"kind": "hop", "id": aid, "out": o, "in": i, "x": i[0], "y": i[1],
+                           "out_dir": self._edge_dir(o, m.get("out_edge"), m.get("out_rect")),
+                           "in_dir": self._edge_dir(i, m.get("in_edge"), m.get("in_rect")),
+                           "speed": m.get("speed")})
+        elif c in ("omezit_pohyb", "reduce_motion"):
+            self._set_omezit(m.get("on", True))
+            self._ack(aid, "done", on=self.omezit)
         elif c in ("click", "tap"):
             self._enqueue({"kind": "click", "id": aid, "x": _num(m["x"]), "y": _num(m["y"]),
                            "leg": m.get("leg"), "speed": m.get("speed")})
@@ -689,6 +729,54 @@ class SpiderSim:
         else:
             self._ack(aid, "error", msg="unknown cmd %r" % c)
 
+    @staticmethod
+    def _pt(p):
+        """[x, y] → (x, y) s konečnými čísly (jinak ValueError → ack error)."""
+        if not isinstance(p, (list, tuple)) or len(p) < 2:
+            raise ValueError("bad point %r" % (p,))
+        x, y = _num(p[0]), _num(p[1])
+        if not (math.isfinite(x) and math.isfinite(y)):
+            raise ValueError("bad point %r" % (p,))
+        return (x, y)
+
+    def _pts(self, via):
+        if not isinstance(via, (list, tuple)):
+            raise ValueError("via must be a list of [x, y]")
+        if len(via) > 64:
+            raise ValueError("via: at most 64 points")
+        return [self._pt(p) for p in via]
+
+    def _edge_dir(self, p, edge=None, rect=None):
+        """Jednotkový směr VEN z displeje u bodu p na jeho hraně: podle edge (L/R/T/B), jinak podle nejbližší
+        hrany obdélníku rect [x, y, w, h] (výchozí = plocha simulace)."""
+        dirs = {"L": (-1.0, 0.0), "R": (1.0, 0.0), "T": (0.0, -1.0), "B": (0.0, 1.0)}
+        e = str(edge or "").strip()[:1].upper()
+        if e in dirs:
+            return dirs[e]
+        try:
+            rx, ry, rw, rh = (float(_num(v)) for v in rect[:4])
+        except (TypeError, ValueError, IndexError):
+            rx, ry, rw, rh = 0.0, 0.0, self.w, self.h
+        x, y = p
+        d = {"L": abs(x - rx), "R": abs(rx + rw - x), "T": abs(y - ry), "B": abs(ry + rh - y)}
+        return dirs[min(d, key=d.get)]
+
+    def _set_omezit(self, on):
+        on = bool(on) and str(on).strip().lower() not in ("0", "false", "off", "no", "ne")
+        self.omezit = on
+        if not on:
+            return
+        if self.gest is not None and self.gest["kind"] != "wave":   # mávnutí = kontakt s majitelem, zůstane
+            self._abort_act()
+        if self.task is None:
+            if self._wander_walking or self.hang is not None or self.sel is not None:
+                self.goal = None
+            self._wander_walking = False
+        if self._sel_act is not None:
+            self._release_legs(self._sel_act)
+            self._sel_act = None
+        self.web_idle = 0.0
+
     def _note_command(self):
         """Any command counts as activity: resets the sleep timer and wakes the creature."""
         self._quiet = 0.0
@@ -704,7 +792,7 @@ class SpiderSim:
             self._blink = 0.05                     # eyes open with a quick blink
             self._blink2 = True
             self.excite = max(self.excite, 0.4)
-            if stretch and self.task is None and not self.queue:
+            if stretch and self.task is None and not self.queue and not self.omezit:
                 self._start_act("stretch", wake=True)
 
     def _set_mood(self, mood):
@@ -713,7 +801,7 @@ class SpiderSim:
             raise ValueError("unknown mood %r" % mood)
         if mood in ("happy", "confused"):
             self.mood_tmp = (mood, self.t + MOOD_DUR)
-            if self.task is None and not self.queue and not self._fleeing():
+            if self.task is None and not self.queue and not self._fleeing() and not self.omezit:
                 self._start_act("happy" if mood == "happy" else "scratch")
         else:
             self.mood = mood
@@ -900,7 +988,10 @@ class SpiderSim:
         self.queue.clear()
         if self.task:
             self._ack(self.task.get("id"), "cancelled")
+            hop = self.task if self.task.get("kind") == "hop" else None
             self._end_task()
+            if hop is not None:
+                self._hop_cancelled(hop)
         self.goal = None
         self.face = None
 
@@ -973,10 +1064,14 @@ class SpiderSim:
         if self.grip is not None:
             self.grip[3] = 0.0                     # a held grip lets go (the mark fades)
         self.goal = None
+        hop = t if t.get("kind") == "hop" else None
         self._end_task()                           # locked tendrils swing home smoothly
+        if hop is not None:
+            self._hop_cancelled(hop)
 
     def _end_task(self):
         self.task = None
+        self._goal_vc = None
         self.face = None
         for l in self.legs:
             if l.locked:
@@ -1110,13 +1205,145 @@ class SpiderSim:
                 self._ack(t["id"], "done")
                 self.task = None
                 return
+            if t.get("pts"):
+                self._start_path(t, t["pts"], clamp_screen=True)
+                t["ph"] = "go"
+                return
             self.goal = (x, y)
             self.goal_speed = self._speed_of(t, WALK_SPEED * self.s)
             self.face = None
             t["ph"] = "go"
-        elif t["ph"] == "go" and self.goal is None:
-            self._ack(t["id"], "done")
-            self.task = None
+        elif t["ph"] == "go":
+            if t.get("pts") and not self._follow_path(t, h):
+                return
+            if self.goal is None:
+                self._ack(t["id"], "done")
+                self.task = None
+
+    # ---- cesta přes body (z okna do okna přes společnou hranu / po viditelné ploše, zadání odd. 6)
+    def _start_path(self, t, pts, clamp_screen=True, speed=None):
+        s = self.s
+        if clamp_screen:
+            pts = [self._clamp_screen(x, y) for x, y in pts]
+        t["wp"] = list(pts)
+        t["wi"] = 0
+        t["wprev"] = (self.x, self.y)
+        length, px, py = 0.0, self.x, self.y
+        for x, y in pts:
+            length += math.hypot(x - px, y - py)
+            px, py = x, y
+        sp = speed
+        if sp is None:
+            sp = WALK_SPEED * s * (1.12 if self.mood == "focused" else 1.0)
+            if t.get("speed") is not None:
+                try:
+                    sp = _num(t["speed"])
+                except (TypeError, ValueError):
+                    pass
+            elif length > HOP_DIST * s:
+                sp = max(sp, FAR_SPEED * s)
+        self.goal_speed = clamp(sp, 40.0, 3600.0)
+        self.face = None
+        self._path_goal(t)
+
+    def _path_goal(self, t):
+        """Nastaví cíl na aktuální bod cesty; průjezdní bod dostane rychlost podle ostrosti zatáčky."""
+        s = self.s
+        pts, i = t["wp"], t["wi"]
+        gx, gy = pts[i]
+        self.goal = (gx, gy)
+        if i >= len(pts) - 1:
+            self._goal_vc = None
+            return
+        ax, ay = t["wprev"]
+        bx, by = pts[i + 1]
+        u1x, u1y, u2x, u2y = gx - ax, gy - ay, bx - gx, by - gy
+        n1, n2 = math.hypot(u1x, u1y), math.hypot(u2x, u2y)
+        cosang = (u1x * u2x + u1y * u2y) / (n1 * n2) if n1 > 1e-6 and n2 > 1e-6 else 1.0
+        k = (1.0 + cosang) / 2.0                         # 1 = rovně dál, 0 = otočka zpátky
+        vc = max(PATH_CORNER_MIN * s, self.goal_speed * k * k)
+        self._goal_vc = (self.goal, min(vc, self.goal_speed))
+
+    def _follow_path(self, t, h):
+        """Krok po cestě: u průjezdního bodu (nebo když ho tělo minulo) přepne na další bez zastavení.
+        → True, když už se jde k poslednímu bodu."""
+        pts, i = t["wp"], t["wi"]
+        if i >= len(pts) - 1:
+            return True
+        gx, gy = pts[i]
+        ax, ay = t["wprev"]
+        dx, dy = gx - self.x, gy - self.y
+        sp = math.hypot(self.vx, self.vy)
+        passed = (dx * (gx - ax) + dy * (gy - ay)) <= 0.0
+        if math.hypot(dx, dy) <= max(PATH_PASS * self.s, sp * h * 3.0) or passed:
+            t["wprev"] = (gx, gy)
+            t["wi"] = i + 1
+            self._ack(t.get("id"), "via", i=i)
+            self._path_goal(t)
+        return t["wi"] >= len(pts) - 1
+
+    # ---- přechod za hranu jednoho displeje a příchod na odpovídající hraně druhého (zadání odd. 6)
+    def _task_hop(self, t, h):
+        s = self.s
+        ph = t["ph"]
+        if ph == "start":
+            ox, oy = t["out"]
+            dx, dy = t["out_dir"]
+            hide = HOP_HIDE * s
+            self.hop = t
+            t["hid_out"] = (ox + dx * hide, oy + dy * hide)
+            ix, iy = t["in"]
+            ex, ey = t["in_dir"]
+            t["hid_in"] = (ix + ex * hide, iy + ey * hide)
+            self._start_path(t, [t["out"], t["hid_out"]], clamp_screen=False)
+            t["ph"] = "out"
+        elif ph == "out":
+            if not self._follow_path(t, h) or self.goal is not None:
+                return
+            # schovaný za hranou (mimo viditelnou plochu): přenese se za hranu druhého displeje
+            hx, hy = t["hid_in"]
+            ix, iy = t["in"]
+            self.x, self.y = hx, hy
+            self.vx = self.vy = 0.0
+            self.omega = 0.0
+            self.angle = math.atan2(iy - hy, ix - hx)
+            self.jx = self.jy = self.jvx = self.jvy = 0.0
+            self._pvx = self._pvy = 0.0
+            self.reset_legs()
+            self._ack(t.get("id"), "crossed")
+            self.goal = (ix, iy)
+            self._goal_vc = None
+            self.face = None
+            t["ph"] = "in"
+        elif ph == "in":
+            if self.goal is not None:
+                return
+            t["ph"] = "anchor"
+            t["tt"] = 0.0
+        elif ph == "anchor":
+            t["tt"] += h
+            grounded = all((not l.swing) and l.z <= 0.5 * s for l in self.legs if not l.locked)
+            if (self._settled() and grounded and t["tt"] >= HOP_SETTLE) or t["tt"] > HOP_ANCHOR_MAX:
+                self.hop = None
+                self._ack(t.get("id"), "anchored")
+                self._ack(t.get("id"), "done")
+                self.task = None
+
+    def _hop_cancelled(self, t):
+        """Zrušený přechod: když tělo zůstalo za hranou, vrátí se na viditelnou plochu (příchodem, ne skokem)."""
+        self.hop = None
+        if t.get("ph") not in ("out", "in"):
+            return
+        m = 30 * self.s
+        if -m <= self.x <= self.w + m and -m <= self.y <= self.h + m:
+            return
+        if t.get("ph") == "out" and "hid_in" in t:
+            self.x, self.y = t["hid_in"]
+            self.vx = self.vy = 0.0
+            self.reset_legs()
+        ix, iy = t["in"]
+        self.queue.appendleft({"kind": "walk", "id": None, "x": ix, "y": iy, "speed": None,
+                               "jump": False, "legacy": False, "ph": "start"})
 
     def _settled(self):
         return (math.hypot(self.vx, self.vy) < 4 * self.s and self.goal is None
@@ -1751,13 +1978,13 @@ class SpiderSim:
     # ------------------------------------------------------------ idle -----
     def _idle(self, h):
         s = self.s
-        if self.sel is not None and self.gest is None:
+        if self.sel is not None and self.gest is None and not self.omezit:
             self._hold_selection(h)
             return
         if self._sel_act is not None:
             self._release_legs(self._sel_act)
             self._sel_act = None
-        if self.hang is not None and self.gest is None:
+        if self.hang is not None and self.gest is None and not self.omezit:
             hx, hy = self.hang
             # visí šikmo vpravo dole, ne přímo pod kurzorem – tam majitel míří (menu, tlačítka)
             gx, gy = self._clamp_screen(hx + 150 * s, hy + (HANG_D + 70) * s, 30 * s)
@@ -1781,7 +2008,7 @@ class SpiderSim:
             self._think_tick(h)
             return
         self._think_home = None
-        if self.mode == "wander":
+        if self.mode == "wander" and not self.omezit:      # omezený pohyb: žádné toulání, stojí na místě
             if self.goal is None:
                 if self._wander_walking:
                     self._wander_walking = False
@@ -1927,7 +2154,7 @@ class SpiderSim:
                 gx, gy = self._clamp_screen(*self._zone_point(self.x + dx, self.y + 30.0 * s), -30 * s)
                 self._think_home = (gx, gy)
                 self.goal, self.goal_speed, self.face = (gx, gy), 260.0 * s, None
-        if self.goal is not None:
+        if self.goal is not None or self.omezit:     # omezený pohyb: jen ustoupí stranou, žádné ťukání ani přešlapy
             return
         self._think_wait -= h
         if self._think_wait > 0:
@@ -1954,7 +2181,7 @@ class SpiderSim:
 
     def _fidget_tick(self, h):
         """Now and then one planted tendril re-plants itself (tiny lift and set-down)."""
-        if self.asleep or self.goal is not None or math.hypot(self.vx, self.vy) > 5 * self.s:
+        if self.asleep or self.omezit or self.goal is not None or math.hypot(self.vx, self.vy) > 5 * self.s:
             return
         self._fidget -= h
         if self._fidget <= 0:
@@ -1976,7 +2203,9 @@ class SpiderSim:
         moving = self._cursor_recent()
         if self.asleep:
             if moving and d < WAKE_R * s:
-                self._wake(stretch=True)
+                self._wake(stretch=not self.omezit)
+            return
+        if self.omezit:                          # omezený pohyb: neuskakuje ani nejde za kurzorem (jen očima kouká)
             return
         a = self.gest
         kind = a["kind"] if a else None
@@ -2376,9 +2605,17 @@ class SpiderSim:
                 vmax = self.goal_speed * boost
                 if not self.flow and dist < FLOW_DIST * s:
                     vmax = min(vmax, STEP_SPEED * s * boost)      # short trips are walked, not flown
-                sp = min(vmax, math.sqrt(2 * acc * 0.8 * dist)) * max(align, 0.12 if dist < 8 * s else 0.0)
+                gv = self._goal_vc
+                vend = gv[1] if gv is not None and gv[0] == self.goal else 0.0   # průjezdní bod: nebrzdí do nuly
+                if vend > 0.0:
+                    sp = min(vmax, math.sqrt(vend * vend + 2 * acc * 0.8 * dist))
+                else:
+                    sp = min(vmax, math.sqrt(2 * acc * 0.8 * dist)) * max(align, 0.12 if dist < 8 * s else 0.0)
                 dvx, dvy = dx / dist * sp, dy / dist * sp
-            if dist < 0.6 * s and math.hypot(self.vx, self.vy) < 40 * s:
+            gv = self._goal_vc
+            if gv is not None and gv[0] == self.goal:
+                pass                                   # průjezdní bod přepne úkol (_follow_path), tady se nestojí
+            elif dist < 0.6 * s and math.hypot(self.vx, self.vy) < 40 * s:
                 self.x, self.y = self.goal
                 self.vx = self.vy = 0.0
                 self.goal = None
@@ -2677,9 +2914,9 @@ class SpiderSim:
         rng = self.rng
         # ---- sleep (rest mode only)
         idle_rest = self.mode == "rest" and self.task is None and not self.queue
-        if idle_rest and self.goal is None and self.gest is None and self.perch is not None:
+        if idle_rest and self.goal is None and self.gest is None and self.perch is not None and not self.omezit:
             self.web_idle += h
-        elif not idle_rest or self.goal is not None:
+        elif not idle_rest or self.goal is not None or self.omezit:
             self.web_idle = 0.0
         if self.web_idle > WEB_AFTER:
             if self.web_at is None or self.web_k <= 0.0:
@@ -2713,6 +2950,8 @@ class SpiderSim:
         # ---- breathing (phase integrated -> the rate can change without jumps)
         self.excite = max(0.0, self.excite - h * 0.5)
         f = 2.1 * (1.0 - 0.45 * self.sleep) * (1.0 + 1.3 * self.excite)
+        if self.omezit:
+            f *= 0.7                               # omezený pohyb: klidnější dech
         self.breath_ph = (self.breath_ph + f * h) % (TAU * 64)
         # ---- blinking (random, sometimes a double blink); closed while asleep
         if self.asleep:
@@ -2786,8 +3025,8 @@ class SpiderSim:
             # idle saccades: glance around now and then
             self._look_t -= h
             if self._look_t <= 0:
-                self._look_t = self.rng.uniform(0.9, 3.2)
-                if self.rng.random() < 0.3:
+                self._look_t = self.rng.uniform(0.9, 3.2) * (2.5 if self.omezit else 1.0)
+                if self.rng.random() < (0.6 if self.omezit else 0.3):
                     self._look_dir = (0.0, 0.0)
                 else:
                     a = self.rng.uniform(-1.3, 1.3)
@@ -2803,9 +3042,11 @@ class SpiderSim:
         s = self.s
         t = self.t
         hap, conf = self.m_happy, self.m_conf
-        bounce = hap * abs(math.sin(TAU * 2.6 * t))            # happy hops
+        calm = self.omezit                                    # omezený pohyb: výraz zůstane, poskakování ne
+        hap_m = hap * (0.15 if calm else 1.0)
+        bounce = hap_m * abs(math.sin(TAU * 2.6 * t))          # happy hops
         ang0 = self.angle
-        ang = ang0 + hap * 0.10 * math.sin(TAU * 5.2 * t) + self.tilt   # happy wiggle / confused tilt
+        ang = ang0 + hap_m * 0.10 * math.sin(TAU * 5.2 * t) + self.tilt * (0.5 if calm else 1.0)   # happy wiggle / confused tilt
         ca, sa = math.cos(ang), math.sin(ang)
         c0, s0 = math.cos(ang0), math.sin(ang0)
         # render centre of the core (jiggle + gait sway + bob towards the viewer + typing lean/dip)
@@ -2814,8 +3055,9 @@ class SpiderSim:
         side = self.kick_side * 1.2 * s * kick
         cx = self.x + self.jx - s0 * self.sway + c0 * lean - s0 * side
         cy = self.y + self.jy + c0 * self.sway - self.bob * 0.5 + s0 * lean + c0 * side - bounce * 6 * s
-        breathe = 1.0 + (0.025 * (0.6 + 0.4 * self.curl) + 0.02 * self.sleep) * math.sin(self.breath_ph)
-        spread = hap * 0.07 * (1.0 - bounce) ** 3 + 0.03 * kick  # squash on landing / pressing a key
+        breathe = 1.0 + ((0.025 * (0.6 + 0.4 * self.curl) + 0.02 * self.sleep) * (0.4 if calm else 1.0)
+                         * math.sin(self.breath_ph))
+        spread = hap_m * 0.07 * (1.0 - bounce) ** 3 + 0.03 * kick  # squash on landing / pressing a key
         el_u = (1.0 + 0.12 * self.stretch_k) * (1.0 + spread)
         el_v = (1.0 - 0.07 * self.stretch_k) * (1.0 + spread)
         # squash & stretch along velocity
@@ -2903,7 +3145,9 @@ class SpiderSim:
             k = open_k * ((1.0 - 0.5 * conf) if sd < 0 else (1.0 + 0.12 * conf))   # confused squint
             ex, ey = loc(CORE_RX * 0.60 * s + du, sd * CORE_RY * 0.33 * s + dv)
             eyes.append((ex, ey, er, max(0.05, k)))
-        face = {"happy": hap, "confused": conf, "sleep": self.sleep, "focus": self.m_focus, "angle": ang}
+        # omezený pohyb: úsměv nejvýš napůl – skiny (skins._freak) spouštějí „bláznivou chvilku“ až nad 0,5
+        face = {"happy": min(hap, CALM_HAPPY) if calm else hap, "confused": conf, "sleep": self.sleep,
+                "focus": self.m_focus, "angle": ang}
         zs = []
         bx, by = cx + 14 * s, cy - 26 * s
         for age, ph, sz in self.zs:
@@ -3075,7 +3319,18 @@ class SpiderSim:
             "dots": ((cx, cy - (CORE_RY + 26) * s, t) if (self.thinking and self.task is None) else None),
             "spin": getattr(self, "think_kind", "") == "wait",
             "asleep": self.asleep, "mood": self.current_mood,
+            "calm": calm,
         }
+        if calm:
+            # Omezený pohyb: skiny spouštějí „bláznivou chvilku“ samy (skins._freak, po 22–38 s klidu) a čas
+            # odpočítávají z geo["t"]; když hodiny couvnou, plán chvilky zahodí (běžící chvilku ukončí). Každé
+            # CALM_DIP_EVERY s proto ohlásí čas o desetinu milisekundy dřív než minule – pro oko nic, ale chvilka
+            # se nikdy nespustí.  (Kdyby skiny četly geo["calm"] samy, tohle odpadne.)
+            if t - self._calm_dip >= CALM_DIP_EVERY or self._calm_dip > t:
+                self._calm_dip = t
+                base = self._geo_t if 0.0 < self._geo_t <= t else t
+                geo["t"] = base - 1e-4
+        self._geo_t = geo["t"]
         xs, ys = [], []
         for p in blob:
             xs.append(p[0]); ys.append(p[1])

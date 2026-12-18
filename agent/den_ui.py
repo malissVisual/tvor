@@ -22,6 +22,9 @@ host -> page   window.den.handle(msg)
     {cmd:"social",on,running,dnes,limit,sled,odp,ceka,cinnosti,site,dalsi,ucet,nalezu,komentaru,note,items}
                                            the SÍTĚ card: the social-network loop and what it found and wrote
     {cmd:"setup",kroky,note | close}       průvodce prvním spuštěním (překryje doupě)
+    {cmd:"prace",ted,dal,kroky[,nahled]}   „Teď dělám“; nahled = živý náhled pracovního okna:
+                                           {img:"data:image/jpeg;base64,…",w,h,t(ms),titul,url,bod:[x,y] v px obrázku,
+                                            pozastaveno,duvod} | {konec:true}; starší než 2 s = „Pozastaveno“
     {cmd:"focus"}                          put the caret into the input
     {cmd:"ping"}                           "can you hear me?" - answered with {pong:true}
 
@@ -645,6 +648,19 @@ section.live .live-k,section.live .live-d{grid-column:1 / -1;margin-right:-140px
 .live-k li::before{content:'✓';position:absolute;left:0;color:#fff}
 .live-k[hidden],.live-d[hidden]{display:none}
 .live-d{margin-top:6px;font:400 11px/1.4 var(--mono);color:var(--dim)}
+.nahled{grid-column:1 / -1;margin:9px -140px 0 0;padding:0}
+.nahled[hidden]{display:none}
+.nh-top{display:flex;gap:8px;align-items:baseline;font:400 10.5px/1.3 var(--mono);color:var(--mist);overflow:hidden}
+.nh-top b{flex:0 0 auto;font-weight:600;letter-spacing:.06em;text-transform:uppercase;color:var(--glow)}
+.nh-top span{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.nh-box{position:relative;margin-top:5px;border-radius:8px;overflow:hidden;background:#000;box-shadow:inset 0 0 0 1px rgba(255,255,255,.14);line-height:0}
+.nh-box img{display:block;width:100%;height:auto}
+.nh-bod{position:absolute;width:16px;height:16px;margin:-8px 0 0 -8px;border-radius:50%;border:2px solid var(--glow);box-shadow:0 0 0 2px rgba(0,0,0,.55),0 0 10px rgba(93,255,158,.8);pointer-events:none}
+.nh-bod[hidden],.nh-pauza[hidden]{display:none}
+.nh-pauza{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;background:rgba(7,9,11,.62);font:600 13px/1.3 var(--round);letter-spacing:.04em;color:var(--amber);text-align:center;padding:8px}
+.nahled.pozastaveno .nh-top b{color:var(--amber)}
+.nahled.pozastaveno img{filter:grayscale(1) brightness(.7)}
+.nahled figcaption{margin-top:4px;font:400 10px/1.35 var(--mono);color:var(--dim);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .den.open-site section.klony{display:block !important}
 .ted-n{display:flex;gap:6px;margin:0 0 8px}
 .ted-n div{flex:1;text-align:center;padding:6px 0;border-radius:6px;background:#141414;font:400 10px/1.3 var(--mono);color:var(--dim)}
@@ -796,6 +812,11 @@ details.grp .site-ur:first-of-type{border-top:0}
     <div class="live-t" id="liveT">Čekám na úkol.</div>
     <ul class="live-k" id="liveK" hidden></ul>
     <div class="live-d" id="liveD" hidden></div>
+    <figure id="nahled" class="nahled" hidden aria-label="Živý náhled okna, ve kterém Tvor pracuje">
+      <div class="nh-top"><b id="nhStav">Živě</b><span id="nhTitul"></span></div>
+      <div class="nh-box"><img id="nhImg" alt="Živý náhled pracovního okna"><i id="nhBod" class="nh-bod" title="poslední kontakt" hidden></i><div id="nhPauza" class="nh-pauza" hidden>Pozastaveno</div></div>
+      <figcaption><span id="nhUrl"></span> · <time id="nhCas"></time></figcaption>
+    </figure>
     <button id="clr" class="clr" type="button" hidden>Zpět na menu</button>
   </section>
   <nav class="actions quick" aria-label="Rychlé ovládání">
@@ -868,6 +889,7 @@ details.grp .site-ur:first-of-type{border-top:0}
     <div class="pref" role="switch" tabindex="0" data-key="chyta_vyber" aria-checked="false"><span>Chytá výběr myší<small>efekt při označování</small></span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="pruhledny" aria-checked="true"><span>Průhledný u kurzoru</span><i class="sw"></i></div>
     <div class="pref" role="switch" tabindex="0" data-key="aktualizace" aria-checked="true"><span>Aktualizovat se sám<small id="aktStav">nová verze z GitHubu, když nic neděláš</small></span><i class="sw"></i></div>
+    <div class="pref" role="switch" tabindex="0" data-pol="omezit_pohyb" aria-checked="false"><span>Omezit pohyb<small>Tvor se po ploše hýbe jen málo a klidně</small></span><i class="sw"></i></div>
     </details>
   </section>
 
@@ -1849,6 +1871,56 @@ details.grp .site-ur:first-of-type{border-top:0}
     d.hidden = !(m && m.dal);
     sizeUp();
   }
+  // živý náhled pracovního okna (zadání, odd. 4/11): snímek, název okna, URL, čas pořízení, bod posledního kontaktu.
+  // Snímek starší než 2 s (nebo m.pozastaveno) = „Pozastaveno“ – agent v tu dobu do zakrytého okna nic nepošle.
+  var NAHLED_STARY_MS = 2000;
+  function nahledCas(t) {
+    var d = new Date(t), p = function (n) { return (n < 10 ? '0' : '') + n; };
+    return p(d.getHours()) + ':' + p(d.getMinutes()) + ':' + p(d.getSeconds());
+  }
+  function nahledStav() {
+    var n = S.nahled, f = $('nahled');
+    if (!f || !n) return;
+    var stary = !n.t || (Date.now() - n.t) > NAHLED_STARY_MS, pauza = !!n.pozastaveno || stary;
+    f.classList.toggle('pozastaveno', pauza);
+    $('nhStav').textContent = pauza ? 'Pozastaveno' : 'Živě';
+    var pz = $('nhPauza');
+    pz.hidden = !pauza;
+    pz.textContent = pauza ? ('Pozastaveno' + (n.duvod ? ' – ' + oneLine(n.duvod, 90) : (stary ? ' – snímek je starší než 2 s' : ''))) : '';
+    f.setAttribute('data-stav', pauza ? 'pozastaveno' : 'zive');
+  }
+  function nahledPanel(n) {
+    var f = $('nahled');
+    if (!f) return;
+    if (!n || typeof n !== 'object' || n.konec) {
+      S.nahled = null; f.hidden = true; $('nhImg').removeAttribute('src'); f.removeAttribute('data-stav');
+      if (S.nahledTimer) { clearInterval(S.nahledTimer); S.nahledTimer = null; }
+      sizeUp(); return;
+    }
+    var old = S.nahled || {}, img = $('nhImg'), b = $('nhBod');
+    var src = (typeof n.img === 'string' && /^data:image\/(jpeg|png);base64,[A-Za-z0-9+\/=]+$/.test(n.img)) ? n.img : null;
+    var cur = { t: src ? Number(n.t) || 0 : old.t, w: src ? Number(n.w) || 0 : old.w, h: src ? Number(n.h) || 0 : old.h,
+                bod: src ? n.bod : old.bod, titul: n.titul != null ? n.titul : old.titul, url: n.url != null ? n.url : old.url,
+                pozastaveno: !!n.pozastaveno, duvod: n.duvod || '' };
+    S.nahled = cur;
+    if (src) img.src = src;
+    $('nhTitul').textContent = oneLine(cur.titul || 'Okno prohlížeče', 120);
+    $('nhUrl').textContent = oneLine(cur.url || '', 200);
+    $('nhUrl').title = cur.url || '';
+    $('nhCas').textContent = cur.t ? 'pořízeno ' + nahledCas(cur.t) : 'zatím bez snímku';
+    if (cur.t) $('nhCas').setAttribute('datetime', new Date(cur.t).toISOString());
+    var bod = Array.isArray(cur.bod) ? cur.bod : null;
+    if (bod && cur.w > 0 && cur.h > 0 && isFinite(bod[0]) && isFinite(bod[1])) {
+      b.style.left = Math.max(0, Math.min(100, bod[0] / cur.w * 100)) + '%';
+      b.style.top = Math.max(0, Math.min(100, bod[1] / cur.h * 100)) + '%';
+      b.hidden = false;
+    } else b.hidden = true;
+    f.hidden = !img.getAttribute('src');
+    nahledStav();
+    if (!S.nahledTimer) S.nahledTimer = setInterval(nahledStav, 500);
+    sizeUp();
+  }
+  S.nahledPanel = nahledPanel;
   function ztlumeno(on) {
     den.classList.toggle('ztlumeno', !!on);
     $('probudit').hidden = !on;
@@ -2239,7 +2311,7 @@ details.grp .site-ur:first-of-type{border-top:0}
           st = oneLine(st, 120); statusText.textContent = st; statusText.title = st;
           if (!(S.prace && S.prace.ted)) liveT.textContent = st || (S.busy ? 'Pracuju.' : 'Čekám na úkol.');
           break;
-        case 'prace': pracePanel(m); break;
+        case 'prace': if (m.nahled !== undefined) nahledPanel(m.nahled); if (m.ted !== undefined || m.kroky !== undefined || m.dal !== undefined || m.nahled === undefined) pracePanel(m); break;
         case 'settings': setPrefs(m.values); if (m.policy) setPolicy(m.policy); break;
         case 'spider': spiderLbl.textContent = m.visible === false ? 'Ukázat' : 'Schovat'; break;
         case 'user': if (S.openPart) S.openPart('chat', true);

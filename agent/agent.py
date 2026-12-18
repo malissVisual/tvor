@@ -561,9 +561,59 @@ def reload_policy(force=False):
             POLICY._read(create=False)
     except Exception as e:
         console.print(f"[yellow]Nastavení nejde načíst: {e}[/]")
+    try:
+        posli_omezit_pohyb()                 # přepínač „Omezit pohyb“ mohl přijít se stejným souborem
+    except Exception as e:
+        dlog("[omezit_pohyb]", repr(e)[:160])
 
 
-NOCNI_PLAN = "__nocni_plan__"   # vnitřní úkol plánovače noční směny (z _idle_tick)
+def nastaveni_navic(klic, vychozi=False):
+    """Přepínač ze settings.json, který permissions.Policy možná ještě nezná (omezit_pohyb, zivy_nahled).
+    Policy.sanitize neznámé klíče zahazuje → když v POLICY.data chybí, přečte se rovnou ze souboru.  → bool"""
+    def _bool(v):
+        if isinstance(v, str):
+            return v.strip().lower() in ("1", "true", "ano", "yes", "on")
+        return bool(v) if isinstance(v, (bool, int, float)) else bool(vychozi)
+    try:
+        d = POLICY.__dict__.get("data")
+        if isinstance(d, dict) and klic in d:
+            return _bool(d[klic])
+    except Exception:
+        pass
+    path = getattr(POLICY, "path", None) or SETTINGS_PATH
+    try:
+        with open(path, encoding="utf-8") as f:
+            raw = json.load(f)
+        return _bool(raw.get(klic, vychozi)) if isinstance(raw, dict) else bool(vychozi)
+    except (OSError, ValueError):
+        return bool(vychozi)
+
+
+_OMEZIT = {"ov": None, "on": None}       # komu se posílá „omezit_pohyb“ (overlay hlavního tvora) a co naposledy
+
+
+def posli_omezit_pohyb(overlay=None, force=False):
+    """Nastavení → Pokročilé → „Omezit pohyb“: overlay dostane {"cmd":"omezit_pohyb","on":bool} (přepošle ho
+    simulaci tvora).  Posílá se při startu (force) a po každém načtení nastavení, když se hodnota změnila."""
+    if overlay is not None:
+        _OMEZIT["ov"] = overlay
+    ov = _OMEZIT["ov"]
+    if ov is None or not getattr(ov, "on", False):
+        return None
+    on = nastaveni_navic("omezit_pohyb", False)
+    if not force and on == _OMEZIT["on"]:
+        return None
+    _OMEZIT["on"] = on
+    ov.send("omezit_pohyb", on=on)
+    return on
+
+
+def zivy_nahled_zapnuty():
+    """Majitel chce živý náhled pracovního okna v Doupěti vždy (ne jen když je okno zakryté)."""
+    return os.getenv("SPIDER_NAHLED") == "1" or nastaveni_navic("zivy_nahled", False)
+
+
+NOCNI_PLAN ="__nocni_plan__"   # vnitřní úkol plánovače noční směny (z _idle_tick)
 
 
 STOP = threading.Event()        # Ctrl+C / SIGTERM / SIGHUP → slušně skončit (kontroluje se ve smyčkách)
@@ -2575,9 +2625,56 @@ def over_cizi_adresu(spider, url, task=""):
 
 
 # ====================================================================================
+#  Živý náhled v Doupěti (zadání, odd. 4 a 11): když pracovní okno není dost vidět (nebo to majitel zapne),
+#  jde do Doupěte malý snímek stránky s názvem okna, URL, časem pořízení a bodem posledního kontaktu.
+#  Snímek starší než NAHLED_STARY (nebo stránka nejde nasnímat) = „Pozastaveno“ a do zakrytého okna nejde vstup.
+# ====================================================================================
+NAHLED_INTERVAL = 0.6          # s mezi snímky (~1,5 fps), jen během práce
+NAHLED_STARY = 2.0             # s: starší snímek je zastaralý → pozastaveno
+NAHLED_ZAKRYTI = 0.10          # okno zakryté víc než z 10 % → náhled (stejná mez jako keep_visible)
+NAHLED_SIRKA = 480             # px: šířka snímku (malé rozlišení)
+NAHLED_KVALITA = 50            # JPEG
+NAHLED_HESLO_SEL = ('input[type="password" i],input[autocomplete~="current-password" i],'
+                    'input[autocomplete~="new-password" i]')
+# Před snímkem: zamaskovat pole hesel (CSS v dokumentu i v iframech téhož původu), zjistit fokus v poli hesla.
+NAHLED_PRIPRAV_JS = r"""(sel) => {
+  const css = sel + '{color:transparent!important;-webkit-text-fill-color:transparent!important;' +
+    'text-shadow:none!important;background:#8a8f94!important;background-image:none!important;' +
+    'caret-color:transparent!important;transition:none!important;animation:none!important}';
+  const docs = [document];
+  try { for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} } } catch (e) {}
+  let heslo = false, n = 0;
+  for (const d of docs) {
+    let a = d.activeElement;
+    while (a && a.shadowRoot && a.shadowRoot.activeElement) a = a.shadowRoot.activeElement;
+    if (a && a.matches && a.matches(sel)) heslo = true;
+    n += d.querySelectorAll(sel).length;
+    let s = d.getElementById('__tvor_nahled_maska');
+    if (!s) { s = d.createElement('style'); s.id = '__tvor_nahled_maska'; (d.head || d.documentElement).appendChild(s); }
+    s.textContent = css;
+  }
+  return {heslo: heslo, n: n, w: innerWidth, h: innerHeight, dpr: devicePixelRatio || 1,
+          sx: scrollX, sy: scrollY, titul: String(document.title || ''), url: String(location.href || '')};
+}"""
+NAHLED_UKLID_JS = r"""() => {
+  const docs = [document];
+  try { for (const f of document.querySelectorAll('iframe')) { try { if (f.contentDocument) docs.push(f.contentDocument); } catch (e) {} } } catch (e) {}
+  for (const d of docs) { const s = d.getElementById('__tvor_nahled_maska'); if (s) s.remove(); }
+}"""
+
+
+# ====================================================================================
 #  Pavouk – akce v prohlížeči a na ploše
 # ====================================================================================
 class Spider:
+    # výchozí hodnoty i pro Spider.__new__ bez __init__ (testy): živý náhled a stav viditelnosti okna
+    busy = False
+    _zakryto = 0.0
+    _kontakt_bod = None
+    _nahled_v_tiku = False
+    _nahled_cdp = None
+    _nahled_cdp_page = None
+
     def __init__(self, host=None, overlay=None, apps=None):
         self.obchod = None                 # běžící sezení obchodníka (obchod.Extra) – pravidla pro ovládání počítače
         self.socialni = None               # běžící kolo Sociálních sítí (socialni.Extra)
@@ -2616,6 +2713,9 @@ class Spider:
         self.esc_ok = False             # běží globální Esc (App) → jinak jen tlačítko Stop
         self._mood = None
         self.progress = None            # rozpracovaný úkol: {"task", "read": [(titulek, url)], "found": […]}
+        self._zakryto = 0.0             # jak moc je pracovní okno zakryté jinými okny (keep_visible), 0..1
+        self._kontakt_bod = None        # (x, y, čas) ve výřezu, CSS px: kam naposledy šel vstup do stránky
+        self._nahled_d()
 
     def mood(self, mood):
         """Nálada tvora (overlay: happy | confused | focused | neutral) – posílá se jen změna."""
@@ -2673,11 +2773,158 @@ class Spider:
 
     def _js(self, expr, arg=None, default=None):
         try:
-            return self.page.evaluate(expr, arg)
+            v = self.page.evaluate(expr, arg)
         except Exception as e:
             if self._closed(e):
                 raise BrowserClosed() from e
             return default
+        if self.busy and not self._nahled_v_tiku:
+            try:                                  # živý náhled jede s prací (vlastní omezení na ~1,5 fps)
+                self.nahled_tik()
+            except BrowserClosed:
+                raise
+            except Exception as e:
+                dlog("[náhled] tik:", repr(e)[:160])
+        return v
+
+    # ---------- živý náhled v Doupěti (okno zakryté, nebo ho majitel chce) ----------
+    def _nahled_d(self):
+        n = self.__dict__.get("_nahled")
+        if n is None:
+            n = self._nahled = {"t": None, "ms": None, "chk": 0.0, "aktivni": False, "pozastaveno": False,
+                                "duvod": "", "posl": None}
+        return n
+
+    def _nahled_chce(self):
+        """Má teď běžet živý náhled?  Jen během práce, s Doupětem (overlay) a když pracovní okno není dost vidět
+        (zakryté víc než NAHLED_ZAKRYTI), nebo když to majitel zapnul (zivy_nahled / SPIDER_NAHLED=1)."""
+        if not self.busy or getattr(self, "page", None) is None or not getattr(getattr(self, "overlay", None), "on", False):
+            return False
+        return self._zakryto > NAHLED_ZAKRYTI or zivy_nahled_zapnuty()
+
+    def _nahled_snimek(self):
+        """Snímek výřezu pracovní stránky (JPEG, šířka ≤ NAHLED_SIRKA).  Pole hesel jsou před snímkem
+        zamaskovaná; když je fokus v poli hesla, nesnímá se vůbec.  → (jpeg | None, info, důvod)"""
+        page = self.page
+        try:
+            info = page.evaluate(NAHLED_PRIPRAV_JS, NAHLED_HESLO_SEL)
+            if not isinstance(info, dict):
+                return None, {}, "stránka neodpověděla"
+            if info.get("heslo"):
+                return None, info, "kurzor je v poli hesla – nesnímám"
+            w, h = max(1.0, float(info.get("w") or 1)), max(1.0, float(info.get("h") or 1))
+            k = min(1.0, NAHLED_SIRKA / w)
+            dpr = float(info.get("dpr") or 1) or 1.0
+            try:
+                if self._nahled_cdp is None or self._nahled_cdp_page is not page:
+                    self._nahled_cdp = page.context.new_cdp_session(page)
+                    self._nahled_cdp_page = page
+                r = self._nahled_cdp.send("Page.captureScreenshot", {
+                    "format": "jpeg", "quality": NAHLED_KVALITA, "fromSurface": True,
+                    "clip": {"x": float(info.get("sx") or 0), "y": float(info.get("sy") or 0),
+                             "width": w, "height": h, "scale": k / dpr}})
+                data = base64.b64decode(r.get("data") or "")
+            except Exception as e:
+                if self._closed(e):
+                    raise BrowserClosed() from e
+                self._nahled_cdp = None           # jiný prohlížeč než Chromium: snímek Playwrightem v CSS px
+                data, k = page.screenshot(type="jpeg", quality=NAHLED_KVALITA, scale="css", timeout=3000), 1.0
+            info["k"], info["iw"], info["ih"] = k, int(round(w * k)), int(round(h * k))
+            return (data or None), info, ("" if data else "prázdný snímek")
+        except BrowserClosed:
+            raise
+        except Exception as e:
+            if self._closed(e):
+                raise BrowserClosed() from e
+            return None, {}, "stránku nejde nasnímat"
+        finally:
+            try:
+                page.evaluate(NAHLED_UKLID_JS)
+            except Exception:
+                pass
+
+    def _nahled_posli(self, nahled):
+        import prace
+        self.overlay.send("prace", **dict(prace.stav(), nahled=nahled))
+
+    def nahled_tik(self, force=False):
+        """Další snímek do Doupěte, když má náhled běžet (nejvýš jednou za NAHLED_INTERVAL; force = hned).
+        Snímek nejde (fokus v poli hesla, chyba) → Doupě ukáže poslední snímek jako „Pozastaveno“.
+        → True = poslán čerstvý snímek."""
+        n = self._nahled_d()
+        now = time.monotonic()
+        if self._nahled_v_tiku or (not force and now - n["chk"] < NAHLED_INTERVAL):
+            return False
+        n["chk"] = now
+        if not self._nahled_chce():
+            if n["aktivni"]:
+                self.nahled_konec()
+            return False
+        self._nahled_v_tiku = True
+        try:
+            data, info, duvod = self._nahled_snimek()
+        finally:
+            self._nahled_v_tiku = False
+        n["aktivni"] = True
+        titul = str(info.get("titul") or "")[:200]
+        url = str(info.get("url") or "")[:500]
+        if not data:
+            n["pozastaveno"], n["duvod"] = True, duvod or "stránku nejde nasnímat"
+            self._nahled_posli({"pozastaveno": True, "duvod": n["duvod"], "titul": titul or None, "url": url or None})
+            return False
+        k = float(info.get("k") or 1.0)
+        bod = None
+        if self._kontakt_bod is not None:
+            bx, by = self._kontakt_bod[0] * k, self._kontakt_bod[1] * k
+            if 0 <= bx <= info["iw"] and 0 <= by <= info["ih"]:
+                bod = [round(bx, 1), round(by, 1)]
+        t_ms = int(time.time() * 1000)
+        n.update(t=now, ms=t_ms, pozastaveno=False, duvod="")
+        n["posl"] = {"img": "data:image/jpeg;base64," + base64.b64encode(data).decode("ascii"),
+                     "w": info["iw"], "h": info["ih"], "t": t_ms, "titul": titul, "url": url, "bod": bod,
+                     "pozastaveno": False}
+        self._nahled_posli(n["posl"])
+        return True
+
+    def nahled_konec(self):
+        """Práce skončila (nebo je okno zase vidět): náhled z Doupěte zmizí."""
+        n = self._nahled_d()
+        if n["aktivni"]:
+            n["aktivni"] = False
+            try:
+                self._nahled_posli({"konec": True})
+            except Exception:
+                pass
+        n.update(t=None, ms=None, pozastaveno=False, duvod="", posl=None)
+
+    def _nahled_blok(self):
+        """Smí teď jít vstup do pracovní stránky?  None = ano.  Když náhled běží (okno není vidět) a jeho snímek
+        je zastaralý (> NAHLED_STARY) nebo nejde pořídit, vstup se nevydá → text důvodu."""
+        if self._nahled_v_tiku or not self._nahled_chce():
+            return None
+        n = self._nahled_d()
+        if n["t"] is None or n["pozastaveno"] or time.monotonic() - n["t"] > NAHLED_STARY:
+            try:
+                self.nahled_tik(force=True)           # zkusit čerstvý snímek hned
+            except BrowserClosed:
+                raise
+            except Exception as e:
+                dlog("[náhled] snímek:", repr(e)[:160])
+        if n["t"] is not None and not n["pozastaveno"] and time.monotonic() - n["t"] <= NAHLED_STARY:
+            return None
+        why = "živý náhled je pozastavený (%s) – do zakrytého okna nic nepošlu" % (
+            n["duvod"] or "snímek je starší než %g s" % NAHLED_STARY)
+        dlog("[náhled]", why)
+        return why
+
+    def _nahled_over(self, over=None):
+        """Kontrola cíle pro kontaktní bránu (_brana_web / _na_dotyk): nejdřív živý náhled, pak původní over."""
+        def kontrola():
+            why = self._nahled_blok()
+            if why:
+                return why
+            return True if over is None else over()
+        return kontrola
 
     def _on_dialog(self, d):
         try:
@@ -2882,7 +3129,11 @@ class Spider:
                 return False
             me, fronts = sc
             cov = covered_fraction(me, fronts)
+            self._zakryto = cov
             if cov <= 0.10:
+                return False
+            if zivy_nahled_zapnuty():                # majitel chce náhled v Doupěti místo přenášení oken
+                self.nahled_tik(force=True)
                 return False
             screen = self.overlay.screen or screen_size()
             spot, spot_cov = free_spot(me, fronts, screen)
@@ -2890,6 +3141,7 @@ class Spider:
             if spot is not None and spot_cov <= 0.08 and spot_cov < cov:
                 self.say("Mám zakryté okno – odnesu si ho stranou, ať je práce vidět.")
                 self._carry_window(me, spot)
+                self._zakryto = spot_cov
             else:
                 self.say("Mám zakryté okno – dám si ho dopředu, ať je práce vidět.")
                 if self.overlay.on:
@@ -3897,7 +4149,7 @@ class Spider:
                 self.fx("ring", x, y)
                 return self._mouse_click(x, y)
             self.overlay.click(*self.to_screen(x, y), on_tap=Spider._na_dotyk(
-                k, tap, over=lambda: self._pw_na_miste(x, y, '[data-spider-field="1"]')))
+                k, tap, over=self._nahled_over(lambda: self._pw_na_miste(x, y, '[data-spider-field="1"]'))))
             self.fx("untarget")
             self.pos = (x, _clamp(y + 90, 24, self.vh - 24))
         else:
@@ -3905,11 +4157,13 @@ class Spider:
             self._js("p => window.__spiderRipple && window.__spiderRipple(p[0], p[1])", [x, y])
             time.sleep(0.12 / SPEED)
             self._brana_web(k, lambda: self._mouse_click(x, y),
-                            over=lambda: self._pw_na_miste(x, y, '[data-spider-field="1"]'))
+                            over=self._nahled_over(lambda: self._pw_na_miste(x, y, '[data-spider-field="1"]')))
         self.check_quit()
         if not kontakt.platna(k.gen):
             raise TaskStopped(CA.STOP_WHY[0] or "Stop")
         if not self._js(FIELD_FOCUS_JS, True, False):
+            return False
+        if self._nahled_blok():                        # okno není vidět a náhled je pozastavený → nepsat
             return False
         self.say(f"Píšu: {query}")
         self._type_into_field(query, r, gen=k.gen)
@@ -3917,11 +4171,15 @@ class Spider:
         if not kontakt.platna(k.gen):                  # Stop během psaní → Enter už ne
             raise TaskStopped(CA.STOP_WHY[0] or "Stop")
         val = self._js(FIELD_VALUE_JS)
+        if self._nahled_blok():                        # psaní přerušil pozastavený náhled → nic dál
+            return False
         if val != query:                         # fokus utekl apod. → nic neztratit, nic nezdvojit
             console.print(f"[dim]Pole obsahuje {str(val)[:60]!r} místo dotazu – opravuji[/]")
             if not self._js(FIELD_SET_JS, query, False):
                 return False
         self.events.append((time.monotonic(), "typed", eng["name"], self._js(FIELD_VALUE_JS)))
+        if self._nahled_blok():
+            return False
         return self._submit_search()
 
     def _caret_screen(self):
@@ -3935,7 +4193,8 @@ class Spider:
 
     def _type_into_field(self, query, r, gen=None):
         gen = kontakt.generace() if gen is None else gen
-        stop = lambda: _stopping() or not kontakt.platna(gen)          # noqa: E731 – Stop / stará generace
+        stop = lambda: (_stopping() or not kontakt.platna(gen)          # noqa: E731 – Stop / stará generace
+                        or self._nahled_blok() is not None)            # … nebo pozastavený živý náhled
         if self.overlay.on:
             mt = self._js(FIELD_METRICS_JS, query) or {}
             cw = mt.get("cw") if 2 <= (mt.get("cw") or 0) <= 40 else None
@@ -3968,6 +4227,7 @@ class Spider:
             raise
 
     def _mouse_click(self, x, y):
+        self._kontakt_bod = (float(x), float(y), time.time())
         try:
             self._synth()
             self.page.mouse.click(x, y)
@@ -4135,7 +4395,7 @@ class Spider:
                  " if (e) e.classList.add('__spider_mark'); }", sel)
         self.say(f"Klikám: {url[:70]}")
         cil = [x, y]                                   # bod kliku ve výřezu; track() ho posouvá s prvkem
-        na_miste = lambda: self._pw_na_miste(cil[0], cil[1], sel)     # noqa: E731
+        na_miste = self._nahled_over(lambda: self._pw_na_miste(cil[0], cil[1], sel))
         if self.overlay.on:
             self.fx("target", {"left": r["left"], "top": r["top"], "width": r["width"], "height": r["height"]})
 
@@ -4160,6 +4420,7 @@ class Spider:
         before = page.url
         self._popups = []
         self.events.append((time.monotonic(), "real_click", x, y))
+        self._kontakt_bod = (float(x), float(y), time.time())
         try:
             self._synth()
             page.mouse.click(x, y)
@@ -4349,7 +4610,8 @@ class Spider:
         jinak Tvorovo vlastní okno Chromu (cdp.Karta).  None = není otevřená žádná stránka."""
         try:
             if self.page is not None and not self.page.is_closed():
-                return interakce.AdapterPlaywright(self.page, brana=self._brana_web, stop=_stopping,
+                return interakce.AdapterPlaywright(self.page, stop=_stopping, brana=lambda k, vstup, over=None:
+                                                   self._brana_web(k, vstup, over=self._nahled_over(over)),
                                                    pred_vstupem=self._synth)
         except Exception:
             pass
@@ -4378,7 +4640,14 @@ class Spider:
             return json.dumps({"stav": interakce.NEJASNE, "doteku": 0,
                                "zprava": f"Prvek „{prvek[:80]}“ jsem na stránce nenašel – nic jsem nedělal."},
                               ensure_ascii=False)
-        r = akce(a, sel)
+        try:
+            r = akce(a, sel)
+        except Exception as e:
+            if type(e).__name__ != "MajitelPrevzal":     # cdp.MajitelPrevzal: majitel sáhl do okna Tvora
+                raise
+            self.say("Sáhl jsi do okna – čekám")
+            return json.dumps({"stav": interakce.PRERUSENO_MAJITELEM, "doteku": 0, "zprava": str(e)},
+                              ensure_ascii=False)
         self.events.append((time.monotonic(), "interakce", r.get("stav"), r.get("doteku")))
         self.mood("happy" if r.get("stav") in (interakce.SPLNENO, interakce.BEZE_ZMENY) else "confused")
         return json.dumps(r, ensure_ascii=False)
@@ -5841,6 +6110,10 @@ def _run_task(client, spider, task, history=None, extra=None):
                 "visited": visited}
     finally:
         spider.busy = False
+        try:
+            spider.nahled_konec()                    # živý náhled jen během práce
+        except Exception:
+            pass
 
 
 def _server_msg(e):
@@ -6440,6 +6713,12 @@ class App:
             self.spider.mood("neutral")
         if getattr(self, "_ztlumeno", False):            # ✕ → Ztlumit: zapnutý, ale sám od sebe nic nedělá
             return
+        if time.monotonic() - getattr(self, "_omezit_tik", -1e9) >= 2.0:   # přepínač Omezit pohyb (settings.json)
+            self._omezit_tik = time.monotonic()
+            try:
+                posli_omezit_pohyb(self.overlay)
+            except Exception as e:
+                dlog("[omezit_pohyb]", repr(e)[:160])
         self._aktualizace_tik()
         # noční směna (nocni.py): jen když je zapnutá v Nastavení a je povolené okno; nejvýš 1 běh za okno
         if (self.client is not None and not self.running and
@@ -7646,6 +7925,10 @@ class App:
 
     def run(self, initial_task=None, max_tasks=None):
         nocni.zajisti_predlohu()                   # zlepšovací předloha (PREDLOHA.md) – majitel ji může přepsat
+        try:
+            posli_omezit_pohyb(self.overlay, force=True)   # Nastavení → Pokročilé → Omezit pohyb (i po startu)
+        except Exception as e:
+            dlog("[omezit_pohyb] start:", repr(e)[:160])
         obchod.zajisti_brief()                     # paměť a zadání obchodníka (BYZNYS.md)
         try:
             self.po_padu_ukaz()                    # po pádu: co bylo zahájené a neověřené → ke kontrole, nepřehrávat
