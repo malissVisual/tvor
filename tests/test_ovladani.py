@@ -402,5 +402,18 @@ _sim.handle({"cmd": "zone", "rect": None})
 ok(_ok_z and _sim.zone is None and not _SC.SpiderSim._pick_wander_act.__code__.co_consts is None,
    "pracuje v okně: pavouk se toulá jen u něj (ne v Docku, u Koše, na jiné aplikaci)")
 
+class _KK:
+    def info(s): return ("https://radynadosah.cz/kava", "Káva")
+    def kolecko(s, *a, **k): pass
+_pk = _PK.PlochaKarty.__new__(_PK.PlochaKarty); _pk.k = _KK(); _pk.limit_skrolu = True
+_n_ok = 0
+for _ in range(_PK.PlochaKarty.SKROLU_NA_STRANKU):
+    _pk.scroll(400, 400, "down", 3); _n_ok += 1
+try:
+    _pk.scroll(400, 400, "down", 3); _stop = False
+except Exception as e:
+    _stop = "prošel" in str(e)
+ok(_n_ok == _PK.PlochaKarty.SKROLU_NA_STRANKU and _stop, "vlastní okno: po stejné stránce neskroluje donekonečna")
+
 print("VŠE OK (0 chyb)" if not chyby else "%d chyb" % chyby)
 sys.exit(1 if chyby else 0)
