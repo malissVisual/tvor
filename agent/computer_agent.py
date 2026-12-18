@@ -98,6 +98,20 @@ STOP_WHY = [""]          # proč se naposledy zastavilo (pro log a testy)
 STOP_STICKY = threading.Event()   # Stop/Esc, který nemaže začátek dalšího úkolu (konec celé série, např. učení)
 
 
+def _uloz_snimek(png):
+    """Jen pro živé testy: TVOR_SNIMKY_DIR=<složka> → každý snímek, který jde Claudovi, se uloží i tam."""
+    slozka = os.getenv("TVOR_SNIMKY_DIR")
+    if not slozka or not png:
+        return
+    try:
+        os.makedirs(slozka, exist_ok=True)
+        with open(os.path.join(slozka, "snimek-%s-%03d.png" % (time.strftime("%H%M%S"), int(time.time() * 1000) % 1000)),
+                  "wb") as f:
+            f.write(png if isinstance(png, (bytes, bytearray)) else base64.b64decode(png))
+    except Exception:
+        pass
+
+
 def request_stop(why=""):
     """Stop / Esc – tvor přestane hned po (nebo uprostřed) právě prováděné akce."""
     STOP_WHY[0] = why or STOP_WHY[0] or "Stop"
@@ -778,6 +792,7 @@ class Executor:
         if D.vice_displeju():
             g = self.refresh_geometry()             # displej pod kurzorem/cílem; kliky pak míří na tento snímek
         png = self._snimek_png(g)
+        _uloz_snimek(png)
         note = f"Snímek obrazovky {g.api_width}×{g.api_height} px"
         if front and front.get("name"):
             note += f", v popředí: {front['name']}"

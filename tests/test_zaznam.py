@@ -135,7 +135,8 @@ ok("NIKDY neodhaduj" in A.system_for(P.Policy(dict(P.FACTORY))), "prompt: adresy
 
 # oprávnění: CGPreflight může lhát → když cizí okna mají čitelné názvy, Záznam obrazovky ve skutečnosti funguje
 W = [{"pid": 1, "owner": "Window Server", "title": "Menubar"}, {"pid": 2, "owner": "Dock", "title": "Dock"},
-     {"pid": 3, "owner": "python3.12", "title": "Doupě"}]
+     {"pid": 3, "owner": "python3.12", "title": "Doupě"},
+     {"pid": 4, "owner": "WindowManager", "title": "Wallpaper"}]   # macOS 26+: tapeta má název i bez oprávnění
 ok(D.visible_foreign_titles(W) == [], "systémová okna a okna tvora nejsou důkaz oprávnění")
 ok(D.visible_foreign_titles(W + [{"pid": 9, "owner": "Safari", "title": "Seznam.cz"}]) == ["Seznam.cz"],
    "název cizího okna = Záznam obrazovky funguje")

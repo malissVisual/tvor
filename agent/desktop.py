@@ -613,7 +613,7 @@ def ax_works(m=None):
 
 # vlastníci oken, jejichž názvy jsou vidět i BEZ Záznamu obrazovky (systémová okna) – nepočítají se jako důkaz
 _SYS_OWNERS = ("window server", "dock", "control center", "systemuiserver", "spotlight", "notification center",
-               "notificationcenter", "wallpaper", "loginwindow", "textinputmenuagent", "screencaptureui")
+               "notificationcenter", "wallpaper", "windowmanager", "tapeta", "loginwindow", "textinputmenuagent", "screencaptureui")
 _screen_ok_cache = [0.0]
 
 

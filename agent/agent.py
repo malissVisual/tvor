@@ -5580,6 +5580,26 @@ class ThinkingClient:
 
 
 ACTIVE_NOTE = ""             # dodatek k systémovému promptu podle toho, v čem tvor právě pracuje (Safari majitele)
+_UNIKLY_PARAM = re.compile(r'\s*(?:</answer>\s*)?<parameter name="(\w+)">(.*?)(?:</parameter>)?\s*$', re.S)
+
+
+def oprav_finish(args):
+    """Model občas „vylije“ další parametr do textu odpovědi („…</answer>\n<parameter name="status">nedokonceno“).
+    Vytáhne ho zpátky, ať se neukáže majiteli a ať „nedokonceno“ neskončí jako Hotovo ✅."""
+    args = dict(args or {})
+    answer = str(args.get("answer", ""))
+    while True:
+        m = _UNIKLY_PARAM.search(answer)
+        if not m:
+            break
+        answer = answer[:m.start()].rstrip()
+        args.setdefault(m.group(1), m.group(2).strip())
+        if m.group(1) == "status" and str(args.get("status") or "").strip() in ("", "odpoved"):
+            args["status"] = m.group(2).strip()
+    args["answer"] = answer
+    return args
+
+
 SAFARI_NOTE = ("\n\nPRACUJEŠ V MAJITELOVĚ SAFARI. web_search a open_url otevírají stránky ve tvém okně v Safari, kde je majitel "
                "přihlášený do svých účtů. Klikání a psaní na stránkách dělej nástrojem use_computer (v Safari, žádný jiný "
                "prohlížeč neotvírej). Hesla nikdy nepiš sám ani přes use_computer. Účet, který potřebuješ a majitel ho nemá, založ "
@@ -5884,8 +5904,10 @@ def _run_task(client, spider, task, history=None, extra=None):
                                                  "Ještě nekonči – majitel ti mezitím napsal: " + " | ".join(late) +
                                                  "\nZohledni to a potom zavolej finish znovu."})
                             continue
+                        args = oprav_finish(args)
                         answer = str(args.get("answer", ""))
-                        if did_work and (finish_problem(args, did_work, evidence) or args.get("status") != "hotovo"):
+                        if args.get("status") == "nedokonceno" or (
+                                did_work and (finish_problem(args, did_work, evidence) or args.get("status") != "hotovo")):
                             spider.say("Nedokončeno ⚠️")       # nehlásit hotovo, co hotové není (nebo nejde doložit)
                             if not answer.lstrip().startswith("⚠️"):
                                 answer = "⚠️ **Úkol není dokončený (nebo to nejde ověřit).**\n\n" + answer
