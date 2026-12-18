@@ -29,7 +29,6 @@ cat > "$TMP/Contents/Info.plist" <<PL
   <key>CFBundlePackageType</key><string>APPL</string>
   <key>CFBundleShortVersionString</key><string>1.0</string>
   <key>LSMinimumSystemVersion</key><string>12.0</string>
-  <key>LSUIElement</key><true/>
   <key>NSHighResolutionCapable</key><true/>
   <key>NSAppleEventsUsageDescription</key><string>Tvor ovládá Safari a Chrome, aby za tebe hledal, četl a psal.</string>
   <key>NSScreenCaptureUsageDescription</key><string>Tvor vidí obrazovku, aby věděl, kam kliknout.</string>

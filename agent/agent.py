@@ -5394,7 +5394,7 @@ class App:
                 os.remove(UKAZ_DOUPE)
             except OSError:
                 pass
-            self.overlay.send("panel", show=True)
+            self.overlay.send("panel", show=True, okno=True)   # velké okno Tvora
         if self._mood_reset is not None and time.monotonic() >= self._mood_reset:
             self._mood_reset = None
             self.spider.mood("neutral")

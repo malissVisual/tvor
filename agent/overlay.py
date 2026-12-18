@@ -393,6 +393,16 @@ class PanelController(NSObject):
         except Exception:
             report("quit")
 
+    def windowShouldClose_(self, sender):         # velké okno Tvora: zavřít = schovat (Tvor běží dál v liště)
+        try:
+            app = getattr(self.owner, "owner", None)
+            if app is not None and getattr(app, "_velke", False):
+                app.okno_zavri()
+                return False
+        except Exception:
+            report("windowShouldClose")
+        return True
+
     def windowWillClose_(self, notification):     # delegate of the MAIN panel only (closing it = quit)
         try:
             self.owner.panel_closed()
@@ -1015,7 +1025,10 @@ class Panel:
         elif c == "panel":
             own = getattr(self, "owner", None)
             if m.get("show", True) and own is not None and getattr(own, "status_item", None) is not None:
-                own.menubar_show(True)                 # Tvor v liště: Doupě vyskočí pod ikonou
+                if m.get("okno"):
+                    own.okno_otevri()                  # Tvor jako aplikace: velké okno
+                else:
+                    own.menubar_show(True)             # Tvor v liště: Doupě vyskočí pod ikonou
             elif m.get("show", True):
                 self.show()
             else:
@@ -2546,15 +2559,22 @@ class MenuBarController(NSObject):
         except Exception:
             report("menubar.uklid")
 
-    def clicked_(self, sender):
-        """Levý klik = Doupě vyskočí pod ikonou (znovu klik = schová); pravý klik / ⌃klik = malé menu."""
+    def openWindow_(self, sender):
         try:
-            ev = NSApplication.sharedApplication().currentEvent()
-            right = ev is not None and (ev.type() in (3, 4) or (ev.modifierFlags() & CTRL_KEY))
-            if right:
-                self.owner.menubar_popup_menu()
-            else:
-                self.owner.menubar_toggle()
+            self.owner.okno_otevri()
+        except Exception:
+            report("menubar.okno")
+
+    def quickTask_(self, sender):
+        try:
+            self.owner.menubar_show(True)
+        except Exception:
+            report("menubar.ukol")
+
+    def clicked_(self, sender):
+        """Klik na pavouka v liště = malé menu s hlavními volbami (všechno ostatní je ve velkém okně Tvora)."""
+        try:
+            self.owner.menubar_popup_menu()
         except Exception:
             report("menubar.click")
 
@@ -2880,17 +2900,15 @@ class Overlay:
         self._mb_status.setEnabled_(False)
         menu.addItem_(self._mb_status)
         menu.addItem_(NSMenuItem.separatorItem())
+        add("Otevřít Tvora", "openWindow:", "o")
+        add("Napsat úkol…", "quickTask:", "n")
         self._mb_learn = add("Uč se", "learn:") if je_admin() else None
         self._mb_stop = add("Zastavit", "stop:")
         self._mb_spider = add("Schovat pavouka", "toggleSpider:")
         menu.addItem_(NSMenuItem.separatorItem())
-        self._mb_social = add("Sociální sítě", "toggleSocial:")
-        menu.addItem_(NSMenuItem.separatorItem())
-        add("Uklidit plochu", "uklid:")
-        self._mb_uklid = add("Uklízet po spuštění", "toggleUklid:")
-        self._mb_torcka = add("Pavouk drží kurzor", "toggleTorcka:")
-        menu.addItem_(NSMenuItem.separatorItem())
-        add("Ukončit Tvora", "quit:")
+        add("Ukončit Tvora", "quit:", "q")
+        # ostatní volby (sítě, úklid, kurzor…) jsou v Nastavení ve velkém okně
+        self._mb_social = self._mb_uklid = self._mb_torcka = None
         self._mb_menu = menu
         self._mb_field = self._mb_den = None
 
@@ -2921,9 +2939,61 @@ class Overlay:
         except Exception:
             report("menubar.monitor")
 
+    def _okno_styl(self, velke):
+        """Doupě je buď velké okno aplikace (titulek, Dock, zůstane otevřené), nebo malá bublina pod ikonou."""
+        w = self.panel.win
+        if bool(getattr(self, "_velke", False)) == bool(velke) and getattr(self, "_styl_hotov", False):
+            return w
+        self._styl_hotov = True
+        self._velke = bool(velke)
+        cv = w.contentView()
+        if velke:
+            w.setStyleMask_(NSWindowStyleMaskTitled | NSWindowStyleMaskClosable | STYLE_RESIZABLE
+                            | getattr(AK, "NSWindowStyleMaskMiniaturizable", 1 << 2))
+            w.setTitle_("Tvor")
+            w.setLevel_(getattr(AK, "NSNormalWindowLevel", 0))
+            w.setMovable_(True)
+            w.setOpaque_(True)
+            w.setBackgroundColor_(NSColor.blackColor())
+            w.setMinSize_((560.0, 520.0))
+            cv.setWantsLayer_(True)
+            cv.layer().setCornerRadius_(0.0)
+        else:
+            w.setStyleMask_(NSWindowStyleMaskBorderless | STYLE_RESIZABLE)
+            w.setLevel_(NSFloatingWindowLevel)
+            w.setMovable_(False)
+            w.setOpaque_(False)
+            w.setBackgroundColor_(NSColor.clearColor())
+            cv.setWantsLayer_(True)
+            cv.layer().setCornerRadius_(14.0)
+            cv.layer().setMasksToBounds_(True)
+        w.setHasShadow_(True)
+        return w
+
+    def okno_otevri(self):
+        """Velké okno Tvora (klik v Docku, „Otevřít Tvora“): všechno – úkoly, sítě, účty, nastavení."""
+        w = self._okno_styl(True)
+        scr = NSScreen.mainScreen().visibleFrame()
+        f = getattr(self, "_okno_frame", None)
+        if f is None:
+            W = min(980.0, scr.size.width - 80.0)
+            H = min(760.0, scr.size.height - 60.0)
+            f = NSMakeRect(scr.origin.x + (scr.size.width - W) / 2.0, scr.origin.y + (scr.size.height - H) / 2.0, W, H)
+        w.setFrame_display_(f, True)
+        self.panel.show()
+
+    def okno_zavri(self):
+        try:
+            self._okno_frame = self.panel.win.frame()
+        except Exception:
+            pass
+        self.panel.win.orderOut_(None)
+
     def menubar_place(self, at=None):
         """Malé menu pod ikonou v liště (nebo u pavouka, když se na něj kliklo).  Výška podle obsahu."""
-        w = self.panel.win
+        if getattr(self, "_velke", False) and self.panel.win.isVisible():
+            return                                 # velké okno: nechat, kde ho majitel má
+        w = self._okno_styl(False)
         W = 330.0
         H = max(120.0, min(float(getattr(self, "_den_h", 230.0)), self.sh - 80.0))
         scr = NSScreen.mainScreen().visibleFrame()
@@ -2952,6 +3022,10 @@ class Overlay:
             report("denHeight")
 
     def menubar_show(self, focus=True, at=None):
+        if getattr(self, "_velke", False) and self.panel.win.isVisible():
+            if focus:
+                self.panel.show()                  # velké okno je otevřené: jen ho dát dopředu
+            return
         if at is None:
             self._menu_at = None                   # z lišty: pod ikonou
         self.menubar_place(at)
@@ -2973,6 +3047,8 @@ class Overlay:
     def menubar_resigned(self):
         """Klik mimo bublinu = schovat (jako u systémových ikon v liště); otázka tvora ani potvrzení ne."""
         p = self.panel
+        if getattr(self, "_velke", False):
+            return                                 # velké okno se klikem jinam neschovává
         if time.time() < self._mb_pinned_until or getattr(p, "asking", None) is not None:
             return
         if p.win.isVisible():
@@ -3392,6 +3468,18 @@ class Overlay:
         if self.quitting:
             return
         now = time.perf_counter()
+        if now - getattr(self, "_okno_chk", 0.0) > 0.4 and self.panel is not None and self.klon is None:
+            self._okno_chk = now
+            znacka = os.path.join(os.path.expanduser("~"), ".tvor-ukaz-doupe")
+            if os.path.exists(znacka):
+                try:
+                    os.remove(znacka)
+                    if self.status_item is not None:
+                        self.okno_otevri()
+                    else:
+                        self.panel.show()
+                except Exception:
+                    report("okno.znacka")
         sim = self.sim
         # v klidu (nic nedělá, myš stojí) stačí 20 snímků/s – šetří baterii; pohyb myši ho hned probudí
         try:
