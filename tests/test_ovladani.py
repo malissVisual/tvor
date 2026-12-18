@@ -440,6 +440,16 @@ ok(_st3 and _n3 == _PK.PlochaKarty.AKCI_NA_WEB, "vlastní okno: na jednom webu s
 _pk4 = _PK.PlochaKarty.__new__(_PK.PlochaKarty); _pk4.k = _KK2(); _pk4.limit_skrolu = False
 for _ in range(60): _pk4.click(500, 300)
 ok(True, "mimo trénink (sítě) bez limitu kliků")
+class _KK3(_KK2):
+    def klavesa(s, *a, **k): pass
+_pk5 = _PK.PlochaKarty.__new__(_PK.PlochaKarty); _pk5.k = _KK3(); _pk5.limit_skrolu = True
+try:
+    for i in range(40):
+        _pk5.key("End" if i % 2 else "Home")
+    _st5 = False
+except Exception as e:
+    _st5 = "prošel" in str(e)
+ok(_st5, "vlastní okno: Home/End dokola po stejné stránce taky zastaví")
 
 _sim2 = _SC.SpiderSim(1440, 900)
 _sim2.handle({"cmd": "zone", "rect": [260, 40, 920, 760]})

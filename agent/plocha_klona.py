@@ -227,8 +227,22 @@ class PlochaKarty:
                                  "jdi otevri_adresu, posouvej scroll, zpět = otevri_adresu s předchozí adresou."
                                  % combo)
 
+    POSUNOVE_KLAVESY = {"home", "end", "page_down", "page_up", "pagedown", "pageup", "next", "prior",
+                        "space", "down", "up", "arrowdown", "arrowup"}
+
     def key(self, combo, repeat=1, stop=None):
         self._hlidej(combo)
+        if self.limit_skrolu and str(combo or "").lower().split("+")[-1] in self.POSUNOVE_KLAVESY:
+            try:                                   # Home/End/Page Down = taky posun po stránce (halytexas: 3 min dokola)
+                url = self.k.info()[0]
+            except Exception:
+                url = ""
+            pocty = self.k.__dict__.setdefault("_skroly", {})
+            pocty[url] = pocty.get(url, 0) + max(1, min(int(repeat or 1), 5))
+            self._rozpocet(url)
+            if url and pocty[url] > self.SKROLU_NA_STRANKU:
+                raise CA.D.DesktopError("Tuhle stránku už jsi prošel (%d× posun). Další posouvání nic nového nepřinese – "
+                                        "vezmi z ní, co máš, a jdi na další zdroj, nebo úkol dokonči." % (pocty[url] - 1))
         self.k.klavesa(combo, repeat=repeat, stop=stop)
 
     def hold_key(self, combo, duration, stop=None):
