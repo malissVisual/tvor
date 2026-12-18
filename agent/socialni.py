@@ -1557,11 +1557,12 @@ class Extra:
             if chyba:
                 return chyba
             url = bez_komentare(url)
-            r = self.smim(url, text)
-            if not r.startswith("ANO"):
-                return r
-            x = pripravit("komentar", self.sit, url, text, autor=args.get("autor"), o_cem=args.get("o_cem"),
-                          prohlizec=self.prohlizec)
+            with LOCK:                  # kontrola stropu a zápis atomicky – souběžné kolo/klon strop nepřekročí
+                r = self.smim(url, text)
+                if not r.startswith("ANO"):
+                    return r
+                x = pripravit("komentar", self.sit, url, text, autor=args.get("autor"), o_cem=args.get("o_cem"),
+                              prohlizec=self.prohlizec)
             self.pripravene.append(x)
             self._vysaj(spider, True)
             ukaz(spider, "Nový komentář k odeslání: %s" % (_t(args.get("autor"), 40) or "příspěvek"))
@@ -2276,7 +2277,16 @@ def odesli(client, spider, policy=None, snimek=None, bod=None, cekej=time.sleep,
         _cekej(spider, cekej, posl + PAUZA_S, "Sociální sítě · odešlu za %d s")
     if stav().get("odmita") == _den():          # ovládání dnes odeslání odmítlo: žádné přemlouvání, rovnou majiteli
         return _rucne(x, spider, "ovládání počítače dnes odesílání odmítlo")
-    _fronta_set(x["id"], stav="odesila")
+    with LOCK:                                  # zabrat atomicky: druhý klon uvidí „odesila“ a stejný text nepošle
+        cur = polozka(x["id"])
+        if cur is None or cur.get("stav") != "schvaleno":
+            cur = None
+        else:
+            _fronta_set(x["id"], stav="odesila")
+    if cur is None:
+        ukaz(spider)
+        return {"answer": "Sociální sítě: tenhle komentář už odesílá jiné okno (nebo se mezitím změnil).",
+                "sources": []}
     ukaz(spider, "Odesílám %s…" % CO_CS.get(x.get("druh"), "komentář"))
     try:
         out = _pc(spider, client, _zadani_odeslani(x), policy,

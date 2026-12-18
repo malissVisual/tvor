@@ -119,6 +119,17 @@ def zakryj_tajne(text, nahrada="[tajný údaj]"):
     return _TOKEN_RX.sub(nahrada, t)
 
 
+def zakryj_znama(text, nahrada="[tajný údaj]"):
+    """Zakryje JEN známé tajné hodnoty (TAJNE) – bez hádání podle vzorů, ať se nekazí běžný obsah stránek.
+    Pro data modelu, kartičky, nálezy a diagnostiku.  Ne-řetězec vrátí beze změny."""
+    if not isinstance(text, str) or not TAJNE:
+        return text
+    for s in sorted(TAJNE, key=len, reverse=True):
+        if s in text:
+            text = text.replace(s, nahrada)
+    return text
+
+
 _DRUH_POPIS = {"text": "text psaný do pole", "email": "e-mailová adresa", "cislo": "číslo",
                "cesta": "cesta k souboru nebo název souboru", "url": "adresa stránky", "nazev": "název položky / prvku",
                "tajne": "tajný údaj – nikdy ho nevyplňuj sám, nech majitele (nebo Klíčenku)"}

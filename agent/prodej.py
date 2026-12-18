@@ -399,30 +399,34 @@ def rozhodnuti(qid, akce, text=None):
 
 
 def odeslat(qid):
-    """Brána před odesláním.  → (True, přesný popis pro use_computer) / (False, proč ne).  Započítá denní strop."""
-    x = polozka(qid)
-    if x is None:
-        return False, "Návrh %s neexistuje." % qid
-    if not TYPY[x["typ"]][2]:
-        return False, "Video se neodesílá – použij ho jako přílohu příspěvku."
-    if x["stav"] == "ceka":
-        return False, "Majitel návrh %s ještě neschválil. Neodesílej ho a dělej jinou práci." % x["id"]
-    if x["stav"] != "schvaleno":
-        return False, "Návrh %s je ve stavu %s – znovu se neodesílá." % (x["id"], x["stav"])
-    k = kontakt(x["kontakt"]) if x.get("kontakt") else None
-    if k is not None and k.get("stav") == "odmitl":
-        _set(x["id"], stav="zamitnuto")
-        return False, "%s mezitím napsal, že nechce. Neodesílej." % k.get("jmeno")
-    s = x.get("sit") or "web"
-    if zbyva(x["typ"], s) <= 0:
-        return False, "Dnešní strop pro %s na %s je vyčerpaný (%d). Odešli zítra." % (
-            TYPY[x["typ"]][1].lower(), SITE.get(s, s), LIMITY.get(x["typ"], 0))
-    wait = _mezera(s)
-    if wait > 0:
-        return False, "Na %s jsi teď něco poslal – počkej ještě %d s (tempo člověka) a dělej mezitím jinou práci." % (
-            SITE.get(s, s), wait)
-    _zapocti(x["typ"], s)
-    _set(x["id"], stav="odesila")
+    """Brána před odesláním.  → (True, přesný popis pro use_computer) / (False, proč ne).  Započítá denní strop.
+    Kontrola stavu, stropu a mezery i započtení a přepnutí na „odesila“ běží atomicky pod LOCK (RLock) – dva
+    souběžní odesílatelé (klony) tak strop nepřekročí ani nevezmou tutéž položku dvakrát.  Pod zámkem jen čtení a
+    zápis stavu, žádná síť."""
+    with LOCK:
+        x = polozka(qid)
+        if x is None:
+            return False, "Návrh %s neexistuje." % qid
+        if not TYPY[x["typ"]][2]:
+            return False, "Video se neodesílá – použij ho jako přílohu příspěvku."
+        if x["stav"] == "ceka":
+            return False, "Majitel návrh %s ještě neschválil. Neodesílej ho a dělej jinou práci." % x["id"]
+        if x["stav"] != "schvaleno":
+            return False, "Návrh %s je ve stavu %s – znovu se neodesílá." % (x["id"], x["stav"])
+        k = kontakt(x["kontakt"]) if x.get("kontakt") else None
+        if k is not None and k.get("stav") == "odmitl":
+            _set(x["id"], stav="zamitnuto")
+            return False, "%s mezitím napsal, že nechce. Neodesílej." % k.get("jmeno")
+        s = x.get("sit") or "web"
+        if zbyva(x["typ"], s) <= 0:
+            return False, "Dnešní strop pro %s na %s je vyčerpaný (%d). Odešli zítra." % (
+                TYPY[x["typ"]][1].lower(), SITE.get(s, s), LIMITY.get(x["typ"], 0))
+        wait = _mezera(s)
+        if wait > 0:
+            return False, "Na %s jsi teď něco poslal – počkej ještě %d s (tempo člověka) a dělej mezitím jinou práci." % (
+                SITE.get(s, s), wait)
+        _zapocti(x["typ"], s)
+        _set(x["id"], stav="odesila")
     komu = (" pro %s" % x["komu"]) if x.get("komu") else ""
     odkaz = (" (%s)" % k["odkaz"]) if k is not None and k.get("odkaz") else ""
     pril = ("; příloha: %s" % x["priloha"]) if x.get("priloha") else ""

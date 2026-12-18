@@ -155,10 +155,53 @@ def _presun_bez_prepsani(zdroj, cil):
     return "link"
 
 
+AGENT_DIR = os.path.dirname(os.path.abspath(__file__))
+CHRANENE = set()                 # vlastní soubory tvora (settings.json …) – agent sem přidá POLICY.path
+VLASTNI_ZPRAVA = "Zamítnuto: na vlastní nastavení a soubory tvora (kód, settings.json, .env) tvor nesahá."
+
+
+def _pod(cesta, slozka):
+    return cesta == slozka or cesta.startswith(slozka.rstrip(os.sep) + os.sep)
+
+
+def vlastni_soubor(cesta, navic=()):
+    """Je cesta vlastním souborem tvora?  settings.json (OWN_SETTINGS_RX), cokoli v adresáři agenta (kód,
+    nastavení, .env) nebo soubor shodný s některou cestou z CHRANENE (os.path.samefile).  Platí pro zdroj i cíl."""
+    if not str(cesta or "").strip():
+        return False
+    c = os.path.abspath(os.path.expanduser(str(cesta)))
+    try:
+        import permissions
+        if permissions.OWN_SETTINGS_RX.search(c):
+            return True
+    except Exception:
+        if "settings.json" in c.lower():
+            return True
+    kandidati = {c}
+    try:
+        kandidati.add(os.path.realpath(c))
+    except OSError:
+        pass
+    for k in kandidati:
+        if any(_pod(k, d) for d in {AGENT_DIR, os.path.realpath(AGENT_DIR)}):
+            return True
+    for ch in list(CHRANENE) + [x for x in navic if x]:
+        try:
+            ch = os.path.abspath(os.path.expanduser(str(ch)))
+            if c == ch or (os.path.exists(c) and os.path.exists(ch) and os.path.samefile(c, ch)):
+                return True
+        except OSError:
+            continue
+    return False
+
+
 def _operace(zdroj, cil_slozka, prepsat, kopie, i_odkaz, kontakt_, stop):
     zdroj = os.path.abspath(os.path.expanduser(str(zdroj or "")))
     cil_slozka = os.path.abspath(os.path.expanduser(str(cil_slozka or "")))
     nazev_op = "Kopie" if kopie else "Přesun"
+    if (vlastni_soubor(zdroj) or vlastni_soubor(cil_slozka)
+            or vlastni_soubor(os.path.join(cil_slozka, os.path.basename(zdroj)))):
+        return _vysledek(ZAMITNUTO, VLASTNI_ZPRAVA, zdroj=zdroj)
     spatne = _over_zdroj(zdroj, i_odkaz)
     if spatne is not None:
         spatne["zdroj"] = zdroj

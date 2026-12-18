@@ -328,3 +328,16 @@ je dostane **Terminál**.
 | 11 | Soukromí a hranice oprávnění bez souhrnného testu (tajný řetězec celým úkolem, prompt injection ze stránky) | Přidat průchod nad `testovaci_rezim/stranka` s vloženým pokynem a tajným řetězcem, kontrolovat dlog, Doupě a odeslaná data. |
 | 12 | Učení: náhled, oprava a vypnutí dovednosti nejsou v Doupěti | Doplnit karty dovedností do `den_ui.py` nad `dovednosti.seznam/detail/vypni/vrat` a test v test_ovladani. |
 | 13 | test_server se v tomto prostředí přeskočí | Doinstalovat `server/requirements.txt` a pustit ho v `run_all.sh`. |
+
+### Etapa 5 (18. 12. 2026)
+
+| Oblast | Nový stav | Důkaz |
+|---|---|---|
+| C. Napiš a oprav text (po grafémech, přesný výběr slova, ochrana úpravy majitele, kopie bez přepsání) | OVĚŘENO v místním testu / MAC | `tests/test_text_c.py`, nástroje `napis_text`, `nahrad_slovo`, `uloz_kopii_pole` |
+| Po pádu: nedořešené nevratné operace → karta v Doupěti, nic se nepřehrává, stejný druh čeká na potvrzení | OVĚŘENO v místním testu | `tests/test_po_padu.py` |
+| Stažení: uložení bez přepsání + `soubory.over_stazeni` (Playwright) | OVĚŘENO v místním testu | `tests/test_po_padu.py` |
+| Dovednosti v Doupěti: náhled, zapnout/vypnout, návrat verze | OVĚŘENO v místním testu | `tests/test_dovednosti_doupe.py` |
+| Souřadnice: `desktop.ScreenGeometry` a zoom v `computer_agent.py` přes `souradnice.py` (stejné body), více displejů za `TVOR_VICE_DISPLEJU=1` | OVĚŘENO v místním testu / MAC | `tests/test_souradnice_napojeni.py` |
+| Plánovač: obchod, Sítě a aktualizace s evidencí běhů a zámkem | OVĚŘENO v místním testu | `tests/test_planovac.py` |
+| Soukromí: heslo z pole ani zaregistrované tajemství se nedostane k modelu, do karet, nálezů ani logů | OVĚŘENO v místním testu (snímky MAC) | `tests/test_soukromi_hranice.py` |
+| Hranice: vypnutý Internet, zakázaná aplikace i po Ano, odebrané oprávnění během úkolu, injekce ze stránky (cizí adresa s daty → dotaz, vlastní nastavení nejde přesunout), denní stropy a dvojí odeslání souběhem klonů | OVĚŘENO v místním testu | `tests/test_soukromi_hranice.py` |

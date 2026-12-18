@@ -155,6 +155,19 @@ class Crawler:
         finally:
             os.unlink(p)
 
+    @staticmethod
+    def _zakryj(doc):
+        """Známé tajné hodnoty (dovednosti.TAJNE) pryč z textu a titulku nálezu – dřív, než se uloží do store_dir
+        nebo odejdou modelu / do kartičky.  Jen zaregistrované hodnoty, běžný obsah zůstává."""
+        try:
+            import dovednosti
+        except Exception:
+            return doc
+        for k in ("title", "text"):
+            if isinstance(doc.get(k), str):
+                doc[k] = dovednosti.zakryj_znama(doc[k])
+        return doc
+
     def read(self, url, chunk=1):
         url = norm(url)
         doc = self.docs.get(url)
@@ -171,6 +184,7 @@ class Crawler:
             else:
                 doc = self.extract(raw.decode("utf-8", "replace"), url)
                 doc["kind"] = "html"
+            self._zakryj(doc)
             self.docs[url] = doc
             if self.store_dir:
                 name = hashlib.sha1(url.encode()).hexdigest()[:16] + ".txt"
@@ -199,6 +213,7 @@ class Crawler:
         if len(text) < len(doc["text"]) * 1.2 + 100:
             return False
         doc["text"] = text[:400000]
+        self._zakryj(doc)
         if self.store_dir:
             name = hashlib.sha1(doc["url"].encode()).hexdigest()[:16] + ".txt"
             with open(os.path.join(self.store_dir, name), "w") as f:

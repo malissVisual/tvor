@@ -2,6 +2,8 @@
 „vysávání“ úlovků pavoukem (spider_core: absorb, trophies).  Spuštění: python3 tests/test_socialni.py [agent]"""
 import json, os, sys, tempfile, time
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else os.environ.get("SRC", os.path.join(os.path.dirname(__file__), "..", "agent")))
+import nocni
+nocni.BASE = tempfile.mkdtemp()   # evidence běhů (dilna/beh.jsonl) do dočasné složky, ne do agent/dilna
 import socialni as SO
 import prodej as PR
 import permissions as P
