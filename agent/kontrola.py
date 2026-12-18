@@ -144,7 +144,7 @@ def vyhodnot(snimky, web):
         if web and s.get("front") in ZAKAZANE_VEPREDU:
             rep["zakazane"].append((s["i"], s.get("front_name") or s["front"]))
         k = s.get("kurzor")
-        if k and k0 and web and s["t"] - float(s.get("user") or 0.0) > MAJITEL_S:
+        if k and k0 and s["t"] - float(s.get("user") or 0.0) > MAJITEL_S:   # myš majitele nikdy, ani v aplikacích
             if math.hypot(k[0] - k0[0], k[1] - k0[1]) > KURZOR_PX:
                 rep["kurzor_pohyb"].append(s["i"])
         if k and s["t"] - float(s.get("user") or 0.0) <= MAJITEL_S:
@@ -155,10 +155,8 @@ def vyhodnot(snimky, web):
 
 
 def poruseni(s, web, k0):
-    """Okamžitý stop: ve webovém kole sáhl na majitelovu myš, nebo je vepředu Safari / Nastavení systému."""
-    if not web:
-        return None
-    if s.get("front") in ZAKAZANE_VEPREDU:
+    """Okamžitý stop: sáhl na majitelovu myš (v každém kole), nebo je ve webovém kole vepředu Safari / Nastavení."""
+    if web and s.get("front") in ZAKAZANE_VEPREDU:
         return "vepředu je %s" % (s.get("front_name") or s.get("front"))
     k = s.get("kurzor")
     if k and k0 and s["t"] - float(s.get("user") or 0.0) > MAJITEL_S and \

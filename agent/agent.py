@@ -22,6 +22,7 @@ import json
 import math
 import os
 import queue
+import random
 import re
 import shlex
 import signal
@@ -312,7 +313,7 @@ def bez_mysi_web(task):
 
 
 JEN_OBRAZOVKA = [False]                              # učení: úkol jen přes obrazovku (use_computer)
-MAJITEL_PRITOMEN_S = float(os.getenv("TVOR_MAJITEL_PRITOMEN_S", "30"))   # majitel sáhl na Mac před méně než N s
+MAJITEL_PRITOMEN_S = float(os.getenv("TVOR_MAJITEL_PRITOMEN_S", "180"))   # i čtení bez klikání je „u Macu“   # majitel sáhl na Mac před méně než N s
 JEN_WEB = [False]                                    # učení, webové kolo: všechno jen ve Tvorově okně Chromu
 _TRENINK_ZAKAZ_APP = re.compile(r"nastaven[ií]|system settings|system preferences|p[rř]edvolby|"
                                 r"sn[ií]mek obrazovky|screenshot|termin[aá]l|activity monitor|monitor aktivity", re.I)
@@ -4108,7 +4109,7 @@ class Spider:
                 # trénink v aplikaci Macu: tlačítka a menu mačkat přes Zpřístupnění, myš si vzít, až když to jinak nejde
                 ex.desktop_ax = True
                 ex.bez_tazeni = True                   # trénink je jen čtení: nic nepřetahovat (soubory, okna)
-                ex.chci_mys_cb = lambda: _bez_mysi(False)
+                ex.jen_ax = True                       # majitelovu myš v tréninku nikdy: co nejde přes AX, nejde
                 _bez_mysi(True)
             else:
                 _bez_mysi(vlastni_okno)                # vlastní okno: myš majitele zůstává jemu; plocha: smí ji vzít
@@ -6338,6 +6339,11 @@ class App:
         CA.STOP_STICKY.clear()                     # Stop/Esc během učení = konec celého učení, ne jen kola
 
         def beh(ukol):
+            if mac_aplikace(ukol) and time.time() - float(D.OWNER_INPUT[0] or 0.0) < MAJITEL_PRITOMEN_S:
+                webove = [u for u in uceni.VYCHOZI_UKOLY if not mac_aplikace(u)]
+                if webove:                          # majitel je u Macu: do jeho aplikací nesahat, jen web
+                    dlog("[trénink] majitel u Macu – místo „%s“ dělám web" % ukol[:60])
+                    ukol = random.choice(webove)
             pred_aplikace, t_start = _bezici_aplikace(), time.time()
             KONTROLA.kolo_zacina(ukol, BEZ_MYSI_WEB and not mac_aplikace(ukol))
             if MOJE_KARTA[0] is not None:

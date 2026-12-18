@@ -26,6 +26,8 @@ ok(K.poruseni(s(6, 1, 1, kurzor=(800, 600)), True, (594, 792)).startswith("pohnu
 ok(K.poruseni(s(7, 1, 1, kurzor=(800, 600), user=1006.0), True, (594, 792)) is None,
    "kurzorem hýbe majitel sám = žádný stop")
 ok(K.poruseni(s(8, 1, 1, front="com.apple.Safari"), False, None) is None, "kolo v aplikaci Macu: Safari nevadí")
+ok(K.poruseni(s(9, 1, 1, front="com.apple.finder", kurzor=(189, -1)), False, (1043, 122)) is not None,
+   "kolo v aplikaci Macu: majitelova myš = stop")
 
 r2 = K.vyhodnot([s(1, 500, 300, front="com.anthropic.claudefordesktop")], True)
 ok(r2["pavouk_mimo"] == [1], "pavouk na majitelově okně (Tvorovo je pod ním) = mimo")
