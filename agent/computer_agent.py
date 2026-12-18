@@ -553,6 +553,7 @@ class Executor:
     ceka_na_mys = True                    # skutečná myš majitele: sáhnout na ni jen se svolením (klik na Tvora)
     desktop_ax = False                    # klikat bez myši přes Zpřístupnění, kde to jde (aplikace Macu v tréninku)
     bez_tazeni = False                    # trénink: žádné tažení (přesunutý soubor / okno majitele)
+    jen_ax = False                        # trénink v aplikacích Macu: jen stisky přes Zpřístupnění, myš majitele nikdy
     ax_kliky = 0
     chci_mys_cb = None                    # chci_mys_cb() – myš je opravdu potřeba (overlay ji smí vzít)
     mys_cb = None                         # mys_cb(text) – hláška majiteli, že Tvor čeká na myš
@@ -834,6 +835,11 @@ class Executor:
         front = self._safe(d.frontmost_app)
         if self.bez_tazeni and name in ("left_click_drag", "left_mouse_down", "left_mouse_up"):
             return _err("Error: v tréninku nic nepřetahuj (soubory ani okna) – úkol je jen najít a přečíst.", kind=name)
+        if self.jen_ax and name in ("right_click", "middle_click", "double_click", "triple_click", "mouse_move",
+                                    "left_mouse_down", "left_mouse_up", "left_click_drag", "scroll"):
+            return _err("Error: v tréninku v aplikaci Macu nesmíš brát majitelovu myš – jen jednoduchý klik na "
+                        "tlačítko / položku menu (jde bez myši) a klávesy. Posun = klávesy (Page Down, šipky).",
+                        kind=name)
         ax_klik = self._ax_klik = (AX_KLIK and name == "left_click" and not mods and pt is not None
                                    and self.desktop_ax and getattr(d, "ax_press_at", None) is not None)
         if kind not in P.OBSERVE:
@@ -987,6 +993,9 @@ class Executor:
                 self.ax_kliky += 1                       # stisk přes Zpřístupnění: kurzor majitele se nehnul
                 self.settle_wait(0.4, min_s=0.15)
             else:
+                if ax_klik and self.jen_ax:
+                    raise D.DesktopError("Na tohle místo bez myši kliknout nejde (není to tlačítko ani položka "
+                                         "menu). Zkus klávesy nebo menu aplikace (Finder: Zobrazení, Přejít).")
                 if ax_klik:
                     self._cekej_na_mys()                 # tohle bez myši nejde → teprve teď si o myš říct
                 d.click(pt[0], pt[1], button=button, count=count, mods=mods)

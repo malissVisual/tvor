@@ -384,6 +384,32 @@ def test_ax_klik_bez_mysi():
             assert desk.ax and desk.clicks and chtel, (desk.ax, desk.clicks, chtel)
 
 
+
+def test_jen_ax_nikdy_mys():
+    """Trénink v aplikaci Macu: když AX nejde, chyba – ne majitelova myš; scroll a dvojklik zakázané."""
+    D.OWNER_INPUT[0] = 0.0
+    CALC = {"name": "Finder", "bundle_id": "com.apple.finder", "pid": 11}
+
+    class AxDesk(Desk):
+        def __init__(self):
+            super().__init__(front=CALC)
+        def app_at(self, x, y): return dict(CALC, window_title="Stažené")
+        def windows(self): return [{"pid": 11, "bounds": (0, 0, 1920, 1080), "layer": 0, "alpha": 1.0}]
+        def ax_press_at(self, x, y): return None
+    desk = AxDesk()
+    pol = P.Policy(dict(P.FACTORY, computer_control=True, typing=True, see_screen=True, confirm="never"))
+    ex = CA.Executor(pol, desktop=desk, visual_cb=lambda *a, **k: None, sleep=lambda t: None,
+                     stop_event=CA.threading.Event())
+    ex.refresh_geometry()
+    ex.desktop_ax = ex.jen_ax = True
+    ex._mys_svoleno = lambda: True
+    o1 = ex.execute({"action": "left_click", "coordinate": _xy(ex, 600, 500)}, screenshot_after=False)
+    o2 = ex.execute({"action": "double_click", "coordinate": _xy(ex, 600, 500)}, screenshot_after=False)
+    o3 = ex.execute({"action": "scroll", "coordinate": _xy(ex, 600, 500), "scroll_direction": "down"},
+                    screenshot_after=False)
+    assert o1.is_error and o2.is_error and o3.is_error and not desk.clicks, (o1, desk.clicks)
+
+
 if __name__ == "__main__" and "test_ax_klik_bez_mysi" not in globals().get("_SPUSTENO", ()):
     test_ax_klik_bez_mysi()
     print("ax klik OK")
