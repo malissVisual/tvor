@@ -4721,6 +4721,8 @@ def _zavri_nove_aplikace(pred):
     return zavrene
 
 
+import kontrola as KONTROLA                           # dozor nad učením přes snímky obrazovky (kontrola.py)
+
 MOJE_KARTA = [None]                                  # Tvorovo vlastní okno Chromu (pro snímek trenérovi)
 
 
@@ -6331,9 +6333,11 @@ class App:
 
         def beh(ukol):
             pred_aplikace, t_start = _bezici_aplikace(), time.time()
+            KONTROLA.kolo_zacina(ukol, BEZ_MYSI_WEB and not mac_aplikace(ukol))
             try:
                 return _beh(ukol)
             finally:
+                KONTROLA.kolo_konci()
                 if float(D.OWNER_INPUT[0] or 0.0) < t_start:   # majitel mezitím nic neotevíral → jen Tvorovo
                     _zavri_nove_aplikace(pred_aplikace)    # co si Tvor v kole otevřel a už nepotřebuje, zavře
 
@@ -6362,6 +6366,7 @@ class App:
             return self._zaznam(ukol, r, duvod), self._snimek(web)
 
         _bez_mysi(True)                            # celé učení: myš majitele jen pro aplikace Macu (use_computer)
+        KONTROLA.spust()                           # kamarád u monitoru: nahrává každé kolo a hlídá ho
         try:
             return uceni.sezeni(kol, prvni, beh, lambda z, img: uceni.kontrola(self.client, MODEL, z, img),
                                 lambda t: self.spider.say(t), lambda: _stopping() or CA.STOP_STICKY.is_set())

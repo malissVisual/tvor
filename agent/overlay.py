@@ -3647,8 +3647,10 @@ class Overlay:
             self._torcka_wr = now
             try:
                 with open(TORCKA_FILE, "w") as f:
+                    sim = getattr(self, "sim", None)
                     json.dump({"held": self._held_t, "user": self._user_t, "mys": bool(self._mys_ok),
-                               "t": now}, f)
+                               "t": now, "px": round(getattr(sim, "x", -1.0), 1),     # kde je pavouk (kontrola.py)
+                               "py": round(getattr(sim, "y", -1.0), 1), "zone": getattr(sim, "zone", None)}, f)
             except OSError:
                 pass
 
