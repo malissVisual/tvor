@@ -427,9 +427,40 @@ class Executor:
         return None
 
     def refresh_geometry(self):
+        if D.vice_displeju():
+            dsp = self._vyber_displej()
+            if dsp is not None:
+                self.geometry = D.ScreenGeometry.pro_displej(dsp, self.max_long_side, self.max_pixels)
+                return self.geometry
         w, h = self.desktop.screen_size()
         self.geometry = D.ScreenGeometry(w, h, self.max_long_side, self.max_pixels)
         return self.geometry
+
+    def _vyber_displej(self):
+        """TVOR_VICE_DISPLEJU=1: displej s oknem cílové aplikace (yield_owner + target_app), jinak displej pod
+        kurzorem (nejbližší, je-li kurzor v mezeře), jinak hlavní. None = displeje nejde zjistit → hlavní
+        obrazovka jako dřív."""
+        f = getattr(self.desktop, "displeje", None)
+        try:                                        # plocha musí umět snímat oblast, jinak by kliky nesouhlasily
+            umi = "rect" in inspect.signature(self.desktop.screenshot).parameters
+        except (TypeError, ValueError, AttributeError):
+            umi = False
+        seznam = self._safe(f) if f and umi else None
+        if not seznam:
+            return None
+        try:
+            if self.target_app:
+                front = self._safe(self.desktop.frontmost_app)
+                if front and self._is_target(front) and front.get("pid"):
+                    r = self._target_window(front.get("pid"))
+                    if r:
+                        return D.S.displej_okna(seznam, r)
+            cur = self._safe(self.desktop.cursor_position)
+            if cur:
+                return D.S.nejblizsi_displej(seznam, *cur)
+            return D.S.primarni(seznam)
+        except Exception:
+            return None
 
     def configure_for(self, mode):
         """Starší modely mají menší limit obrázku (~1,15 Mpx)."""
@@ -717,7 +748,12 @@ class Executor:
         decision, reason = self.policy.check({"kind": "screenshot", "frontmost": front, "app": front})
         if decision == P.DENY:
             return [text_block(f"(Snímek obrazovky nepořízen: {reason})")]
-        png = self.desktop.screenshot(g.api_width, g.api_height)
+        if D.vice_displeju():
+            g = self.refresh_geometry()             # displej pod kurzorem/cílem; kliky pak míří na tento snímek
+        if g.na_hlavnim:
+            png = self.desktop.screenshot(g.api_width, g.api_height)
+        else:
+            png = self.desktop.screenshot(g.api_width, g.api_height, rect=g.rect)
         note = f"Snímek obrazovky {g.api_width}×{g.api_height} px"
         if front and front.get("name"):
             note += f", v popředí: {front['name']}"
@@ -811,8 +847,8 @@ class Executor:
         look_rect = None                                # na co se tvor dívá (rámeček v overlayi), body obrazovky
         if region is not None:
             g = self.geometry
-            look_rect = (region[0] / g.sx, region[1] / g.sy, (region[2] - region[0]) / g.sx,
-                         (region[3] - region[1]) / g.sy)
+            look_rect = g.to_screen_free(region[0], region[1]) + \
+                g.size_to_screen(region[2] - region[0], region[3] - region[1])
         if pt is not None and name in ("left_click", "right_click", "double_click", "triple_click", "middle_click") \
                 and a.get("coordinate") is not None and getattr(d, "snap_to_control", None):
             # klik kousek vedle tlačítka/odkazu → na jeho střed; a vědět, na co se kliká
@@ -973,8 +1009,8 @@ class Executor:
             return ToolOutput(self.screenshot_blocks(), kind=name)
         if name == "zoom":
             x0, y0, x1, y1 = region
-            sx0, sy0 = x0 / g.sx, y0 / g.sy
-            sx1, sy1 = x1 / g.sx, y1 / g.sy
+            sx0, sy0 = g.to_screen_free(x0, y0)
+            sx1, sy1 = g.to_screen_free(x1, y1)
             w, h = g.fit(x1 - x0, y1 - y0)
             png = d.zoom(sx0, sy0, sx1, sy1, w, h)
             r = [int(round(v)) for v in region]

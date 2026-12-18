@@ -580,15 +580,18 @@ class Dozor:
         self.kontrol += 1
         kroky = [{"nastroj": t.get("name"), "vstup": _short(t.get("args"), 250), "vysledek": _short(t.get("out"), 350),
                   "chyba": bool(t.get("err"))} for t in nove[-(20 if odpoved else 8):]]
-        text = "Zadání: %s\n\nPoslední kroky:\n%s" % (self.task, json.dumps(kroky, ensure_ascii=False, indent=1))
+        kroky = [dict(k, vstup=_dov.zakryj_tajne(k["vstup"]), vysledek=_dov.zakryj_tajne(k["vysledek"]))
+                 for k in kroky]
+        text = "Zadání: %s\n\nPoslední kroky:\n%s" % (_dov.zakryj_tajne(self.task),
+                                                     json.dumps(kroky, ensure_ascii=False, indent=1))
         if odpoved:
             text += ("\n\nStránky, které opravdu přečetl (i ty, co web_search čte sám):\n"
-                     + json.dumps(prectene(trace)[:12], ensure_ascii=False, indent=1)
+                     + _dov.zakryj_tajne(json.dumps(prectene(trace)[:12], ensure_ascii=False, indent=1))
                      + "\nKontrola kódem (čísla/adresy z odpovědi nalezené v CELÝCH výstupech nástrojů):\n"
-                     + json.dumps(overeni(odpoved, trace), ensure_ascii=False))
+                     + _dov.zakryj_znama(json.dumps(overeni(odpoved, trace), ensure_ascii=False)))
             text += ("\n\nTvor teď chce úkol ODEVZDAT s touhle odpovědí – ověř, že všechno, co tvrdí (přečtené "
                      "články, čísla, citace, adresy), opravdu prošlo jeho kroky. Vymyšlené nebo nedoložené = ok:false:\n"
-                     + _short(odpoved, 2500))
+                     + _dov.zakryj_tajne(_short(odpoved, 2500)))
         if self.open:
             text += "\n\nPřed chvílí jsi mu vytkl: %s → oprava: %s.  Opravil to?" % (self.open["chyba"], self.open["oprava"])
         content = [{"type": "text", "text": text}]
@@ -608,9 +611,8 @@ class Dozor:
                 pridej_lekce([self.open["lekce"]], self.task)      # opraveno → pravidlo si zapamatuje
             self.open = None
             return None
-        self.open = {"chyba": " ".join(str(d.get("chyba") or "").split())[:400],
-                     "oprava": " ".join(str(d.get("oprava") or "").split())[:400],
-                     "lekce": " ".join(str(d.get("lekce") or "").split())[:300]}
+        self.open = {k: _dov.zakryj_tajne(" ".join(str(d.get(k) or "").split()))[:n]
+                     for k, n in (("chyba", 400), ("oprava", 400), ("lekce", 300))}
         self.oprav += 1
         return oprava_text(self.open)
 

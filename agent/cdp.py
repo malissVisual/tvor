@@ -1175,6 +1175,75 @@ class Karta:
         return self._brana(k, lambda: self.eval(interakce.NASTAV_JS % (sel, json.dumps(str(hodnota))), timeout=10),
                            over=over)
 
+    # --- textová pole: čtení, výběr, vkládání (interakce.napis / nahrad_slovo) ---------------------------
+    def text_pole(self, selector):
+        """Text pole (textarea, input, contenteditable), výběr [začátek, konec] v kódových bodech, zda je pole
+        aktivní a jeho druh.  None = pole není nebo nejde přečíst."""
+        import interakce
+        try:
+            v = self.eval(interakce._textpole_js(selector), timeout=10)
+        except Zavreno:
+            raise
+        except CDPError:
+            return None
+        try:
+            return json.loads(v) if v else None
+        except (TypeError, ValueError):
+            return None
+
+    def vyber_v_poli(self, selector, a, b, over=None, kontakt_=None):
+        """Označí v poli přesně úsek [a, b) (a == b → jen kurzor) – jeden kontakt přes bránu.  Těsně před vstupem
+        se ověří, že pole pořád je (a volitelně over()).  → stav pole po označení, None = nevydáno."""
+        import interakce
+        k = self._kontakt("select", kontakt_)
+        self._zivy(k.gen)
+
+        def kontrola():
+            if not self.text_pole(selector):
+                return "Pole zmizelo – nic jsem neoznačil."
+            return over() if over is not None else True
+
+        def vyber():
+            v = self.eval(interakce._textpole_js(selector, "vyber", a, b), timeout=10)
+            return json.loads(v) if v else None
+        return self._brana(k, vyber, over=kontrola)
+
+    def vloz_text(self, text, over=None, kontakt_=None):
+        """Jeden kus textu (grafém nebo blok) na místo kurzoru / výběru – jeden kontakt.  Jeden znak anglické
+        klávesnice jako úhoz, konec řádku jako Return, jinak Input.insertText celého kusu najednou (grafém se
+        nikdy nerozdělí; schránka se nepoužije).  over() = kontrola pole těsně před vstupem."""
+        text = str(text or "")
+        k = self._kontakt("type", kontakt_)
+        self._zivy(k.gen)
+
+        def vstup():
+            if text in ("\n", "\r\n", "\r"):
+                mods, key, code, vk, t = rozloz_klavesu("Return")
+                d = {"type": "keyDown", "modifiers": mods, "key": key, "code": code, "windowsVirtualKeyCode": vk,
+                     "nativeVirtualKeyCode": vk}
+                if t:
+                    d.update(text=t, unmodifiedText=t)
+                self.s.call("Input.dispatchKeyEvent", d, timeout=10)
+                self.s.call("Input.dispatchKeyEvent", {"type": "keyUp", "modifiers": mods, "key": key, "code": code,
+                                                       "windowsVirtualKeyCode": vk, "nativeVirtualKeyCode": vk},
+                            timeout=10)
+            elif len(text) == 1 and text.isascii() and (text.isalnum() or text in " .,-!?;:'\"()/@#&*+=_%"):
+                d = {"type": "keyDown", "key": text, "text": text, "unmodifiedText": text}
+                if text.isalpha():
+                    d.update(code="Key" + text.upper(), windowsVirtualKeyCode=ord(text.upper()))
+                elif text.isdigit():
+                    d.update(code="Digit" + text, windowsVirtualKeyCode=ord(text))
+                elif text == " ":
+                    d.update(code="Space", windowsVirtualKeyCode=32)
+                self.s.call("Input.dispatchKeyEvent", d, timeout=10)
+                up = {k2: v for k2, v in d.items() if k2 not in ("text", "unmodifiedText")}
+                up["type"] = "keyUp"
+                self.s.call("Input.dispatchKeyEvent", up, timeout=10)
+            else:
+                self.s.call("Input.insertText", {"text": text}, timeout=10)
+            return True
+        return self._brana(k, vstup, over=over)
+
 
 _PRVEK_JS = r"""(function(x, y){
   let e = x < 0 ? document.activeElement : document.elementFromPoint(x, y);

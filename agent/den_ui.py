@@ -11,8 +11,11 @@ host -> page   window.den.handle(msg)
     {cmd:"note",title,url,snippet[,kind]}  a finding ("found" = search hit, "read" = page it has read)
     {cmd:"ask",id,question}                the creature asks; the owner answers in the input below
     {cmd:"ask_close"[,id]}                 the question is no longer needed
-    {cmd:"answer",text,sources[,kind]}     the composed answer (markdown-lite) + source chips;
-                                           kind "error" / "stopped" (or a leading warning sign) = error card
+    {cmd:"answer",text,sources[,kind][,dovednosti][,kontrola]}
+                                           the composed answer (markdown-lite) + source chips;
+                                           kind "error" / "stopped" (or a leading warning sign) = error card;
+                                           dovednosti = skills list (preview / on-off / restore version),
+                                           kontrola = operations interrupted by a crash, to be checked
     {cmd:"busy",on}  {cmd:"computer",on}   working / controlling the Mac (send button becomes Stop)
     {cmd:"need_key"[,error]}               API-key card
     {cmd:"queue",items,summary[,note]}     drafts waiting for the owner (approve / edit / drop)
@@ -271,6 +274,17 @@ span.chip{color:var(--mist);background:var(--glass);box-shadow:inset 0 0 0 1px v
 .q-ok{flex:1 1 auto;height:34px;border-radius:10px;background:var(--glow);color:#04240f;font-weight:600}
 .q-no{flex:0 0 auto;height:34px;margin-left:8px;padding:0 13px;border-radius:10px;color:var(--bone);background:var(--glass-hi);box-shadow:inset 0 0 0 1px var(--line)}
 .q-ok:active,.q-no:active{transform:scale(.97)}
+/* dovednosti a kontrola po pádu: karta pod odpovědí (příkazy jdou zpátky jako text úkolu) */
+.dv{margin-top:10px;display:flex;flex-direction:column;gap:6px}
+.dv-i{padding:8px 10px;border-radius:11px;background:rgba(255,255,255,.035);box-shadow:inset 0 0 0 1px var(--line)}
+.dv-i.off .dv-t{opacity:.55}
+.dv-t{font-size:13px;line-height:1.4;color:var(--bone)}
+.dv-m{font-size:11px;color:var(--mist);margin-top:2px}
+.dv-row{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.dv-b{height:26px;padding:0 9px;border-radius:7px;font-size:12px;color:var(--bone);background:var(--glass-hi);box-shadow:inset 0 0 0 1px var(--line)}
+.dv-b.on{background:var(--glow);color:#04240f}
+.dv-b:disabled{opacity:.4}
+.dv-i.pad{box-shadow:inset 0 0 0 1px rgba(255,210,122,.45)}
 
 .key-h{margin:0 0 5px;font:600 15.5px/1.3 var(--round);color:#fff7e6}
 .key-p{margin:0 0 11px;font-size:13px;line-height:1.5;color:#b9c4bf}
@@ -838,6 +852,7 @@ details.grp .site-ur:first-of-type{border-top:0}
     <div id="tedDop" class="ted-dop" hidden></div>
     <div class="qa-row">
       <button class="act qa" type="button" data-act="learn">Uč se</button>
+      <button class="qa" type="button" id="openSkills" title="Naučené postupy: náhled, vypnutí, návrat verze">Dovednosti</button>
       <button class="qa qa-chat" type="button" id="openChat" hidden>Konverzace ›</button>
     </div>
   </section>
@@ -1217,8 +1232,58 @@ details.grp .site-ur:first-of-type{border-top:0}
       src.appendChild(chip);
     }
     if (src.children.length > 1) card.appendChild(src);
+    if (m.dovednosti instanceof Array) card.appendChild(skillsList(m.dovednosti));
+    if (m.kontrola instanceof Array && m.kontrola.length) card.appendChild(checkList(m.kontrola));
     if (tied && feed.lastChild !== tied.box) tied.box.classList.remove('tied');     // something came in between
     return add(card, false);                 // (an owner who scrolled up to read is not yanked away)
+  }
+
+  // ------------------------------------------------------------------ dovednosti a kontrola po pádu
+  // tlačítka posílají textový příkaz jako úkol („dovednost vypni 2“) – žádná nová cesta k tvorovi
+  function runCmd(t) {
+    if (S.busy || S.computer || S.keyMode) return;
+    fresh(); S.busy = true; post({ task: t }); render();
+  }
+  function dvBtn(label, cmd, cls) {
+    var b = el('button', 'dv-b' + (cls ? ' ' + cls : ''), label); b.type = 'button';
+    b.addEventListener('click', function () { runCmd(cmd); });
+    return b;
+  }
+  function skillsList(items) {
+    var box = el('div', 'dv'), i, d, it, row, n, vs, j;
+    box.setAttribute('aria-label', 'Dovednosti');
+    if (!items.length) box.appendChild(el('p', 'dv-m', 'Žádné uložené dovednosti.'));
+    for (i = 0; i < items.length && i < 60; i++) {
+      d = items[i] || {}; n = String(+d.n || i + 1);
+      it = el('div', 'dv-i' + (d.zapnuto === false ? ' off' : ''));
+      it.appendChild(el('div', 'dv-t', n + '. ' + oneLine(d.ucel, 200)));
+      vs = d.verzi instanceof Array ? d.verzi : [];
+      it.appendChild(el('div', 'dv-m', (d.zapnuto === false ? 'vypnutá · ' : 'zapnutá · ') + 'verze ' +
+        oneLine(d.verze, 6) + ' z ' + vs.length + ' · kroků ' + (+d.kroku || 0) + ' · použito ' + (+d.used || 0) + '×'));
+      row = el('div', 'dv-row');
+      row.appendChild(dvBtn('Náhled', 'dovednost náhled ' + n));
+      row.appendChild(d.zapnuto === false ? dvBtn('Zapnout', 'dovednost zapni ' + n, 'on') : dvBtn('Vypnout', 'dovednost vypni ' + n));
+      for (j = 0; j < vs.length && j < 8; j++) {
+        if (String(vs[j]) === String(d.verze)) continue;
+        row.appendChild(dvBtn('Vrátit v' + (+vs[j]), 'dovednost vrať ' + n + ' ' + (+vs[j])));
+      }
+      it.appendChild(row); box.appendChild(it);
+    }
+    return box;
+  }
+  function checkList(items) {
+    var box = el('div', 'dv'), i, d, it, row, id;
+    box.setAttribute('aria-label', 'Ke kontrole po pádu');
+    for (i = 0; i < items.length && i < 30; i++) {
+      d = items[i] || {}; id = String(d.id || '').replace(/[^0-9a-f]/g, '').slice(0, 8);
+      if (!id) continue;
+      it = el('div', 'dv-i pad');
+      it.appendChild(el('div', 'dv-t', clean(d.text, 600)));
+      row = el('div', 'dv-row');
+      row.appendChild(dvBtn('Zkontrolováno', 'zkontrolováno ' + id, 'on'));
+      it.appendChild(row); box.appendChild(it);
+    }
+    return box;
   }
 
   function closeAsk(id, quiet) {
@@ -2220,6 +2285,7 @@ details.grp .site-ur:first-of-type{border-top:0}
     if (!S.busy) post({ biz: { open: true } });
   });
   $('queue').addEventListener('click', function () { post({ queue: { action: 'open' } }); });
+  $('openSkills').addEventListener('click', function () { runCmd('dovednosti'); });
   var tries = empty.querySelectorAll('.try'), k;
   function tryIt(e) { input.value = e.currentTarget.textContent; grow(); render(); focusInput(); }
   for (k = 0; k < tries.length; k++) tries[k].addEventListener('click', tryIt);

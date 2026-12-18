@@ -3,6 +3,8 @@
 # Spuštění: python3 tests/test_aktualizace_navrat.py agent
 import io, json, os, subprocess, sys, tarfile, tempfile
 sys.path.insert(0, sys.argv[1] if len(sys.argv) > 1 else "agent")
+import nocni
+nocni.BASE = tempfile.mkdtemp()   # evidence běhů (dilna/beh.jsonl) do dočasné složky, ne do agent/dilna
 import aktualizace as A
 fails = 0
 def ok(c, m):

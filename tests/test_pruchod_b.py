@@ -50,6 +50,7 @@ os.environ.update({
 from playwright.sync_api import sync_playwright        # noqa: E402
 
 import agent as A                                      # noqa: E402
+A.HEADLESS, A.CRAWL_DELAY = True, 0.0       # agent.py mohl už importovat dřívější testový soubor (hromadný pytest)
 import crawler as CR                                   # noqa: E402
 from testovaci_rezim import data as D                  # noqa: E402
 from testovaci_rezim.__main__ import spust_server      # noqa: E402
