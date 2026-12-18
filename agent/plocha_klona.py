@@ -45,7 +45,9 @@ SYSTEM_VLASTNI_OKNO = ("\n\nPRACUJEŠ VE SVÉM VLASTNÍM OKNĚ CHROME: klikáš 
                        "člověk. Jiné aplikace ani okna neotvírej. Tvor (pavouk) na snímcích tvého okna NENÍ – sedí venku na "
                        "ploše a tvoje packa ťuká sama tam, kam klikneš. Nehledej ho, neptej se, kde je, a nepřesouvej "
                        "ho; když máš odpověď, rovnou skonči. Okna majitele (Finder, Safari…) nevidíš a nejsou tvoje věc – "
-                       "nehledej je a nezavírej. Co sis otevřel a už nepotřebuješ (vyskakovací okno, panel, nabídku), hned zavři.")
+                       "nehledej je a nezavírej. Co sis otevřel a už nepotřebuješ (vyskakovací okno, panel, nabídku), hned zavři. "
+                       "Reklamní lištu nebo banner přes text zavři křížkem, nečti pod ním. Stránku projdi jednou "
+                       "shora dolů – podruhé po ní nejezdi, radši jdi na další zdroj.")
 
 
 def politika_klona(zaklad):
@@ -153,7 +155,19 @@ class PlochaKarty:
     def drag(self, x0, y0, x1, y1, mods=(), duration=0.5, stop=None):
         self.k.tah(x0, y0, x1, y1, mods=_mods(mods), ms=max(150.0, float(duration) * 1000.0))
 
+    SKROLU_NA_STRANKU = 14                # pak už jen kolem dokola po stejném článku (7 minut v tréninku)
+    limit_skrolu = False                  # jen trénink; klony na sítích skrolují feed na jedné adrese dlouho
+
     def scroll(self, x, y, direction, amount, mods=(), stop=None):
+        try:
+            url = self.k.info()[0]
+        except Exception:
+            url = ""
+        pocty = self.k.__dict__.setdefault("_skroly", {})   # na kartě: platí přes všechna use_computer kola
+        pocty[url] = pocty.get(url, 0) + 1
+        if self.limit_skrolu and url and pocty[url] > self.SKROLU_NA_STRANKU:
+            raise CA.D.DesktopError("Tuhle stránku už jsi prošel (%d× posun). Další skrolování nic nového nepřinese – "
+                                    "vezmi z ní, co máš, a jdi na další zdroj, nebo úkol dokonči." % (pocty[url] - 1))
         n = max(1, min(int(amount or 3), 50)) * SCROLL_KLIK
         dx = {"left": -n, "right": n}.get(direction, 0.0)
         dy = {"up": -n, "down": n}.get(direction, 0.0)
