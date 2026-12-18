@@ -62,5 +62,17 @@ if [ "$(uname)" = "Darwin" ] && [ -L .venv/bin/python ]; then
   fi
 fi
 
-echo $$ > .tvor.pid        # instalátor podle toho pozná a ukončí starou běžící kopii
+# místní server Tvora (mozek): když na něj agent ukazuje (TVOR_SERVER=http://127.0.0.1:…) a neběží, pustit ho na pozadí
+# – Tvor.app pak běží úplně bez Terminálu i po restartu Macu
+SRV_URL="$(sed -n 's/^TVOR_SERVER=//p' .env 2>/dev/null | tail -1)"
+case "$SRV_URL" in
+  http://127.0.0.1:*|http://localhost:*)
+    if [ -f ../server/tvor_server.py ] && [ -f ../server/.env ] && ! curl -s -o /dev/null "$SRV_URL/"; then
+      SRV_PORT="${SRV_URL##*:}"; SRV_PORT="${SRV_PORT%%/*}"
+      (cd ../server && TVOR_PORT="$SRV_PORT" nohup "../agent/$PY" tvor_server.py </dev/null >>server.log 2>&1 &) >/dev/null 2>&1
+      for i in $(seq 1 20); do curl -s -o /dev/null "$SRV_URL/" && break; sleep 0.5; done
+    fi ;;
+esac
+
+echo $$ > .tvor.pid       # instalátor podle toho pozná a ukončí starou běžící kopii
 exec "$PY" agent.py "$@"
